@@ -37,6 +37,15 @@ COMMANDS = (
 
 CAPITAL_TEST = 'CapitalTimingIT#completionWaitingOnAnnotationLockUsesTheCommittedPayload'
 CAPITAL_COMMANDS = (('backend', (*COMMANDS[-1][1][:-2], '-Dtest=' + CAPITAL_TEST, 'test')),)
+ORDERING_TREE = 'c018cc119d53e360de108fe377364bc2fa458c53'
+ORDERING_TEST = 'CopyLifecycleIT#ambiguousExecutionsKeepOnlyTheirInstrumentWaitingWhileAnotherIsSentOnce'
+ORDERING_COMMANDS = (('backend', (*COMMANDS[-1][1][:-2], '-Dtest=' + ORDERING_TEST, 'spotless:check', 'test')),)
+
+
+def reviewed_it_run(tree, commands):
+    if commands == ORDERING_COMMANDS:
+        return tree == ORDERING_TREE
+    return tree in REVIEWED_IT_TREES and commands in (COMMANDS, CAPITAL_COMMANDS)
 
 BOOT = '''import base64,json,os,pathlib,shutil,subprocess,sys,xml.etree.ElementTree as ET
 bundle=json.load(sys.stdin)
@@ -122,7 +131,7 @@ def run(files, modes, image, *, docker='docker', commands=COMMANDS, it_network=N
     if not re.fullmatch('sha256:[a-f0-9]{64}', image) or set(modes) != set(files):
         raise ValueError('pinned image and complete modes required')
     tree = tree_id(files, modes)
-    if it_network is not None and (tree not in REVIEWED_IT_TREES or image != IT_RUNNER_IMAGE or commands not in (COMMANDS, CAPITAL_COMMANDS)):
+    if it_network is not None and (image != IT_RUNNER_IMAGE or not reviewed_it_run(tree, commands)):
         raise ValueError('isolated test engine is restricted to the reviewed baseline')
     name = 'setupai-orbita-offline-' + uuid.uuid4().hex
     payload = json.dumps(dict(files={k: base64.b64encode(v).decode() for k, v in files.items()},

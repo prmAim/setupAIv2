@@ -12,7 +12,7 @@ import time
 import uuid
 from pathlib import Path
 
-from tools.orbita_runner import CAPITAL_COMMANDS, COMMANDS, REVIEWED_IT_TREES, IT_RUNNER_IMAGE, run
+from tools.orbita_runner import CAPITAL_COMMANDS, COMMANDS, ORDERING_COMMANDS, IT_RUNNER_IMAGE, reviewed_it_run, run
 from tools.project_gate import tree_id
 
 ENGINE = 'sha256:3ef33f2e220b79ed3ef3b99d81746f06f306cd6340e2cb7331d17ae996e74cb6'
@@ -31,9 +31,10 @@ def check_it_coverage(result, files):
     return result
 
 
-def verify(bundle, *, capital_only=False):
+def verify(bundle, *, capital_only=False, ordering_only=False):
     files = {k: base64.b64decode(v, validate=True) for k, v in bundle['files'].items()}
-    if tree_id(files, bundle['modes']) not in REVIEWED_IT_TREES:
+    commands = ORDERING_COMMANDS if ordering_only else CAPITAL_COMMANDS if capital_only else COMMANDS
+    if not reviewed_it_run(tree_id(files, bundle['modes']), commands):
         raise ValueError('reviewed Orbita tree required')
     name = 'orbita-it-' + uuid.uuid4().hex
     def docker(*args, **kwargs):
@@ -58,8 +59,8 @@ def verify(bundle, *, capital_only=False):
                 with open(archive, 'rb') as stream:
                     docker('exec', '-i', name, 'docker', 'load', stdin=stream)
                 result = run(files, bundle['modes'], IT_RUNNER_IMAGE, it_network=name,
-                             commands=CAPITAL_COMMANDS if capital_only else COMMANDS)
-                return result if capital_only else check_it_coverage(result, files)
+                             commands=commands)
+                return check_it_coverage(result, files) if commands == COMMANDS else result
             finally:
                 docker('rm', '-fv', name)
         finally:
@@ -70,9 +71,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bundle', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
-    parser.add_argument('--capital-only', action='store_true')
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument('--capital-only', action='store_true')
+    scope.add_argument('--ordering-only', action='store_true')
     args = parser.parse_args()
-    result = verify(json.loads(args.bundle.read_text()), capital_only=args.capital_only)
+    result = verify(json.loads(args.bundle.read_text()), capital_only=args.capital_only, ordering_only=args.ordering_only)
     args.output.write_text(json.dumps(result, indent=2))
     print(result['status'])
     raise SystemExit(result['status'] != 'passed')
