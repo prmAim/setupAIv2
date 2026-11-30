@@ -43,8 +43,8 @@ ORDERING_COMMANDS = (('backend', (*COMMANDS[-1][1][:-2], '-Dtest=' + ORDERING_TE
 
 
 def reviewed_it_run(tree, commands):
-    if commands == ORDERING_COMMANDS:
-        return tree == ORDERING_TREE
+    if tree == ORDERING_TREE:
+        return commands in (ORDERING_COMMANDS, COMMANDS)
     return tree in REVIEWED_IT_TREES and commands in (COMMANDS, CAPITAL_COMMANDS)
 
 BOOT = '''import base64,json,os,pathlib,shutil,subprocess,sys,xml.etree.ElementTree as ET
