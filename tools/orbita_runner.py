@@ -18,6 +18,7 @@ from tools.cycle_recovery import validate_files
 from tools.project_gate import tree_id
 
 IT_BASELINE_TREE = 'd0173d848ac41fd4967e4f9b44c9377498f5ec59'
+REVIEWED_IT_TREES = frozenset((IT_BASELINE_TREE, '084b5e921bfdb339a6219ed84869f3df6837b718'))
 IT_RUNNER_IMAGE = 'sha256:4b2db988d264fe94d812ab5ecc67e49b66b382fc7a3266dbc05aa606e5738fb3'
 
 COMMANDS = (
@@ -33,6 +34,9 @@ COMMANDS = (
     ('backend', ('sh', 'mvnw', '--offline', '--batch-mode', '--no-transfer-progress',
                  '-Dmaven.repo.local=/tmp/.m2/repository', '-Duser.home=/tmp', 'spotless:check', 'verify')),
 )
+
+CAPITAL_TEST = 'CapitalTimingIT#completionWaitingOnAnnotationLockUsesTheCommittedPayload'
+CAPITAL_COMMANDS = (('backend', (*COMMANDS[-1][1][:-2], '-Dtest=' + CAPITAL_TEST, 'test')),)
 
 BOOT = '''import base64,json,os,pathlib,shutil,subprocess,sys,xml.etree.ElementTree as ET
 bundle=json.load(sys.stdin)
@@ -68,7 +72,7 @@ for directory,command in bundle['commands']:
      reports.append(record)
      if record['tests']<=0 or any(record[k] for k in ('failures','errors','skipped')): code=code or 65
     except (OSError,ValueError,ET.ParseError): code=code or 65
-  required={name for arg in command if arg.startswith('-Dtest=') for name in arg[7:].split(',')}
+  required={name.split('#')[0] for arg in command if arg.startswith('-Dtest=') for name in arg[7:].split(',')}
   reported={record['name'].removeprefix('TEST-').removesuffix('.xml').rsplit('.',1)[-1] for record in reports}
   missing_classes=sorted(required-reported)
   if missing_classes: code=code or 65
@@ -118,7 +122,7 @@ def run(files, modes, image, *, docker='docker', commands=COMMANDS, it_network=N
     if not re.fullmatch('sha256:[a-f0-9]{64}', image) or set(modes) != set(files):
         raise ValueError('pinned image and complete modes required')
     tree = tree_id(files, modes)
-    if it_network is not None and (tree != IT_BASELINE_TREE or image != IT_RUNNER_IMAGE or commands != COMMANDS):
+    if it_network is not None and (tree not in REVIEWED_IT_TREES or image != IT_RUNNER_IMAGE or commands not in (COMMANDS, CAPITAL_COMMANDS)):
         raise ValueError('isolated test engine is restricted to the reviewed baseline')
     name = 'setupai-orbita-offline-' + uuid.uuid4().hex
     payload = json.dumps(dict(files={k: base64.b64encode(v).decode() for k, v in files.items()},

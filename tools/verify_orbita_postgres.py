@@ -1,4 +1,4 @@
-"""Offline IT acceptance for the reviewed Orbita baseline only.
+"""Offline IT acceptance for the explicitly reviewed Orbita trees.
 
 Disposable DinD is privileged. Never expose it to proposed edits. Its private
 network has no egress and the host engine socket is never mounted.
@@ -12,7 +12,7 @@ import time
 import uuid
 from pathlib import Path
 
-from tools.orbita_runner import IT_BASELINE_TREE, IT_RUNNER_IMAGE, run
+from tools.orbita_runner import CAPITAL_COMMANDS, COMMANDS, REVIEWED_IT_TREES, IT_RUNNER_IMAGE, run
 from tools.project_gate import tree_id
 
 ENGINE = 'sha256:3ef33f2e220b79ed3ef3b99d81746f06f306cd6340e2cb7331d17ae996e74cb6'
@@ -31,10 +31,10 @@ def check_it_coverage(result, files):
     return result
 
 
-def verify(bundle):
+def verify(bundle, *, capital_only=False):
     files = {k: base64.b64decode(v, validate=True) for k, v in bundle['files'].items()}
-    if tree_id(files, bundle['modes']) != IT_BASELINE_TREE:
-        raise ValueError('reviewed baseline required')
+    if tree_id(files, bundle['modes']) not in REVIEWED_IT_TREES:
+        raise ValueError('reviewed Orbita tree required')
     name = 'orbita-it-' + uuid.uuid4().hex
     def docker(*args, **kwargs):
         return subprocess.run(['docker', *args], check=True, timeout=180, **kwargs)
@@ -57,8 +57,9 @@ def verify(bundle):
                     raise RuntimeError('isolated Docker engine unavailable')
                 with open(archive, 'rb') as stream:
                     docker('exec', '-i', name, 'docker', 'load', stdin=stream)
-                result = run(files, bundle['modes'], IT_RUNNER_IMAGE, it_network=name)
-                return check_it_coverage(result, files)
+                result = run(files, bundle['modes'], IT_RUNNER_IMAGE, it_network=name,
+                             commands=CAPITAL_COMMANDS if capital_only else COMMANDS)
+                return result if capital_only else check_it_coverage(result, files)
             finally:
                 docker('rm', '-fv', name)
         finally:
@@ -69,8 +70,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bundle', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--capital-only', action='store_true')
     args = parser.parse_args()
-    result = verify(json.loads(args.bundle.read_text()))
+    result = verify(json.loads(args.bundle.read_text()), capital_only=args.capital_only)
     args.output.write_text(json.dumps(result, indent=2))
     print(result['status'])
     raise SystemExit(result['status'] != 'passed')

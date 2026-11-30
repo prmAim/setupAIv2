@@ -58,6 +58,12 @@ class Profile:
         return data
 
 
+def verify_prepared_commit(commit, head, tree, base):
+    if (commit['sha'] != head or commit['tree']['sha'] != tree
+            or [parent['sha'] for parent in commit['parents']] != [base]):
+        raise AdapterFailure('invalid_evidence')
+
+
 class AdapterFailure(Exception):
     '''Adapter-sanitized infrastructure classification; never copy arbitrary messages.'''
 
@@ -164,9 +170,7 @@ class Draft:
                 return report
             def verify_commit():
                 commit = remote.commit(p.repo, head)
-                if (commit['sha'] != head or commit['tree']['sha'] != evidence['tree']
-                        or [parent['sha'] for parent in commit['parents']] != [p.revision]):
-                    raise AdapterFailure('invalid_evidence')
+                verify_prepared_commit(commit, head, evidence['tree'], p.revision)
             verify_commit()
             if not proof:
                 with closing(sqlite3.connect(self.journal)) as db, db:
