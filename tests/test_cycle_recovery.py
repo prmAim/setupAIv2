@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.cycle_recovery import Recovery, reconcile_merge, review_ready
+from tools.cycle_recovery import Recovery, finish_cycle, reconcile_merge, review_ready
 
 
 class RecoveryTests(unittest.TestCase):
@@ -92,9 +92,47 @@ class RecoveryTests(unittest.TestCase):
     def test_unsafe_bundle_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             recovery = Recovery(Path(tmp) / 'state.sqlite')
-            for name in ('../escape', '/escape', 'C:/escape', 'a\\escape', '.git/config'):
+            for name in ('../escape', '/escape', 'C:/escape', 'a\\escape', '.git/config', '.GIT/config'):
                 with self.subTest(name=name), self.assertRaises(ValueError):
                     recovery.save('run', {}, {name: b'bad'}, {}, 'publish')
+            with self.assertRaises(ValueError):
+                recovery.save('run', {}, {'A/x.py': b'x', 'a/y.py': b'y'}, {}, 'publish')
+
+    def test_mode_only_change_revokes_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            recovery = Recovery(root / 'state.sqlite')
+            goal = dict(repository='fixture/orbita', issue_number=1, revision='v1', goal='run',
+                        constraints=[], criteria=['executable'], decisions=[])
+            recovery.save('run', goal, {'mvnw': b'echo test\n'}, {}, 'test', modes={'mvnw': '100755'})
+            restored = recovery.restore('run', root / 'clean')
+            self.assertEqual(restored['modes'], {'mvnw': '100755'})
+            self.assertFalse(recovery.validate('run', goal, {'mvnw': b'echo test\n'}, modes={'mvnw': '100644'}))
+            import os
+            if os.name != 'nt':
+                self.assertTrue((root / 'clean/mvnw').stat().st_mode & 0o111)
+
+    def test_observation_failure_after_merge_persists_stop(self):
+        class Remote:
+            merged = False
+            def observe(self, expected):
+                if self.merged:
+                    raise ConnectionError
+                return expected | dict(merged=False)
+            def merge(self, expected):
+                self.merged = True
+                raise TimeoutError
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'state.sqlite'
+            result = finish_cycle(Recovery(path), 'run', {'head': 'a' * 40}, Remote(), lambda _: True, [], budget=1)
+            self.assertEqual(result['stop_reason'], 'merge_unconfirmed')
+            self.assertEqual(Recovery(path).progress('run'), result)
+
+    def test_exhausted_budget_stops_before_remote_access(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            recovery = Recovery(Path(tmp) / 'state.sqlite')
+            result = finish_cycle(recovery, 'run', {}, None, None, [], budget=0)
+            self.assertEqual(result, {'next_action': 'stop', 'stop_reason': 'budget_exhausted'})
 
 
 if __name__ == '__main__':

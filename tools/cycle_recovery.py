@@ -24,16 +24,23 @@ def validate_files(files):
     if not files or len(files) > 10000 or sum(map(len, files.values())) > 64 * 1024 * 1024:
         raise ValueError('invalid bundle size')
     seen = set()
+    spellings = {}
     for name, data in files.items():
         path = PurePosixPath(name)
         if (not isinstance(data, bytes) or path.is_absolute() or str(path) != name
-                or any(p in ('.', '..', '.git') or not re.fullmatch('[A-Za-z0-9_.-]+', p)
+                or any(p.lower() in ('.', '..', '.git') or not re.fullmatch('[A-Za-z0-9_.-]+', p)
                        or p.endswith('.') or p.split('.')[0].upper() in
                        {'CON', 'PRN', 'AUX', 'NUL', *('COM' + str(i) for i in range(1, 10)),
                         *('LPT' + str(i) for i in range(1, 10))} for p in path.parts)
                 or name.casefold() in seen):
             raise ValueError('unsafe bundle path')
         seen.add(name.casefold())
+        for part in (path, *path.parents):
+            spelling = str(part)
+            key = spelling.casefold()
+            if key in spellings and spellings[key] != spelling:
+                raise ValueError('case-aliased path')
+            spellings[key] = spelling
     for name in files:
         if any(str(p).casefold() in seen for p in PurePosixPath(name).parents if str(p) != '.'):
             raise ValueError('file/directory conflict')
@@ -57,12 +64,15 @@ class Recovery:
             row = db.execute('SELECT payload FROM progress WHERE run=?', (run,)).fetchone()
         return json.loads(row[0]) if row else None
 
-    def save(self, run, goal, files, evidence, next_action):
+    def save(self, run, goal, files, evidence, next_action, *, modes=None):
         validate_files(files)
+        modes = {name: '100644' for name in files} if modes is None else modes
+        if set(modes) != set(files) or any(m not in ('100644', '100755') for m in modes.values()):
+            raise ValueError('invalid file modes')
         required = {'repository', 'issue_number', 'revision', 'goal', 'constraints', 'criteria', 'decisions'}
         if not required <= goal.keys() or not goal['criteria']:
             raise ValueError('incomplete goal')
-        payload = dict(goal=goal, goal_digest=fingerprint(goal), evidence=evidence,
+        payload = dict(goal=goal, goal_digest=fingerprint(goal), evidence=evidence, modes=modes,
                        next_action=next_action, files={k: base64.b64encode(v).decode() for k, v in files.items()},
                        manifest={k: sha256(v).hexdigest() for k, v in files.items()})
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -93,11 +103,14 @@ class Recovery:
             path = destination / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
+            path.chmod(int(payload['modes'][name], 8) & 0o777)
         return payload
 
-    def validate(self, run, goal, files):
+    def validate(self, run, goal, files, *, modes=None):
         payload = self.read(run)
+        modes = {name: '100644' for name in files} if modes is None else modes
         return (fingerprint(goal) == payload['goal_digest']
+                and modes == payload['modes']
                 and {k: sha256(v).hexdigest() for k, v in files.items()} == payload['manifest'])
 
     def reserve_effect(self, operation, binding):
@@ -144,7 +157,10 @@ def reconcile_merge(recovery, operation, expected, remote, recheck):
         if observation.get('merged') is True and observation.get('merge_commit'):
             return 'merged'
         return None
-    status = observe()
+    try:
+        status = observe()
+    except (ConnectionError, TimeoutError):
+        return 'merge_unconfirmed'
     if status:
         return status
     if not recheck(expected):
@@ -155,7 +171,10 @@ def reconcile_merge(recovery, operation, expected, remote, recheck):
         remote.merge(expected)
     except (ConnectionError, TimeoutError):
         pass
-    return observe() or 'merge_unconfirmed'
+    try:
+        return observe() or 'merge_unconfirmed'
+    except (ConnectionError, TimeoutError):
+        return 'merge_unconfirmed'
 
 
 def review_ready(expected, observation, required_checks):
@@ -192,3 +211,29 @@ def finish_cycle(recovery, run, expected, remote, recheck, candidates, *, budget
     next_task = recovery.next_task(run, expected['repository'], candidates, merged=True)
     return recovery.progress(run, dict(next_action='dispatch' if next_task else 'stop',
         stop_reason=None if next_task else 'queue_empty', merge='merged', task=next_task))
+
+
+def dispatch_next(recovery, run, receiver):
+    """Reconcile delivery before sending. Receiver must durably deduplicate key.
+
+    A lost receipt never triggers another send; a query resolves it or stops.
+    """
+    progress = recovery.progress(run)
+    if not progress or progress.get('next_action') not in ('dispatch', 'dispatched'):
+        return progress
+    task = progress['task']
+    operation = run + ':dispatch'
+    binding = fingerprint(task)
+    try:
+        receipt = receiver.observe(operation)
+        if receipt is None and recovery.reserve_effect(operation, binding):
+            try:
+                receiver.deliver(operation, task)
+            except (ConnectionError, TimeoutError):
+                pass
+            receipt = receiver.observe(operation)
+    except (ConnectionError, TimeoutError):
+        receipt = None
+    if receipt == binding:
+        return recovery.progress(run, progress | dict(next_action='dispatched', stop_reason=None))
+    return recovery.progress(run, progress | dict(next_action='stop', stop_reason='dispatch_unconfirmed'))

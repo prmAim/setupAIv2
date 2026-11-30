@@ -22,6 +22,6 @@ def publish_cycle(cycle, recovery, draft, claim, current_goal, recheck):
         edits, evidence = draft.recovery_artifacts(claim)
         import base64
         files = {k: base64.b64decode(v, validate=True) for k, v in package['files'].items()} | edits
-        recovery.save(claim['run_id'] + ':tested', current_goal, files, evidence, 'review')
+        recovery.save(claim['run_id'] + ':tested', current_goal, files, evidence, 'review', modes=package['modes'])
     return cycle | dict(external_effects=[report], next_action='review' if passed else 'stop',
                         stop_reason=None if passed else report['status'])

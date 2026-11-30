@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import threading
 import uuid
 
 from tools.cycle_recovery import validate_files
@@ -22,12 +23,21 @@ COMMANDS = (
     ('frontend', ('npm', 'ci', '--offline', '--ignore-scripts')),
     ('frontend', ('npm', 'run', 'typecheck')),
     ('frontend', ('npm', 'run', 'build')),
-    ('backend', ('sh', 'mvnw', '--offline', '--batch-mode', '--no-transfer-progress', 'spotless:check', 'verify')),
+    ('backend', ('sh', 'mvnw', '--offline', '--batch-mode', '--no-transfer-progress',
+                 '-Dmaven.repo.local=/tmp/.m2/repository', '-Duser.home=/tmp',
+                 '-Dtest=ArchitectureTest,ArchitectureGuardTest,RepositoryBoundaryTest,DomainRulesBoundaryTest,HttpDtoContractTest',
+                 'spotless:check', 'test')),
+    ('backend', ('sh', 'mvnw', '--offline', '--batch-mode', '--no-transfer-progress',
+                 '-Dmaven.repo.local=/tmp/.m2/repository', '-Duser.home=/tmp', 'spotless:check', 'verify')),
 )
 
-BOOT = '''import base64,json,os,pathlib,subprocess,sys
+BOOT = '''import base64,json,os,pathlib,shutil,subprocess,sys,xml.etree.ElementTree as ET
 bundle=json.load(sys.stdin)
 root=pathlib.Path('/tmp/project'); root.mkdir()
+for name,target in [('npm','.npm'),('m2','.m2')]:
+ source=pathlib.Path('/opt')/name
+ if not source.is_dir(): source=pathlib.Path('/opt/offline')/name
+ if source.is_dir(): shutil.copytree(source,pathlib.Path('/tmp')/target)
 for name,value in bundle['files'].items():
  p=root/name; p.parent.mkdir(parents=True,exist_ok=True)
  p.write_bytes(base64.b64decode(value)); p.chmod(int(bundle['modes'][name],8))
@@ -40,13 +50,38 @@ for directory,command in bundle['commands']:
   code=result.returncode
  except subprocess.TimeoutExpired: code=124
  except OSError: code=127
+ reports=[]
+ missing_classes=[]
+ if directory=='backend' and not code:
+  folders=['surefire-reports']+(['failsafe-reports'] if command[-1]=='verify' else [])
+  for folder in folders:
+   paths=list((root/'backend'/'target'/folder).glob('TEST-*.xml'))
+   if not paths or len(paths)>1000: code=65; break
+   for path in paths:
+    if path.stat().st_size>4*1024*1024: code=65; break
+    try:
+     suite=ET.parse(path).getroot()
+     record=dict(name=path.name,kind=folder,**{k:int(suite.attrib.get(k,0)) for k in ('tests','failures','errors','skipped')})
+     reports.append(record)
+     if record['tests']<=0 or any(record[k] for k in ('failures','errors','skipped')): code=65
+    except (OSError,ValueError,ET.ParseError): code=65
+  required={name for arg in command if arg.startswith('-Dtest=') for name in arg[7:].split(',')}
+  reported={record['name'].removeprefix('TEST-').removesuffix('.xml').rsplit('.',1)[-1] for record in reports}
+  missing_classes=sorted(required-reported)
+  if missing_classes: code=65
  tail=''
  if code and log.exists():
   with log.open('rb') as stream:
    stream.seek(max(0,log.stat().st_size-4000)); tail=stream.read(4000).decode('utf-8',errors='replace')
- results.append(dict(command=command,directory=directory,exit=code,diagnostic=tail))
+ results.append(dict(command=command,directory=directory,exit=code,diagnostic=tail,test_reports=reports,missing_classes=missing_classes))
  if code: break
-print(json.dumps(dict(stages=results,status='passed' if len(results)==len(bundle['commands']) and all(r['exit']==0 for r in results) else 'failed')))
+unchanged=True
+for name,value in bundle['files'].items():
+ p=root/name
+ try:
+  if p.is_symlink() or p.read_bytes()!=base64.b64decode(value) or bool(p.stat().st_mode&0o111)!=(bundle['modes'][name]=='100755'): unchanged=False
+ except OSError: unchanged=False
+print(json.dumps(dict(stages=results,tracked_inputs_unchanged=unchanged,status='passed' if unchanged and len(results)==len(bundle['commands']) and all(r['exit']==0 for r in results) else 'failed')))
 '''
 
 
@@ -105,7 +140,31 @@ def run(files, modes, image, *, docker='docker', commands=COMMANDS):
                     or spec['Config']['User'] != '1000:1000' or host_config['CapAdd']
                     or host_config['Devices'] or 'ALL' not in host_config['CapDrop']):
                 raise ValueError('container isolation mismatch')
-            raw = control('start', '-ai', cid, input=payload, timeout=1200)
+            with subprocess.Popen([*prefix, 'start', '-ai', cid], env=env, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+                chunks = []
+                def exchange():
+                    try:
+                        process.stdin.write(payload)
+                        process.stdin.close()
+                        chunks.append(process.stdout.read(65537))
+                    except OSError:
+                        pass
+                reader = threading.Thread(target=exchange, daemon=True)
+                reader.start()
+                try:
+                    reader.join(1200)
+                    if reader.is_alive() or not chunks or len(chunks[0]) > 65536:
+                        raise ValueError('runner timeout or output limit')
+                    process.wait(timeout=5)
+                    if process.returncode:
+                        raise ValueError('runner infrastructure failure')
+                    raw = chunks[0]
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                    process.wait()
+                    reader.join(5)
             if len(raw) > 65536:
                 raise ValueError('unexpected runner response')
             result = json.loads(raw)
@@ -120,12 +179,16 @@ def main():
     parser.add_argument('--bundle', type=Path, required=True)
     parser.add_argument('--image', required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--scope', choices=['build', 'full'], default='full',
+                        help='build omits PostgreSQL integration and is never full acceptance')
     args = parser.parse_args()
     bundle = json.loads(args.bundle.read_text())
     files = {k: base64.b64decode(v, validate=True) for k, v in bundle['files'].items()}
-    result = run(files, bundle['modes'], args.image)
+    result = run(files, bundle['modes'], args.image, commands=COMMANDS[:-1] if args.scope == 'build' else COMMANDS)
+    result['scope'] = args.scope
     args.output.write_text(json.dumps(result, indent=2))
     print(json.dumps(result))
+    raise SystemExit(0 if result['status'] == 'passed' else 1)
 
 
 if __name__ == '__main__':

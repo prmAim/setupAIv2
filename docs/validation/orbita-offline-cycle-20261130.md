@@ -14,9 +14,9 @@
   контроллер обязан удерживать claim lock и предоставить проверку владения.
   Автоматической установки живых адаптеров нет.
 - `Recovery` хранит неизменяемые исходные и проверенные пакеты: цель, ограничения,
-  критерии, решения, файлы и доказательства. Новый процесс восстанавливает их
+  критерии, решения, файлы, Git modes и доказательства. Новый процесс восстанавливает их
   в пустой каталог. Изменение цели или дерева отзывает прежнюю проверку.
-  Та же сериализованная цель передаётся исполнителю предложения изменения.
+  Та же сериализованная цель передаётся native subagent DeerFlow.
 - Журнал намерений Draft предшествует внешнему действию. Неоднозначное намерение
   не удаляется и автоматически не повторяется. В checkpoint сохраняется PR и
   следующий шаг либо причина остановки.
@@ -26,6 +26,8 @@
   Живого merge-адаптера нет; его контракт требует conditional merge по head SHA.
 - `finish_cycle` и транзакционная синтетическая очередь сохраняют этап,
   причину остановки, пустую очередь и однократное назначение следующей задачи.
+  `dispatch_next` сверяет receipt отдельного идемпотентного получателя;
+  авария после приёма не вызывает повторного запроса доставки.
   Это локальная очередь, не замена GitHub claim #29.
 
 ## Воспроизводимые доказательства
@@ -49,17 +51,43 @@ fixture unittest, но его container/image identity синтетически�
 исходную полную цель и сохранённое доказательство. Повторное предложение правки
 запрещено самим fixture. История чата для восстановления не используется.
 
-`python -B -m tools.verify_cycle_completion`: четыре процесса; авария после
+`python -B -m tools.verify_cycle_completion`: пять процессов; авария после
 принятого merge (76), до выбора следующей задачи (77), после назначения (78),
-повторное восстановление. Результат: **один merge-запрос, одна назначенная задача**.
+после приёма задания получателем (79), повторное восстановление. Результат:
+**один merge-запрос, одно назначение, один запрос доставки, одно принятое задание**.
 Дополнительные unittest проверяют неоднозначный merge, пустую очередь,
-отзыв допуска, неполные проверки и небезопасные пути.
+отзыв допуска, неполные проверки, недоступность сверки после merge и небезопасные
+пути, включая `.GIT` и case-коллизии каталогов Windows.
+
+`python -B -m tools.verify_cycle_delegation`: настоящий `SubagentExecutor`,
+его сборка сообщений, middleware и отдельный event loop. На границе provider
+подставлена синтетическая модель; она проверяет полную цель из Recovery, а native
+executor получает также acceptance criteria. PASS, один synthetic model call,
+parent chat отсутствует. Базовая `verify_deerflow_resume` также повторена:
+Orbita/Fortune, шесть процессов, по одному синтетическому вызову, PASS.
 
 Локальные журналы: `.scratch/cycle-tests/publication.json`, `completion.json`,
 `unittest.log`, `linux-unittest.log`, `orbita-runner.json`. Они игнорируются Git.
-Windows: 44 теста, PASS, 15 Linux-only пропусков. Результаты Linux уточняются ниже.
+Сводка фактических результатов сохранена также в отслеживаемом
+[JSON-доказательстве](orbita-offline-cycle-20261130.json).
+Windows: 47 тестов, PASS, 15 Linux-only пропусков. Linux: 36 тестов selection,
+claim, recovery и runner, PASS без пропусков; использован существующий образ
+`sha256:e65461e6afdf4480c4281d717e0e67c429d577bbe58665ecd84cf988555adae7`.
+Попытки общего Linux-набора в двух образах выявили отсутствие Git либо
+pydantic/dotenv; это ограничения тестовых образов. Общий набор пройден на Windows,
+Linux-only проверки и изменённые модули — отдельно на Linux.
 Компиляция изменённых Python-модулей и `git diff --check` пройдены.
-CI дополнен тремя офлайн-пробами; его удалённый запуск в это поручение не входил.
+CI дополнен четырьмя офлайн-пробами; его удалённый запуск в это поручение не входил.
+
+## Независимое ревью
+
+Навык `code-review`: отдельные Standards и Spec reviewers. Первое ревью выявило
+потерю modes, Windows case-коллизии, несохранённую остановку при ошибке сверки,
+отсутствие проверки приёма следующей задачи и native delegation. Исправления
+и регрессии добавлены. Повторное ревью: Standards — 0 открытых замечаний,
+Spec — 0; reviewers подтвердили закрытие по коду, сами повторно тесты не
+воспроизвели из-за ограничений Windows sandbox. Прогоны выше выполнены основным
+исполнителем. Это ревью офлайн-реализации, не допуск реального PR Orbita к merge.
 
 ## Runner Orbita
 
@@ -81,12 +109,42 @@ stdout/stderr заданий сохраняются в ограниченном 
 
 - Проверка схемы Orbita: PASS.
 - Штатные `test_dev_checks.py`: PASS.
-- `npm ci --offline --ignore-scripts`: FAIL, `ENOTCACHED`, TypeScript 5.9.3.
-- typecheck/build и Maven verify: не приняты; полный runner **не готов**.
-  Нужен отдельный проверенный dependency image с offline-кэшами и изолированная
-  инфраструктура PostgreSQL/Testcontainers для полного verify. Существующий
+- Первый `npm ci --offline --ignore-scripts`: FAIL, `ENOTCACHED`, TypeScript 5.9.3.
+  Далее существующие artifact-кэши npm/Maven сняты readonly, без npmrc/settings.xml,
+  и включены в отдельный dependency image; исходные cache volumes не менялись.
+- `npm ci --offline`, typecheck, build с dependency image: PASS.
+- Архитектурные Java-наборы (пять классов, 95 тестов, без пропусков) с
+  `spotless:check test`: PASS. Итоговый `--scope build`: PASS,
+  `tracked_inputs_unchanged=true`.
+- Полный Maven verify: FAIL на PostgreSQL IT: Testcontainers не имеет Docker
+  environment. Этот отказ не считается ошибкой бизнес-логики Orbita или PASS тестов.
+  Полный runner **не готов**: нужна изолированная инфраструктура
+  PostgreSQL/Testcontainers для полного verify. Существующий
   прототип DinD не включён автоматически: он использовал общие изменяемые кэши,
   writable checkout и egress, что не соответствует текущему офлайн-поручению.
+
+Итоговый dependency image:
+`sha256:4b2db988d264fe94d812ab5ecc67e49b66b382fc7a3266dbc05aa606e5738fb3`.
+`tools/build_orbita_runner.py` использует stopped container (`--pull=never`),
+копирует только npm/m2 и делает локальный image commit. Runner копирует кэши
+из immutable image в свой tmpfs, не монтирует исходные volumes. Maven получает
+явный `maven.repo.local`; XML Surefire/Failsafe проверяются на наличие,
+выполненные тесты, ошибки и пропуски. Изменение tracked inputs при проверке
+делает результат недопустимым. `--scope build` явно отделён от полного verify.
+
+Первоначальная попытка Docker build не состоялась: несмотря на `--network=none`,
+BuildKit трактовал image ID как имя и отправил запрос метаданных registry (429).
+Сборщик заменён на локальные create/cp/commit без registry resolution. Поэтому
+утверждение «вообще не было сетевых попыток» для всего поручения не делается;
+все исполнения тестируемого кода проходили в `network=none`.
+
+`verify_orbita_runner` на настоящих контейнерах: успешная команда PASS,
+изменение tracked source отклонено, поток stdout сверх лимита отклонён,
+отсутствие одного обязательного Java-класса при успешном соседнем отклонено.
+Финальное ревью runner дополнительно исправило проверку полноты классов и
+зависимость повторной сборки `--snapshot` от исходных volumes. Оба замечания
+закрыты reviewers; открытых замечаний Standards/Spec нет.
+Эксплуатационные команды и границы: [runner](../../infra/runner/README.md).
 
 ## Следующий конкретный пилот для рассмотрения
 
@@ -101,7 +159,7 @@ Orbita candidate-профиле DeerFlow**, без GitHub write-инструме
 неожиданном tool call или несовпадении восстановленной цели — остановка.
 Рабочие Gateway/Orbita, торговые данные, публикация, merge и очередь не входят.
 
-После этого и готовности dependency image: выбрать одну актуальную небольшую
+После этого и готовности PostgreSQL/Testcontainers runner: выбрать одну актуальную небольшую
 Issue Orbita, закрепить её критерии/claim/base SHA и разрешить отдельный пилот
 до одного draft PR. Текущий Python-only издатель не является готовым общим
 издателем Java/TypeScript-дерева: расширение публикации полного проверенного
@@ -113,4 +171,6 @@ bundle и live claim handoff остаются отдельной интегра�
 за отдельным разрешением владельца и фактическими проверками.
 
 Документация API получена через Context7: [LangGraph persistence](https://github.com/langchain-ai/langgraph),
-[Docker изоляция](https://docs.docker.com/engine/containers/run/).
+[Docker изоляция](https://docs.docker.com/engine/containers/run/),
+[DeerFlow subagents v2.2.0](https://github.com/bytedance/deer-flow/blob/v2.2.0/frontend/src/content/en/harness/subagents/delegation.mdx),
+[Maven local repository](https://github.com/apache/maven).
