@@ -9,6 +9,13 @@ on:
       - 'tools/deerflow_platform.py'
       - 'tests/test_deerflow_platform.py'
       - 'tests/test_build_deerflow_codex.py'
+      - 'tools/*cycle*'
+      - 'tools/deerflow_cycle_state.py'
+      - 'tools/verify_deerflow_resume.py'
+      - 'tools/draft*.py'
+      - 'tools/project_gate.py'
+      - 'tools/docker_gate.py'
+      - 'tools/orbita_runner.py'
       - '.github/workflows/deerflow-codex.yml'
 
 permissions:
@@ -38,3 +45,14 @@ jobs:
             --mount "type=bind,source=$PWD/tests/deerflow,target=/tests,readonly" \
             --entrypoint /app/backend/.venv/bin/python "$IMAGE" \
             -B -m pytest /tests -q -p no:cacheprovider
+      - name: Check process restart and publication without external network
+        run: |
+          IMAGE=$(python3 -c 'import json; print(json.load(open(".scratch/deerflow-codex/image.json"))["image"])')
+          for PROBE in verify_deerflow_resume verify_cycle_publication verify_cycle_completion; do
+            docker run --rm --pull never --network none --read-only --cap-drop ALL \
+              --security-opt no-new-privileges --pids-limit 128 --memory 1g \
+              --tmpfs /tmp:rw,nosuid,nodev,size=256m \
+              --mount "type=bind,source=$PWD/tools,target=/probe/tools,readonly" \
+              --workdir /probe --entrypoint /app/backend/.venv/bin/python "$IMAGE" \
+              -B -m "tools.$PROBE"
+          done

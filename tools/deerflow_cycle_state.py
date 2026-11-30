@@ -5,7 +5,7 @@ claim ownership, policy and remote effects before dispatching any action.
 Credentials and provider response bodies must never enter this state.
 """
 
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from langchain.agents import AgentState
 
@@ -23,6 +23,8 @@ class CycleProgress(TypedDict):
     external_effects: list[dict]
     next_action: str
     stop_reason: str | None
+    goal_digest: NotRequired[str]
+    recovery_run: NotRequired[str]
 
 
 class CycleState(AgentState):
