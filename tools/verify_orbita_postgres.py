@@ -12,7 +12,7 @@ import time
 import uuid
 from pathlib import Path
 
-from tools.orbita_runner import CAPITAL_COMMANDS, COMMANDS, ORDERING_COMMANDS, IT_RUNNER_IMAGE, reviewed_it_run, run
+from tools.orbita_runner import CAPITAL_COMMANDS, COMMANDS, CURRENCY_COMMANDS, ORDERING_COMMANDS, IT_RUNNER_IMAGE, reviewed_it_run, run
 from tools.project_gate import tree_id
 
 ENGINE = 'sha256:3ef33f2e220b79ed3ef3b99d81746f06f306cd6340e2cb7331d17ae996e74cb6'
@@ -31,9 +31,11 @@ def check_it_coverage(result, files):
     return result
 
 
-def verify(bundle, *, capital_only=False, ordering_only=False):
+def verify(bundle, *, capital_only=False, ordering_only=False, currency_only=False):
     files = {k: base64.b64decode(v, validate=True) for k, v in bundle['files'].items()}
     commands = ORDERING_COMMANDS if ordering_only else CAPITAL_COMMANDS if capital_only else COMMANDS
+    if currency_only:
+        commands = CURRENCY_COMMANDS
     if not reviewed_it_run(tree_id(files, bundle['modes']), commands):
         raise ValueError('reviewed Orbita tree required')
     name = 'orbita-it-' + uuid.uuid4().hex
@@ -74,8 +76,9 @@ if __name__ == '__main__':
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument('--capital-only', action='store_true')
     scope.add_argument('--ordering-only', action='store_true')
+    scope.add_argument('--currency-only', action='store_true')
     args = parser.parse_args()
-    result = verify(json.loads(args.bundle.read_text()), capital_only=args.capital_only, ordering_only=args.ordering_only)
+    result = verify(json.loads(args.bundle.read_text()), capital_only=args.capital_only, ordering_only=args.ordering_only, currency_only=args.currency_only)
     args.output.write_text(json.dumps(result, indent=2))
     print(result['status'])
     raise SystemExit(result['status'] != 'passed')

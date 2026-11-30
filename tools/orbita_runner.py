@@ -40,9 +40,13 @@ CAPITAL_COMMANDS = (('backend', (*COMMANDS[-1][1][:-2], '-Dtest=' + CAPITAL_TEST
 ORDERING_TREE = 'c018cc119d53e360de108fe377364bc2fa458c53'
 ORDERING_TEST = 'CopyLifecycleIT#ambiguousExecutionsKeepOnlyTheirInstrumentWaitingWhileAnotherIsSentOnce'
 ORDERING_COMMANDS = (('backend', (*COMMANDS[-1][1][:-2], '-Dtest=' + ORDERING_TEST, 'spotless:check', 'test')),)
+CURRENCY_TREE = 'e88116c3a5b655e9776eae2be68b00a934ae899f'
+CURRENCY_COMMANDS = (('backend', (*COMMANDS[-1][1][:-2], '-Dtest=CurrencyPairCopyIT', 'spotless:check', 'test')),)
 
 
 def reviewed_it_run(tree, commands):
+    if tree == CURRENCY_TREE:
+        return commands == CURRENCY_COMMANDS
     if tree == ORDERING_TREE:
         return commands in (ORDERING_COMMANDS, COMMANDS)
     return tree in REVIEWED_IT_TREES and commands in (COMMANDS, CAPITAL_COMMANDS)
