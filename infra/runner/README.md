@@ -50,3 +50,34 @@ XML-сводку и признак неизменности tracked inputs. За
 Не заменять эти проверки одним успешным exit code.
 
 [Доказательства и точка продолжения](../../docs/validation/orbita-offline-cycle-20261130.md).
+
+## PostgreSQL IT на проверенной базовой редакции
+
+Для дерева `d0173d848ac41fd4967e4f9b44c9377498f5ec59` доступна отдельная
+команда. Она запускает полный набор `COMMANDS`, включая Maven verify, и
+передаёт Testcontainers адрес одноразового Docker Engine во внутренней сети.
+Требуются локальные postgres:17.11, postgres:17.11-alpine, testcontainers/ryuk:0.14.0,
+закреплённые образы runner и docker:dind. Образы для вложенного Engine
+передаются через docker save/load. Данные PostgreSQL создаются внутри стенда.
+
+```powershell
+.venv/Scripts/python.exe -B -m tools.verify_orbita_postgres --bundle .scratch/cycle-tests/orbita-bundle.json --output .scratch/cycle-tests/orbita-postgres.json
+```
+
+Служба DinD работает с `--privileged`. Поэтому доступ к ней в этом сценарии
+ограничен проверенным деревом, фиксированными командами и конкретным образом
+runner. Для допуска новых правок потребуется среда, рассчитанная на выполнение
+предложенного агентом кода. После штатного выхода контроллер удаляет контейнеры,
+анонимный том Engine и временную сеть.
+
+Прогон 30.11.2026 на Orbita `8141476` дошёл до конца Maven verify.
+Вывод Failsafe: 332 теста, failures 0, errors 1, skipped 0. Ошибка
+`CapitalTimingIT.completionWaitingOnAnnotationLockUsesTheCommittedPayload`:
+в строке 342 результат `annotateUndelivered(...)` оказался false.
+Причина такого результата пока не установлена. Допуск закрыт.
+Первая попытка с лимитом 128 PID завершилась ошибкой создания потока JVM;
+завершённый прогон использовал 1024 PID и 4 ГБ. Исходное дерево сохранилось.
+Доказательства в рабочей копии: `.scratch/cycle-tests/orbita-postgres-final.json`,
+`.scratch/cycle-tests/capital-timing-error.txt`. Этот прогон собирал XML
+автоматически только при успешном Maven. Для последующих запусков сбор
+расширен на красный результат; полнота всех 29 XML в данном прогоне не доказана.

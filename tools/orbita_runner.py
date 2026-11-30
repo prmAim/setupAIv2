@@ -17,6 +17,9 @@ import uuid
 from tools.cycle_recovery import validate_files
 from tools.project_gate import tree_id
 
+IT_BASELINE_TREE = 'd0173d848ac41fd4967e4f9b44c9377498f5ec59'
+IT_RUNNER_IMAGE = 'sha256:4b2db988d264fe94d812ab5ecc67e49b66b382fc7a3266dbc05aa606e5738fb3'
+
 COMMANDS = (
     ('.', ('python3', '-B', 'tools/check_demo_schema.py')),
     ('.', ('python3', '-B', '-m', 'unittest', 'discover', '-s', 'tests', '-p', 'test_dev_checks.py')),
@@ -46,29 +49,29 @@ for directory,command in bundle['commands']:
  log=root/'runner-output.log'
  try:
   with log.open('wb') as output:
-   result=subprocess.run(command,cwd=root/directory,stdin=subprocess.DEVNULL,stdout=output,stderr=subprocess.STDOUT,timeout=300)
+   result=subprocess.run(command,cwd=root/directory,stdin=subprocess.DEVNULL,stdout=output,stderr=subprocess.STDOUT,timeout=900 if command[-1]=='verify' else 300)
   code=result.returncode
  except subprocess.TimeoutExpired: code=124
  except OSError: code=127
  reports=[]
  missing_classes=[]
- if directory=='backend' and not code:
+ if directory=='backend':
   folders=['surefire-reports']+(['failsafe-reports'] if command[-1]=='verify' else [])
   for folder in folders:
    paths=list((root/'backend'/'target'/folder).glob('TEST-*.xml'))
-   if not paths or len(paths)>1000: code=65; break
+   if not paths or len(paths)>1000: code=code or 65; break
    for path in paths:
-    if path.stat().st_size>4*1024*1024: code=65; break
+    if path.stat().st_size>4*1024*1024: code=code or 65; break
     try:
      suite=ET.parse(path).getroot()
      record=dict(name=path.name,kind=folder,**{k:int(suite.attrib.get(k,0)) for k in ('tests','failures','errors','skipped')})
      reports.append(record)
-     if record['tests']<=0 or any(record[k] for k in ('failures','errors','skipped')): code=65
-    except (OSError,ValueError,ET.ParseError): code=65
+     if record['tests']<=0 or any(record[k] for k in ('failures','errors','skipped')): code=code or 65
+    except (OSError,ValueError,ET.ParseError): code=code or 65
   required={name for arg in command if arg.startswith('-Dtest=') for name in arg[7:].split(',')}
   reported={record['name'].removeprefix('TEST-').removesuffix('.xml').rsplit('.',1)[-1] for record in reports}
   missing_classes=sorted(required-reported)
-  if missing_classes: code=65
+  if missing_classes: code=code or 65
  tail=''
  if code and log.exists():
   with log.open('rb') as stream:
@@ -110,11 +113,13 @@ def export_tree(repository, revision):
     return files, modes, tree
 
 
-def run(files, modes, image, *, docker='docker', commands=COMMANDS):
+def run(files, modes, image, *, docker='docker', commands=COMMANDS, it_network=None):
     validate_files(files)
     if not re.fullmatch('sha256:[a-f0-9]{64}', image) or set(modes) != set(files):
         raise ValueError('pinned image and complete modes required')
     tree = tree_id(files, modes)
+    if it_network is not None and (tree != IT_BASELINE_TREE or image != IT_RUNNER_IMAGE or commands != COMMANDS):
+        raise ValueError('isolated test engine is restricted to the reviewed baseline')
     name = 'setupai-orbita-offline-' + uuid.uuid4().hex
     payload = json.dumps(dict(files={k: base64.b64encode(v).decode() for k, v in files.items()},
                               modes=modes, commands=commands)).encode()
@@ -126,17 +131,27 @@ def run(files, modes, image, *, docker='docker', commands=COMMANDS):
             return subprocess.run([*prefix, *args], env=env, capture_output=True, check=True,
                                   timeout=kwargs.pop('timeout', 30), **kwargs).stdout
         try:
-            cid = control('create', '-i', '--name', name, '--pull=never', '--network=none',
+            network = 'none'
+            engine_env = []
+            if it_network is not None:
+                if not re.fullmatch('orbita-it-[a-f0-9]{32}', it_network):
+                    raise ValueError('invalid test network')
+                if control('network', 'inspect', '--format', '{{.Internal}}', it_network).strip() != b'true':
+                    raise ValueError('internal network required')
+                network = it_network
+                engine_env = ['DOCKER_HOST=tcp://engine:2375', 'TESTCONTAINERS_HOST_OVERRIDE=engine']
+            cid = control('create', '-i', '--name', name, '--pull=never', '--network=' + network,
                 '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
-                '--user=1000:1000', '--memory=2g', '--memory-swap=2g', '--pids-limit=128',
+                '--user=1000:1000', *(['--memory=4g', '--memory-swap=4g', '--pids-limit=1024']
+                    if it_network else ['--memory=2g', '--memory-swap=2g', '--pids-limit=128']),
                 '--cpus=2', '--no-healthcheck', '--log-driver=none',
                 '--tmpfs=/tmp:rw,exec,nosuid,nodev,size=1g', '--entrypoint=/usr/bin/env', image,
                 '-i', 'HOME=/tmp', 'PATH=/opt/java/openjdk/bin:/home/runner/.local/bin:/usr/local/bin:/usr/bin:/bin',
-                'JAVA_HOME=/opt/java/openjdk', 'python3', '-I', '-B', '-c', BOOT).decode().strip()
+                'JAVA_HOME=/opt/java/openjdk', *engine_env, 'python3', '-I', '-B', '-c', BOOT).decode().strip()
             spec, = json.loads(control('inspect', cid))
             host_config = spec['HostConfig']
             if (spec['Image'] != image or spec['Mounts'] or host_config['Privileged']
-                    or host_config['NetworkMode'] != 'none' or not host_config['ReadonlyRootfs']
+                    or host_config['NetworkMode'] != network or not host_config['ReadonlyRootfs']
                     or spec['Config']['User'] != '1000:1000' or host_config['CapAdd']
                     or host_config['Devices'] or 'ALL' not in host_config['CapDrop']):
                 raise ValueError('container isolation mismatch')
@@ -169,7 +184,7 @@ def run(files, modes, image, *, docker='docker', commands=COMMANDS):
                 raise ValueError('unexpected runner response')
             result = json.loads(raw)
             return result | dict(tree=tree, image=image, container=cid,
-                                 network='none', live_acceptance=False)
+                                 network=network, live_acceptance=False)
         finally:
             control('rm', '-f', name)
 
