@@ -215,7 +215,7 @@ def checks_ready(head, checks, required_checks):
 
 
 def finish_cycle(recovery, run, expected, remote, recheck, candidates, *, budget,
-                 ci=None, now=None, timeout=1800):
+                 ci=None, now=None, timeout=1800, closeout=None):
     """Offline completion controller; all remote and policy capabilities injected."""
     previous = recovery.progress(run) or {}
     if budget <= 0:
@@ -262,7 +262,10 @@ def finish_cycle(recovery, run, expected, remote, recheck, candidates, *, budget
         progress.update(next_action='wait_main_ci', stop_reason=None)
     else:
         progress.update(next_action='stop', stop_reason=observation['reason'] or 'ci_deadline_exceeded')
-    return recovery.progress(run, progress)
+    recovery.progress(run, progress)
+    if progress['next_action'] == 'reconcile_criteria' and closeout is not None:
+        return closeout.finish(recovery, run, progress)
+    return progress
 
 
 def dispatch_next(recovery, run, receiver):
