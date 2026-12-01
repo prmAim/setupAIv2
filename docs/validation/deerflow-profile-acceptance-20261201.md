@@ -62,6 +62,11 @@ Business Logic P2 (частичное восстановление workspace) и
 воспроизвела запись устаревшего checkpoint после timeout: execution lock теперь
 охватывает все записи, конкурент возвращает `execution_busy` без изменения state.
 Оба исправления прошли RED → GREEN; профильные тесты — 18 PASS.
+Полный локальный provider/native набор после исправлений — 358 PASS;
+Windows host suite — 108 tests, 15 Linux-only skipped. Preflight/environment/docs
+PASS. Первый PR CI выявил отсутствие `/tests` в наследуемом PYTHONPATH новых
+процессов (356 PASS, 2 import failures); путь добавлен в штатный workflow.
+Итоговый CI точного head и merge SHA проверяется отдельно, ссылки — в квитанции PR.
 
 Runner проверяет manifest RepoDigest → image ID → container Image. Эти digest
 могут различаться в Docker stores; `inspected_image` в evidence означает

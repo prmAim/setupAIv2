@@ -53,7 +53,7 @@ jobs:
           docker run --rm --pull never --network none --read-only --cap-drop ALL \
             --security-opt no-new-privileges --pids-limit 128 --memory 1g \
             --tmpfs /tmp:rw,nosuid,nodev,size=256m \
-            --env PYTHONPATH=/probe:/opt/setupaiv2-runtime --env DEER_FLOW_HOME=/tmp/deerflow \
+            --env PYTHONPATH=/probe:/tests:/opt/setupaiv2-runtime --env DEER_FLOW_HOME=/tmp/deerflow \
             --mount "type=bind,source=$PWD/tools,target=/probe/tools,readonly" \
             --mount "type=bind,source=$PWD/infra/deerflow/engineering-skills,target=/bundle,readonly" \
             --mount "type=bind,source=$PWD/tests/deerflow,target=/tests,readonly" \
