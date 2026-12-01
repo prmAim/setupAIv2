@@ -9,6 +9,9 @@
 
 Продолжение разработки: [план автономного цикла](docs/plans/deerflow-autonomous-cycle.md).
 
+Проверки Windows/Linux, container probes и завершение поставки:
+[инструкция](docs/agents/verification.md).
+
 Исследование интеграции: [готовые пути Codex + DeerFlow и предложение упрощения](docs/validation/codex-deerflow-integration-research-20261127.md)
 — сравнение на 27.11.2026, офлайн-доказательства и границы будущей живой проверки.
 
