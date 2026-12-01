@@ -147,6 +147,12 @@ class Recovery:
             db.execute('INSERT INTO handoff VALUES (?,?)', (run, canonical(selected)))
             return selected
 
+    def handoff(self, run):
+        """Read a durable selection, distinguishing no selection from no work."""
+        with closing(sqlite3.connect(self.path)) as db:
+            row = db.execute('SELECT next FROM handoff WHERE run=?', (run,)).fetchone()
+        return dict(task=json.loads(row[0])) if row else None
+
 
 def reconcile_merge(recovery, operation, expected, remote, recheck):
     """Injected trusted policy and remote; no default live merge adapter.
@@ -215,7 +221,7 @@ def checks_ready(head, checks, required_checks):
 
 
 def finish_cycle(recovery, run, expected, remote, recheck, candidates, *, budget,
-                 ci=None, now=None, timeout=1800, closeout=None):
+                 ci=None, now=None, timeout=1800, closeout=None, next_work=None):
     """Offline completion controller; all remote and policy capabilities injected."""
     previous = recovery.progress(run) or {}
     if budget <= 0:
@@ -264,11 +270,35 @@ def finish_cycle(recovery, run, expected, remote, recheck, candidates, *, budget
         progress.update(next_action='stop', stop_reason=observation['reason'] or 'ci_deadline_exceeded')
     recovery.progress(run, progress)
     if progress['next_action'] == 'reconcile_criteria' and closeout is not None:
-        return closeout.finish(recovery, run, progress)
+        progress = closeout.finish(recovery, run, progress)
+        if progress['next_action'] == 'closeout_confirmed' and next_work is not None:
+            return next_work.finish(recovery, run, progress)
     return progress
 
 
-def dispatch_next(recovery, run, receiver):
+def completion_ready(progress):
+    """Check durable evidence consistency; never grants live permission."""
+    try:
+        expected = progress['binding']['expected']
+        closeout = progress['closeout']
+        readback = closeout['readback']
+        required = {'criteria', 'comment'} | ({'close'} if closeout['complete'] else set())
+        return (progress['merge'] == 'merged' and progress['main_ci']['status'] == 'success'
+                and bool(progress['main_ci']['runs'])
+                and all(r['head_sha'] == progress['merge_commit'] and r['event'] == 'push'
+                        and r['head_branch'] == expected['base'] and r['status'] == 'completed'
+                        and r['conclusion'] == 'success' for r in progress['main_ci']['runs'])
+                and required <= closeout['receipts'].keys()
+                and readback['repository'] == expected['repository']
+                and readback['issue_number'] == expected['issue_number']
+                and readback['main_sha'] == progress['merge_commit']
+                and readback['state'] == ('closed' if closeout['complete'] else 'open')
+                and (not closeout['complete'] or readback['state_reason'] == 'completed'))
+    except (KeyError, TypeError, AttributeError):
+        return False
+
+
+def dispatch_next(recovery, run, receiver, *, recheck=None):
     """Reconcile delivery before sending. Receiver must durably deduplicate key.
 
     A lost receipt never triggers another send; a query resolves it or stops.
@@ -276,11 +306,25 @@ def dispatch_next(recovery, run, receiver):
     progress = recovery.progress(run)
     if not progress or progress.get('next_action') not in ('dispatch', 'dispatched'):
         return progress
+    if not completion_ready(progress):
+        return recovery.progress(run, progress | dict(next_action='stop', stop_reason='completion_unconfirmed'))
+    if recheck is None or not recheck():
+        return recovery.progress(run, progress | dict(next_action='stop', stop_reason='dispatch_not_authorized'))
     task = progress['task']
+    assignment = recovery.handoff(run)
+    expected = progress['binding']['expected']
+    if (assignment is None or assignment['task'] != task
+            or task.get('repository') != expected['repository']
+            or type(task.get('issue_number')) is not int or task['issue_number'] <= 0
+            or task['issue_number'] == expected['issue_number']
+            or not isinstance(task.get('run_id'), str) or not re.fullmatch('[0-9a-f]{32}', task['run_id'])):
+        return recovery.progress(run, progress | dict(next_action='stop', stop_reason='assignment_unconfirmed'))
     operation = run + ':dispatch'
     binding = fingerprint(task)
     try:
         receipt = receiver.observe(operation)
+        if not recheck():
+            return recovery.progress(run, progress | dict(next_action='stop', stop_reason='dispatch_not_authorized'))
         if receipt is None and recovery.reserve_effect(operation, binding):
             try:
                 receiver.deliver(operation, task)
@@ -290,5 +334,7 @@ def dispatch_next(recovery, run, receiver):
     except (ConnectionError, TimeoutError):
         receipt = None
     if receipt == binding:
+        if not recheck():
+            return recovery.progress(run, progress | dict(next_action='stop', stop_reason='dispatch_not_authorized'))
         return recovery.progress(run, progress | dict(next_action='dispatched', stop_reason=None))
     return recovery.progress(run, progress | dict(next_action='stop', stop_reason='dispatch_unconfirmed'))

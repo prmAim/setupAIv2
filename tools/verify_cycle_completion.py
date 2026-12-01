@@ -1,4 +1,4 @@
-"""Process death at merge/main-CI; separate legacy delivery primitive fixture."""
+"""Process deaths from merge through main-CI, closeout, assignment and delivery."""
 import argparse
 from contextlib import closing
 import json
@@ -9,11 +9,12 @@ import subprocess
 import sys
 import tempfile
 
-from tools.cycle_recovery import Recovery, dispatch_next, fingerprint, finish_cycle, reconcile_merge
+from tools.cycle_recovery import Recovery, fingerprint, finish_cycle, reconcile_merge
 from tools.cycle_ci import MainCI
+from tools.cycle_closeout import IssueCloseout
+from tools.cycle_next import NextWork
+from tools.verify_cycle_closeout import GOAL, EVIDENCE, EXPECTED, IssueRemote
 
-EXPECTED = dict(repository='fixture/orbita', pr=7, head='c' * 40, base='main',
-                goal='fixture-v1', tree='d' * 40)
 CANDIDATE = dict(repository='fixture/orbita', issue_number=2, ready=True)
 
 
@@ -59,7 +60,13 @@ class Receiver:
 
 
 def worker(root, phase):
-    recovery = Recovery(root / 'controller.sqlite')
+    class CrashRecovery(Recovery):
+        def next_task(self, *args, **kwargs):
+            task = super().next_task(*args, **kwargs)
+            if phase == 'assign':
+                os._exit(87)
+            return task
+    recovery = CrashRecovery(root / 'controller.sqlite')
     remote = Remote(root / 'remote.sqlite', phase == 'merge')
     receiver = Receiver(root / 'receiver.sqlite', phase == 'deliver')
     if phase == 'merge':
@@ -76,27 +83,26 @@ def worker(root, phase):
         return dict(total_count=1, workflow_runs=[row]) if '?' in path else row
 
     ci = MainCI('fixture/orbita', {10: '.github/workflows/ci.yml'}, request)
+    closeout = IssueCloseout(GOAL, EVIDENCE, IssueRemote(root / 'issue.sqlite'), lambda: True)
+    next_work = NextWork(lambda: dict(status='selected', repo='fixture/orbita', number=2),
+                         receiver, lambda: True)
     result = finish_cycle(recovery, 'run', EXPECTED, remote, lambda _: True, [CANDIDATE],
-                          budget=1, ci=ci, now=10 if phase == 'waiting' else 20, timeout=30)
-    assert result['merge_commit'] == 'e' * 40 and remote.count() == 1 and 'task' not in result
+        budget=1, ci=ci, now=10 if phase == 'waiting' else 20, timeout=30, closeout=closeout,
+        next_work=None if phase in ('waiting', 'green') else next_work)
+    assert result['merge_commit'] == 'e' * 40 and remote.count() == 1
     assert result['ci_deadline'] == 40
     if phase == 'waiting':
         assert result['next_action'] == 'wait_main_ci'
         os._exit(77)
-    assert result['next_action'] == 'reconcile_criteria'
     if phase == 'green':
+        assert result['next_action'] == 'closeout_confirmed' and 'task' not in result
         os._exit(78)
-
-    # Keep the previously tested delivery primitive as an explicitly separate
-    # fixture. This is not controller closeout or permission to dispatch.
-    task = recovery.next_task('delivery-fixture', 'fixture/orbita', [CANDIDATE], merged=True)
-    recovery.progress('delivery-fixture', dict(next_action='dispatch', task=task))
-    delivered = dispatch_next(recovery, 'delivery-fixture', receiver)
-    assert delivered['next_action'] == 'dispatched' and receiver.counts() == [1, 1]
+    assert result['next_action'] == 'dispatched' and receiver.counts() == [1, 1]
+    assert result['task']['issue_number'] == 2
+    assert result['closeout']['readback']['state'] == 'closed'
     assert recovery.next_task('other', 'fixture/orbita', [CANDIDATE], merged=True) is None
     print(json.dumps(dict(status='passed', merge_requests=remote.count(), assigned_tasks=1,
-                          delivery_requests=1, accepted_tasks=1, completion=result,
-                          separate_delivery_fixture=delivered, live_calls=0)))
+                          delivery_requests=1, accepted_tasks=1, completion=result, live_calls=0)))
 
 
 def main():
@@ -108,7 +114,8 @@ def main():
         worker(args.root, args.worker)
         return
     with tempfile.TemporaryDirectory() as tmp:
-        for phase, expected_code in [('merge', 76), ('waiting', 77), ('green', 78), ('deliver', 79), ('verify', 0)]:
+        for phase, expected_code in [('merge', 76), ('waiting', 77), ('green', 78),
+                                     ('assign', 87), ('deliver', 79), ('verify', 0)]:
             result = subprocess.run([sys.executable, '-B', '-m', 'tools.verify_cycle_completion',
                 '--worker', phase, '--root', tmp], capture_output=True, text=True, timeout=30)
             if result.returncode != expected_code:
