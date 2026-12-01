@@ -74,7 +74,10 @@ runner. Для допуска новых правок потребуется с�
 Вывод Failsafe: 332 теста, failures 0, errors 1, skipped 0. Ошибка
 `CapitalTimingIT.completionWaitingOnAnnotationLockUsesTheCommittedPayload`:
 в строке 342 результат `annotateUndelivered(...)` оказался false.
-Причина такого результата пока не установлена. Допуск закрыт.
+На этом историческом прогоне причина ещё не была установлена, допуск был закрыт.
+Последующее исправление теста и полный успешный verify описаны в
+[отчёте CapitalTiming](../../docs/validation/orbita-capital-timing-20261130.md);
+актуальные границы приёмки — в [сводке состояния](../../docs/validation/project-status-20261201.md).
 Первая попытка с лимитом 128 PID завершилась ошибкой создания потока JVM;
 завершённый прогон использовал 1024 PID и 4 ГБ. Исходное дерево сохранилось.
 Доказательства в рабочей копии: `.scratch/cycle-tests/orbita-postgres-final.json`,
