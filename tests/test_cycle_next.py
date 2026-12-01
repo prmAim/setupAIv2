@@ -24,6 +24,19 @@ class Receiver:
 
 
 class NextWorkTests(unittest.TestCase):
+    def test_selector_process_failure_persists_queue_stop(self):
+        from tools.cycle_next import NextWork
+        def unavailable():
+            raise FileNotFoundError('private executable path')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'state.sqlite'
+            receiver = Receiver()
+            result = complete(path, IssueRemote(), next_work=NextWork(unavailable, receiver, lambda: True))
+            self.assertEqual(result['stop_reason'], 'queue_observation_failed')
+            self.assertEqual(Recovery(path).progress('run'), result)
+            self.assertEqual(receiver.requests, [])
+            self.assertNotIn('private executable', str(result))
+
     def test_foreign_task_cannot_be_dispatched_from_valid_closeout(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'state.sqlite'

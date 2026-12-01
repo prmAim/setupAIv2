@@ -61,5 +61,5 @@ class NextWork:
             return dispatch_next(recovery, run, self.receiver, recheck=self.authorize)
         except PermissionError:
             return stop('next_work_not_authorized')
-        except (ConnectionError, TimeoutError, Diagnostic, ValueError, KeyError, TypeError):
+        except (OSError, Diagnostic, ValueError, KeyError, TypeError):
             return stop('queue_observation_failed')
