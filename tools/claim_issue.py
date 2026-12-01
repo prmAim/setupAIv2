@@ -50,6 +50,39 @@ def verify(issue_read, body, owner, known_id):
     return comment_id
 
 
+def verify_owned_claim(claim, github):
+    """Read-only lifecycle proof under the caller's execution lock.
+
+    Initial eligibility remains in run_profile. This proves the original marker,
+    not permission to write, merge or close. Policy is checked separately.
+    """
+    repo, number, run, owner, known = (claim[k] for k in
+                                      ('repo', 'number', 'run_id', 'owner', 'claim_id'))
+    from .select_issue import REPOSITORY
+    if (not isinstance(repo, str) or not REPOSITORY.fullmatch(repo)
+            or type(number) is not int or number <= 0 or type(owner) is not int or owner <= 0
+            or type(known) is not int or known <= 0 or not isinstance(run, str)
+            or not re.fullmatch('[0-9a-f]{32}', run)):
+        raise Diagnostic('invalid owned claim identity')
+    path = f'repos/{repo}/issues/{number}'
+
+    def read(*, verify_claim):
+        issue = github(['--method', 'GET', path])
+        rows = pages(github, path + '/comments?per_page=100')
+        ids = [row['id'] for row in rows]
+        if (type(issue['number']) is not int or issue['number'] != number or 'pull_request' in issue
+                or issue['repository_url'].lower() != f'https://api.github.com/repos/{repo}'.lower()
+                or issue['state'] not in ('open', 'closed')
+                or type(issue['comments']) is not int or issue['comments'] != len(rows)
+                or any(type(i) is not int or i <= 0 for i in ids) or len(set(ids)) != len(ids)
+                or rows != pages(github, path + '/comments?per_page=100')
+                or issue != github(['--method', 'GET', path])):
+            raise Diagnostic('incomplete or unstable ownership evidence')
+        return verify_claim([row for row in rows if '<!-- setupai:claim' in row['body'].lower()])
+
+    return verify(read, f'<!-- setupai:claim v1 {repo}#{number} {run} {owner} -->', owner, known)
+
+
 def select_for_claim(name, profile, github):
     observed = {}
     def remember(adapter, path):

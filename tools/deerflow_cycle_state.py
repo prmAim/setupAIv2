@@ -27,6 +27,7 @@ class CycleProgress(TypedDict):
     recovery_run: NotRequired[str]
     engineering_goal: NotRequired[dict]
     engineering: NotRequired[dict]
+    profile: NotRequired[dict]
 
 
 class CycleState(AgentState):
