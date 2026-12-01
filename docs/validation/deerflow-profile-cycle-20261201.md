@@ -1,6 +1,7 @@
 # Единый запуск профиля — #47
 
-Статус: реализация и проверки в работе; это не допуск живого запуска.
+Статус: локальная офлайн-проверка PASS; удалённые CI и merge-квитанция —
+в связанном PR задачи #47. Это не допуск живого запуска.
 
 [`ProfileCycle.run`](../../tools/profile_cycle.py) собирает существующие claim,
 `resume_engineering`, `publish_cycle`/`Draft`, `review_ready`, `finish_cycle`,
@@ -30,6 +31,11 @@ Orbita reviewed-tree runner не получает такого статуса о
 кандидата не используется как remote approval. Запрет merge сохраняет
 `wait_merge`; отсутствие актуального review — `wait_review`. Неизвестные
 эффекты обрабатываются исходными журналами без слепой повторной записи.
+Publisher получает сохранённые bytes/evidence/tree/PR body из инженерного
+прохода, без второго proposal. Его binding включает эти данные; наблюдение PR
+проверяет фактическое описание. Полнота policy и обязательные навыки
+проверяются до claim. Повтор после сбоя чтения очереди разрешён только при
+доказанном отсутствии durable claim intent.
 
 ## Проверки
 
@@ -38,9 +44,28 @@ TDD через согласованную публичную границу ко
 с broker fixture запускает unittest в дочернем Python. Это не проверка
 изоляции произвольного недоверенного кода.
 
-Проверены отдельные сценарии ownership на закрытой Issue, изменённый/удалённый/
-дублированный маркер и нестабильное чтение. Полный итог проверок и ревью
-будет записан перед PR. Матрица crash/clean workspace/two profiles — #48.
+Проверены ownership на закрытой Issue, изменённый/удалённый/дублированный
+маркер, нестабильное чтение, runner admission, потеря обязательных tools/skill,
+полнота policy, восстановление selection до intent, запрещённый merge,
+смена head, отсутствие повторного proposal, PR body и переход к следующей Issue.
+
+- Windows suite: 107 tests, 15 ожидаемых Linux-only skips; prerequisites,
+  environment и repository docs PASS.
+- Полный provider/native набор на `d18ab3e`: 342 PASS. После `556d672`
+  дополнительные две регрессии policy/selection: 2 PASS; итоговый полный
+  набор из 344 тестов проверяет CI PR (результат смотреть по точному head).
+- Linux claim: 15 PASS после `556d672`. Первый локальный запуск этого
+  целевого набора не имел mount `claim.py`; исправленная команда сохранила
+  изолированный launcher, код ради ошибки окружения не менялся.
+- Прежний publication process probe: PASS (lost response и ambiguous effect,
+  по одному POST без дублей); engineering resume: 3 процесса PASS,
+  8 synthetic model calls, 1 candidate write, 2 runner calls.
+- Standards: 2 замечания исправлены; Spec: 3 исправлены, включая повторное
+  замечание о составе обязательных skills. Security: 0; Business Logic:
+  2 исправлены; Duplication: 1 исправлено. Все исправления прочитаны повторно
+  независимыми reviewers. Открытых замечаний нет.
+
+Матрица crash/clean workspace/two profiles — #48.
 
 ## Источники и ограничения
 
