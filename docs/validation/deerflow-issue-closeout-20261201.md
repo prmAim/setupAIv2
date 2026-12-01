@@ -60,7 +60,9 @@ Context7 01.12.2026 подтвердил:
 - Негативные сценарии: неполное evidence, changed main/criteria, lost response,
   неопределённый эффект, конкурентная правка, manual reopen, read-only и отсутствие
   conditional-write capability. Внешний эффект не повторяется при неизвестном исходе.
-- Полный provider suite, review и remote CI фиксируются при поставке.
+- Полный provider suite: 336 PASS; environment/docs checks: PASS.
+- Независимые Standards, Spec, Security, Business Logic, Duplication + Dead Code:
+  по 0 подтверждённых находок. Remote CI и merge SHA фиксируются в PR при поставке.
 
 Live model/auth/Gateway/services/GitHub-контроллер: NOT_RUN. Следующий этап #46 —
 выбор и dispatch только после подтверждённого closeout/readback; пока данный
