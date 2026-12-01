@@ -107,10 +107,12 @@ class Draft:
         unconfirmed = False
         if p.repo != claim['repo'] or not p.commands or not p.protected:
             return report
+        stage = 'snapshot'
         try:
             source = p.snapshot(self.directory)
             report['profile_digest'] = sha256(repr(p).encode()).hexdigest()
             binding = self.binding(claim)
+            stage = 'candidate'
             with closing(sqlite3.connect(self.journal)) as db, db:
                 db.execute('CREATE TABLE IF NOT EXISTS candidate (run TEXT PRIMARY KEY, binding TEXT, data BLOB)')
                 row = db.execute('SELECT binding,data FROM candidate WHERE run=?', (claim['run_id'],)).fetchone()
@@ -128,6 +130,7 @@ class Draft:
                 if not row:
                     db.execute('INSERT INTO candidate VALUES (?,?,?)', (claim['run_id'], binding, data))
             digest = sha256(data).hexdigest()
+            stage = 'evidence'
             with closing(sqlite3.connect(self.journal)) as db, db:
                 db.execute('CREATE TABLE IF NOT EXISTS proof (run TEXT PRIMARY KEY, binding TEXT, digest TEXT, head TEXT, evidence TEXT)')
                 proof = db.execute('SELECT binding,digest,head,evidence FROM proof WHERE run=?', (claim['run_id'],)).fetchone()
@@ -158,6 +161,7 @@ class Draft:
             if evidence.get('status') != 'passed' or evidence['exit'] != 0:
                 return report
             report['status'] = 'not_run'
+            stage = 'prepare'
             branch = 'setupai/{number}-{run_id}'.format(**claim)
             if remote.ref(p.repo, p.base) != p.revision:
                 return report | dict(status='remote_conflict')
@@ -177,6 +181,7 @@ class Draft:
                     db.execute('INSERT INTO proof VALUES (?,?,?,?,?)',
                                (claim['run_id'], binding, digest, head, json.dumps(evidence)))
             report.update(head=head, branch=branch)
+            stage = 'publication'
             def observe():
                 return remote.ref(p.repo, branch), remote.drafts(p.repo, branch)
             def attempt(kind, write, *args):
@@ -223,10 +228,18 @@ class Draft:
                     return report | dict(status='draft', pr='https://github.com/{}/pull/{}'.format(p.repo, pr['number']))
             return report | dict(status='remote_conflict')
         except AdapterFailure as exc:
+            report['status'] = 'adapter_error'
             if exc.args in [('quota_exhausted',), ('auth_expired',), ('network_blocked',), ('invalid_evidence',)]:
                 report['status'] = exc.args[0]
         except (ConnectionError, TimeoutError):
-            report['status'] = 'write_unconfirmed' if unconfirmed else 'network_blocked'
-        except (ValueError, OSError, KeyError, TypeError, sqlite3.Error):
-            pass
+            report['status'] = 'network_blocked'
+        except sqlite3.Error:
+            report['status'] = 'journal_error'
+        except OSError:
+            report['status'] = 'io_error'
+        except (ValueError, KeyError, TypeError):
+            report['status'] = 'validation_failed'
+        if unconfirmed:
+            report['status'] = 'write_unconfirmed'
+        report['failure_stage'] = stage
         return report
