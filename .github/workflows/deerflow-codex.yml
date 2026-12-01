@@ -1,6 +1,8 @@
 name: DeerFlow Codex offline
 
 on:
+  push:
+    branches: [main]
   pull_request:
     paths:
       - 'infra/deerflow/**'
