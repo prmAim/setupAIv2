@@ -79,8 +79,8 @@ class QueueRemote:
         return self.remotes[goal['issue_number']].read(goal) | dict(main_sha=self.current_main())
 
     def find(self, operation):
-        return next((remote.find(operation) for remote in self.remotes.values()
-                     if remote.find(operation) is not None), None)
+        return next((receipt for remote in self.remotes.values()
+                     if (receipt := remote.find(operation)) is not None), None)
 
     def apply(self, kind, operation, binding, expected, payload):
         remote = self.remotes[expected['issue_number']]
@@ -100,11 +100,7 @@ class QueueRemote:
 
 
 def worker(root, repository, run, task=None):
-    from unittest.mock import patch
-    from langchain_core.language_models import BaseChatModel
-    from langgraph.checkpoint.sqlite import SqliteSaver
     from test_profile_cycle import fixture_cycle
-    from tools.profile_cycle import profile_agent
     from tools.cycle_ci import MainCI
 
     root = root.resolve()
@@ -143,22 +139,8 @@ def worker(root, repository, run, task=None):
     project.issue_remote, project.receiver = remote, remote
     project.ci = MainCI(repository, {10: '.github/workflows/ci.yml'}, remote.ci)
 
-    class NeverModel(BaseChatModel):
-        @property
-        def _llm_type(self):
-            return 'offline-queue-lead'
-
-        def _generate(self, *args, **kwargs):
-            raise AssertionError('lead inference forbidden')
-
-    config = dict(configurable=dict(thread_id=run))
-    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
-            patch('tools.project_gate.isolated', side_effect=fixture.broker), \
-            SqliteSaver.from_conn_string(str(root / 'native.sqlite')) as saver:
-        agent = profile_agent(cycle, NeverModel(), saver)
-        pending = agent.get_state(config)
-        result = agent.invoke(None if pending.next else dict(
-            messages=[dict(role='user', content='offline queue')], cycle=dict(run_id=run, task=task)), config)['cycle']
+    from tools.verify_profile_cycle import invoke_native
+    result = invoke_native(cycle, fixture, root, run, dict(task=task))['cycle']
     require(result['next_action'] in ('dispatched', 'no_work'), str(result))
     saved = cycle.recovery.progress('profile:' + run)
     counts = {number: item.counts() for number, item in remotes.items()}

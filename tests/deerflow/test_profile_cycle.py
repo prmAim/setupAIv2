@@ -390,6 +390,10 @@ def test_unknown_model_intent_stops_with_preserved_reason_without_retry(tmp_path
 
 def test_profile_revalidates_owner_goal_policy_candidate_and_permissions(tmp_path):
     cycle, fixture, remote = fixture_cycle(tmp_path, merge=False)
+    profile = tmp_path / 'admitted-profile.json'
+    original = fixture.role.profile.read_bytes()
+    profile.write_bytes(original)
+    cycle.project.role = type(fixture.role)(fixture.role.bundle, profile, fixture.role.app_config)
     with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
             patch('tools.project_gate.isolated', side_effect=fixture.broker):
         assert cycle.run(RUN)['next_action'] == 'wait_merge'
@@ -401,6 +405,9 @@ def test_profile_revalidates_owner_goal_policy_candidate_and_permissions(tmp_pat
         cycle.policy['budget'] = 2
         assert cycle.run(RUN)['stop_reason'] == 'profile_binding_changed'
         cycle.policy['budget'] = 1
+        profile.write_bytes(original + b'\n')
+        assert cycle.run(RUN)['next_action'] == 'stop'
+        profile.write_bytes(original)
         source = tmp_path / 'work/solution.py'
         source.write_text('def add(a, b): return 0\n')
         assert cycle.run(RUN)['stop_reason'] == 'candidate_changed'
@@ -422,4 +429,44 @@ def test_competing_execution_owner_cannot_claim(tmp_path):
     with locked(cycle.execution_state):
         result = cycle.run(RUN)
     assert result['next_action'] == 'stop'
+    assert remote.effects == fixture.seen == []
+
+
+def test_interrupted_workspace_restore_can_resume_without_partial_tree(tmp_path):
+    class InterruptedRecovery(Recovery):
+        def restore(self, run, destination):
+            destination = Path(destination)
+            destination.mkdir()
+            (destination / 'solution.py').write_text('partial')
+            raise OSError('fixture disk interruption')
+    cycle, fixture, remote = fixture_cycle(tmp_path)
+    cycle.project.workspace = tmp_path / 'work'
+    shutil.rmtree(cycle.project.workspace)
+    cycle.recovery = InterruptedRecovery(cycle.recovery.path)
+    assert cycle.run(RUN)['stop_reason'] == 'profile_io_failed'
+    assert not cycle.project.workspace.exists()
+    cycle.recovery = Recovery(cycle.recovery.path)
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
+            patch('tools.project_gate.isolated', side_effect=fixture.broker):
+        assert cycle.run(RUN)['next_action'] == 'no_work'
+    assert remote.effects.count('claim') == 1
+
+
+def test_competing_owner_timeout_does_not_overwrite_active_checkpoint(tmp_path):
+    from threading import Thread
+    import time
+    from tools.claim_issue import locked
+    cycle, fixture, remote = fixture_cycle(tmp_path)
+    key = 'profile:' + RUN
+    cycle.recovery.progress(key, dict(active='before'))
+    def advance():
+        time.sleep(0.2)
+        cycle.recovery.progress(key, dict(active='confirmed'))
+    with locked(cycle.execution_state):
+        writer = Thread(target=advance)
+        writer.start()
+        result = cycle.run(RUN)
+        writer.join()
+    assert result['next_action'] == 'stop'
+    assert cycle.recovery.progress(key) == dict(active='confirmed')
     assert remote.effects == fixture.seen == []

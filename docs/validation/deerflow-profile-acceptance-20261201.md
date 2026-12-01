@@ -55,6 +55,14 @@ read-only closeout с сохранением подготовленного ит
 Причина `phase_unconfirmed` сохраняется, подготовленный closeout не теряется
 при отозванных правах. Binding включает schema, requirements и dispatched task.
 
+Независимое code-review: Standards 0, Spec 0. Pre-merge: Security 0;
+Business Logic P2 (частичное восстановление workspace) исправлено через staging
+и атомарный rename; Duplication P3 исправлено общим native probe helper.
+Повторное ревью закрыло оба замечания. Дополнительно регрессия конкуренции
+воспроизвела запись устаревшего checkpoint после timeout: execution lock теперь
+охватывает все записи, конкурент возвращает `execution_busy` без изменения state.
+Оба исправления прошли RED → GREEN; профильные тесты — 18 PASS.
+
 Runner проверяет manifest RepoDigest → image ID → container Image. Эти digest
 могут различаться в Docker stores; `inspected_image` в evidence означает
 проверенный manifest pin. Основание: [Docker Engine API](https://github.com/docker/docs/blob/main/_vendor/github.com/moby/moby/api/docs/v1.56.yaml),
