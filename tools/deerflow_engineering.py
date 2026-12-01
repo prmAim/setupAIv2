@@ -1,0 +1,158 @@
+"""Native engineering roles; model output never grants publication permission."""
+import json
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+from pathlib import Path
+
+from tools.cycle_recovery import canonical, fingerprint, checks_ready
+from tools.deerflow_skills import SkillAdmissionError, SkillSession
+
+
+ROLE_TOOLS = {
+    'plan': frozenset({'read_candidate'}),
+    'implement': frozenset({'read_candidate', 'write_candidate'}),
+    'review-standards': frozenset({'read_candidate'}),
+    'review-spec': frozenset({'read_candidate'}),
+    'pr': frozenset({'read_candidate'}),
+}
+
+ROLE_CONTRACTS = {
+    'plan': 'Return JSON {"plan": {"exact criterion": ["check name"]}} covering every supplied criterion.',
+    'implement': 'Apply the approved plan and TDD. Return a JSON object describing the change. The controller runs checks.',
+    'review-standards': 'Review only documented Standards, independently of the Spec reviewer. Read the candidate. '
+                        'Return JSON {"approved": boolean, "head": "reviewed SHA", "findings": []}.',
+    'review-spec': 'Review only compliance with the supplied criteria, independently of the Standards reviewer. Read the candidate. '
+                   'Return JSON {"approved": boolean, "head": "reviewed SHA", "findings": []}.',
+    'pr': 'Prepare a PR description from supplied evidence. Return JSON {"body": "description"}. The controller publishes separately.',
+}
+
+
+class NativeEngineeringRole:
+    def __init__(self, bundle, profile, app_config):
+        self.bundle = bundle
+        self.profile = Path(profile)
+        self.profile_digest = sha256(self.profile.read_bytes()).hexdigest()
+        self.app_config = app_config
+
+    def execute(self, role, skill, context, tools):
+        from deerflow.subagents.config import SubagentConfig
+        from deerflow.subagents.executor import SubagentExecutor, SubagentStatus
+        from deerflow.skills.storage import get_or_new_user_skill_storage
+        from langchain_core.tools import tool
+
+        if sha256(self.profile.read_bytes()).hexdigest() != self.profile_digest:
+            raise SkillAdmissionError('role_profile_changed')
+        if role not in ROLE_TOOLS:
+            raise ValueError('unknown_engineering_role')
+        tools = [entry for entry in tools if entry.name in ROLE_TOOLS[role]]
+        if role == 'implement' and 'write_candidate' not in {entry.name for entry in tools}:
+            raise SkillAdmissionError('missing_role_tool')
+        if role.startswith('review-') and 'read_candidate' not in {entry.name for entry in tools}:
+            raise SkillAdmissionError('missing_role_tool')
+        session = SkillSession.open(self.bundle, self.profile, {'read_file', *(t.name for t in tools)})
+        activated = session.activate(skill, canonical(context), actor='controller')
+        activations = [activated]
+        if role == 'implement':
+            activations.append(session.activate('tdd', canonical(context), actor='controller'))
+        storage = get_or_new_user_skill_storage('engineering', app_config=self.app_config)
+        native = {s.name: s for s in storage.load_skills(enabled_only=True)}
+        selected = {s.name: s for s in session.catalog()}
+        if any(name not in native or native[name].skill_file.resolve() != entry.skill_file.resolve()
+               for name, entry in selected.items()):
+            raise SkillAdmissionError('native_skill_changed')
+
+        @tool
+        def read_file(path: str) -> str:
+            """Read an admitted engineering skill resource by its container path."""
+            for name, entry in native.items():
+                if name not in selected:
+                    continue
+                prefix = self.app_config.skills.container_path + '/' + entry.category.value + '/' + name + '/'
+                if path.startswith(prefix):
+                    content = session.activate(name, '', actor='model')
+                    relative = path[len(prefix):]
+                    if relative == 'SKILL.md':
+                        return content['content']
+                    if relative in content['resources']:
+                        return content['resources'][relative]
+            raise SkillAdmissionError('resource_denied')
+
+        bound = [read_file, *tools]
+        executor = SubagentExecutor(SubagentConfig(
+            name=role, description='Bound engineering phase',
+            system_prompt='Apply the activated engineering process. ' + ROLE_CONTRACTS[role],
+            tools=[t.name for t in bound], skills=list(selected), max_turns=12),
+            tools=bound, app_config=self.app_config, user_id='engineering',
+            thread_id=fingerprint(context), run_id=fingerprint(context) + '-' + role,
+            acceptance_criteria=context['criteria'])
+        task = '/' + skill + ' ' + canonical(context)
+        for dependency in activations[1:]:
+            task += '\nController-activated process ' + dependency['name'] + ':\n' + dependency['content']
+        result = executor.execute(task)
+        if result.status != SubagentStatus.COMPLETED or result.stop_reason:
+            raise ValueError('engineering_phase_incomplete')
+        return dict(role=role, skill=skill, skill_digest=activated['bundle_digest'],
+                    activated_skills=[item['name'] for item in activations],
+                    criteria=context['criteria'], head=context['head'],
+                    context_digest=fingerprint(context), result=result.result)
+
+
+def engineering_pass(role, goal, tools, snapshot, check):
+    """Prepare evidence for the existing publisher, never publish here.
+
+    snapshot/check are trusted project runner capabilities, not model tools.
+    Their observations bind the tested tree and head; callers retain the claim
+    lock and must recheck ownership before the existing publication handoff.
+    """
+    artifacts, checks = [], []
+
+    def execute(phase, skill):
+        context = goal | snapshot() | dict(phase=phase, artifacts=list(artifacts), checks=list(checks))
+        artifact = role.execute(phase, skill, context, tools)
+        artifacts.append(artifact)
+        return json.loads(artifact['result'])
+
+    plan = execute('plan', 'tdd')['plan']
+    if (not isinstance(plan, dict) or not plan or set(plan) != set(goal['criteria'])
+            or any(not isinstance(value, list) or not value
+                   or any(not isinstance(name, str) or not name.strip() for name in value)
+                   for value in plan.values())):
+        raise ValueError('criteria_plan_incomplete')
+    required = sorted({name for values in plan.values() for name in values})
+    checks.append(check())
+    if checks[-1]['status'] != 'failure':
+        return dict(next_action='stop', stop_reason='red_not_observed', artifacts=artifacts, checks=checks)
+    for attempt in range(4):  # Original change plus at most three corrections.
+        execute('implement', 'implement')
+        checks.append(check())
+        if checks[-1]['status'] != 'success':
+            continue
+        expected = snapshot()
+        if any(checks[-1].get(key) != value for key, value in expected.items()):
+            raise ValueError('tested_head_changed')
+        # Capture the same candidate context before either reviewer starts;
+        # neither receives the other axis's report or a writer capability.
+        review_context = goal | expected | dict(
+            artifacts=[a for a in artifacts if not a['role'].startswith('review')], checks=list(checks))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(role.execute, axis, 'code-review',
+                       review_context | dict(phase=axis), tools) for axis in ('review-standards', 'review-spec')]
+            reports = [future.result() for future in futures]
+        artifacts.extend(reports)
+        reviews = [json.loads(report['result']) for report in reports]
+        if snapshot() != expected:
+            raise ValueError('reviewed_head_changed')
+        candidate_checks = [dict(name=name, head=expected['head'], status='success') for name in checks[-1]['checks']]
+        if (all(review.get('approved') is True and review.get('head') == expected['head'] for review in reviews)
+                and checks_ready(expected['head'], candidate_checks, required)):
+            break
+    else:
+        return dict(next_action='stop', stop_reason='repair_budget_exhausted', artifacts=artifacts, checks=checks)
+    body = execute('pr', 'pr')['body']
+    if snapshot() != expected or not isinstance(body, str) or not body.strip():
+        raise ValueError('pr_preparation_changed')
+    if any(marker not in body for marker in (
+            '## Summary', '## Evidence', '## Merge Danger', '**Before:**', '**After:**',
+            '**Door:**', '**Blast Radius:**')) or body.count('```') < 2:
+        raise ValueError('pr_description_incomplete')
+    return expected | dict(next_action='publish', artifacts=artifacts, checks=checks, pr_body=body)

@@ -10,6 +10,7 @@ on:
       - 'tools/build_deerflow_codex.py'
       - 'tools/deerflow_platform.py'
       - 'tools/deerflow_skills.py'
+      - 'tools/deerflow_engineering.py'
       - '.gitattributes'
       - 'tests/test_deerflow_platform.py'
       - 'tests/test_build_deerflow_codex.py'
