@@ -100,11 +100,11 @@ class GitHubDrafts:
             raise ValueError('unknown pull requests')
         return [dict(repo=r['head']['repo']['full_name'], base_repo=r['base']['repo']['full_name'],
                      branch=r['head']['ref'], base=r['base']['ref'], head=r['head']['sha'],
-                     state=r['state'], draft=r['draft'], number=r['number']) for r in rows]
+                     state=r['state'], draft=r['draft'], number=r['number'], body=r.get('body')) for r in rows]
 
-    def create_draft(self, repo, branch, base, number):
+    def create_draft(self, repo, branch, base, number, *, body='Awaiting human review.'):
         self._scope(repo, branch)
         if base != self.profile.base:
             raise ValueError('invalid base')
         self._request('pulls', dict(head=branch, base=base, draft=True, maintainer_can_modify=False,
-                                    title=f'Draft for issue {number}', body='Awaiting human review.'))
+                                    title=f'Draft for issue {number}', body=body))

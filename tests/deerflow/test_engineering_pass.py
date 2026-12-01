@@ -224,7 +224,7 @@ def arithmetic_fixture(tmp_path):
 
     role = NativeEngineeringRole(ROOT, ROOT / 'profiles/activation.json', config())
     return SimpleNamespace(role=role, model=Model(), broker=broker, tools=[write_candidate, read_candidate],
-                           snapshot=snapshot, check=check, seen=seen)
+                           snapshot=snapshot, check=check, seen=seen, profile=profile, baseline=baseline)
 
 
 def test_native_engineering_pass_observes_red_green_review_and_pr(tmp_path):

@@ -50,6 +50,67 @@ def verify(issue_read, body, owner, known_id):
     return comment_id
 
 
+def _stable_comments(github, get_issue, issue, path):
+    rows = pages(github, path)
+    ids = [row['id'] for row in rows]
+    if (type(issue['comments']) is not int or len(ids) != issue['comments']
+            or any(type(i) is not int or i <= 0 for i in ids) or len(set(ids)) != len(ids)
+            or rows != pages(github, path) or issue != github(get_issue)):
+        raise Diagnostic('incomplete or unstable comment evidence')
+    return rows
+
+
+def _claim_intents(state):
+    intents, numbers = {}, set()
+    for path in state.iterdir():
+        match = re.fullmatch(r'([1-9][0-9]*)\.([a-f0-9]{32})\.([1-9][0-9]*)(?:\.([1-9][0-9]*))?', path.name)
+        if not match or match[2] in intents or int(match[1]) in numbers:
+            raise Diagnostic('invalid claim journal')
+        numbers.add(int(match[1]))
+        intents[match[2]] = (int(match[1]), int(match[3]), int(match[4]) if match[4] else None)
+    return intents, numbers
+
+
+def resume_or_claim(name, run_id, **options):
+    """Resume only a durable intent; a failed read before intent may select again.
+
+    Caller holds a separate execution lock. A concurrent writer between this
+    read and run_profile is still rejected by run_profile's journal check.
+    """
+    with locked(options['state']):
+        intents, _ = _claim_intents(options['state'])
+        resume = run_id in intents
+    return run_profile(name, run_id, resume=resume, include_receipt=True, **options)
+
+
+def verify_owned_claim(claim, github):
+    """Read-only lifecycle proof under the caller's execution lock.
+
+    Initial eligibility remains in run_profile. This proves the original marker,
+    not permission to write, merge or close. Policy is checked separately.
+    """
+    repo, number, run, owner, known = (claim[k] for k in
+                                      ('repo', 'number', 'run_id', 'owner', 'claim_id'))
+    from .select_issue import REPOSITORY
+    if (not isinstance(repo, str) or not REPOSITORY.fullmatch(repo)
+            or type(number) is not int or number <= 0 or type(owner) is not int or owner <= 0
+            or type(known) is not int or known <= 0 or not isinstance(run, str)
+            or not re.fullmatch('[0-9a-f]{32}', run)):
+        raise Diagnostic('invalid owned claim identity')
+    path = f'repos/{repo}/issues/{number}'
+
+    def read(*, verify_claim):
+        issue = github(['--method', 'GET', path])
+        if (type(issue['number']) is not int or issue['number'] != number or 'pull_request' in issue
+                or issue['repository_url'].lower() != f'https://api.github.com/repos/{repo}'.lower()
+                or issue['state'] not in ('open', 'closed')):
+            raise Diagnostic('incomplete or unstable ownership evidence')
+        rows = _stable_comments(github, ['--method', 'GET', path], issue, path + '/comments?per_page=100')
+        return verify_claim([row for row in rows if '<!-- setupai:claim' in row['body'].lower()])
+
+    return verify(read, f'<!-- setupai:claim v1 {repo}#{number} {run} {owner} -->', owner, known)
+
+
 def select_for_claim(name, profile, github):
     observed = {}
     def remember(adapter, path):
@@ -72,7 +133,8 @@ def select_for_claim(name, profile, github):
     return select([name], {name: profile}, github, read_comments=remember, on_change=changed)
 
 
-def run_profile(name, run_id, *, resume, profile, github, post, approved_repo, owner, state):
+def run_profile(name, run_id, *, resume, profile, github, post, approved_repo, owner, state,
+                include_receipt=False):
     phase = 'verification' if resume else 'prewrite'
     try:
         if (profile['repo'] != approved_repo or type(owner) is not int or owner <= 0
@@ -82,14 +144,7 @@ def run_profile(name, run_id, *, resume, profile, github, post, approved_repo, o
         selected = None if resume else select_for_claim(name, profile, github)
         with locked(state) as directory:
             # The filename is the entire immutable write-ahead intent. No torn JSON.
-            intents = {}
-            numbers = set()
-            for path in state.iterdir():
-                match = re.fullmatch(r'([1-9][0-9]*)\.([a-f0-9]{32})\.([1-9][0-9]*)(?:\.([1-9][0-9]*))?', path.name)
-                if not match or match[2] in intents or int(match[1]) in numbers:
-                    raise Diagnostic('invalid claim journal')
-                numbers.add(int(match[1]))
-                intents[match[2]] = (int(match[1]), int(match[3]), int(match[4]) if match[4] else None)
+            intents, numbers = _claim_intents(state)
             known_id = None
             if resume:
                 if run_id not in intents or intents[run_id][1] != owner:
@@ -108,12 +163,7 @@ def run_profile(name, run_id, *, resume, profile, github, post, approved_repo, o
                 if type(issue['number']) is not int or issue['number'] != number:
                     raise Diagnostic('issue identity changed')
                 def stable_comments(adapter, path):
-                    rows = pages(adapter, path)
-                    ids = [row['id'] for row in rows]
-                    if (type(issue['comments']) is not int or len(ids) != issue['comments']
-                            or any(type(i) is not int or i <= 0 for i in ids) or len(set(ids)) != len(ids)
-                            or rows != pages(adapter, path) or issue != adapter(get_issue)):
-                        raise Diagnostic('incomplete or unstable comment evidence')
+                    rows = _stable_comments(adapter, get_issue, issue, path)
                     if selected and selected['status'] == 'check_race':
                         after = selected['after']
                         if (any(issue.get(k) != v for k, v in after.items()) or not rows
@@ -152,8 +202,9 @@ def run_profile(name, run_id, *, resume, profile, github, post, approved_repo, o
             if known_id is None:
                 record.rename(record.with_name(f'{record.name}.{comment_id}'))
                 os.fsync(directory)
-        return dict(status='verified_only' if resume else 'claimed', repo=approved_repo, number=number,
-                    run_id=run_id, owner=owner)
+        result = dict(status='verified_only' if resume else 'claimed', repo=approved_repo, number=number,
+                      run_id=run_id, owner=owner)
+        return result | (dict(claim_id=comment_id) if include_receipt else {})
     except Diagnostic as error:
         return dict(status='diagnostic', phase=phase, reason=str(error))
     except (ImportError, OSError, ValueError, AttributeError, TypeError, KeyError,
