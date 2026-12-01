@@ -44,7 +44,9 @@ Workflow с чужим SHA/event/branch/repository/path, дубликат нуж
 - Windows host preflight PASS; 83 unittest, PASS, 15 Linux-only skips.
 - `verify_cycle_completion`: PASS, 5 отдельных процессов, один merge; deadline
   и merge SHA восстановлены, после green только `reconcile_criteria`.
-- Provider suite, независимые review и remote CI фиксируются при поставке;
+- Provider suite: 336 PASS. Environment/docs checks: PASS.
+- Независимые Standards, Spec, Security, Business Logic, Duplication + Dead Code:
+  по 0 находок. Remote CI и точный merge SHA фиксируются в PR при поставке;
   незавершённые проверки не означают PASS.
 
 ## Источники и границы
