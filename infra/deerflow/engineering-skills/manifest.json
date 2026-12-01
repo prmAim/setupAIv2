@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "skills": {
+    "implement": {
+      "dependencies": [
+        "tdd",
+        "code-review"
+      ],
+      "manual_only": true,
+      "source": "https://github.com/mattpocock/skills.git",
+      "source_path": "skills/engineering/implement/SKILL.md",
+      "installed_folder_hash": "4804b466ab26c9b9d8d42917547db133d1f20a9f",
+      "original_sha256": {
+        "SKILL.md": "83042ad79e3d7ce616124bf59a38a5ebe79417adb36bedfc4e6223aab783be8c"
+      },
+      "license": "MIT"
+    },
+    "tdd": {
+      "dependencies": [
+        "codebase-design"
+      ],
+      "manual_only": false,
+      "source": "https://github.com/mattpocock/skills.git",
+      "source_path": "skills/engineering/tdd/SKILL.md",
+      "installed_folder_hash": "667dbdd00c09d0e2189e082986e6a4d61a67c2a6",
+      "original_sha256": {
+        "mocking.md": "73a10b6a26b56197c738a764c1e4205af98c74553f4a713795997f6bc35b917d",
+        "SKILL.md": "969583080caf842ae86a53501a0091eced13fd89cad65d3aa75c09112318ff33",
+        "tests.md": "0b401f98bd3684d2fea6440d6946afcf8f5f68ac6a65599dd7a2b90dd9f02eb5"
+      },
+      "license": "MIT"
+    },
+    "code-review": {
+      "dependencies": [],
+      "manual_only": false,
+      "source": "https://github.com/mattpocock/skills.git",
+      "source_path": "skills/engineering/code-review/SKILL.md",
+      "installed_folder_hash": "a8ef561571acbb611de8ff19ba6da75b197c63a8",
+      "original_sha256": {
+        "SKILL.md": "36847f010579f3bccd54c49793e1fd043f10cc49b4607bac5a3067522e528b91"
+      },
+      "license": "MIT"
+    },
+    "codebase-design": {
+      "dependencies": [],
+      "manual_only": false,
+      "source": "https://github.com/mattpocock/skills.git",
+      "source_path": "skills/engineering/codebase-design/SKILL.md",
+      "installed_folder_hash": "4cbe1c131e1ea54109cb1e4e5f3c505810db6606",
+      "original_sha256": {
+        "DEEPENING.md": "a67260cb384580b60430486edeb47a6e656ea5f8a42b7196b24461459031f00c",
+        "DESIGN-IT-TWICE.md": "43e788220bde5ce60c5f8932b6bde7a758ed63e22ddc0d658dbf6460d8950a6c",
+        "SKILL.md": "362b0bec828219d9f4b08ca7c466164e67253bdd817359258e60d2e9c5692a8f"
+      },
+      "license": "MIT"
+    },
+    "pr": {
+      "dependencies": [],
+      "manual_only": false,
+      "source": "https://github.com/mattpocock/skills.git",
+      "source_path": "skills/engineering/pr/SKILL.md",
+      "installed_folder_hash": "00b896d811adffad747c7ca30078d909d60c7f93",
+      "original_sha256": {
+        "CREDITS.md": "f5b7f7ead794f672324eb6a2cdc6986840e452abf15d72938084b645074bd149",
+        "SKILL.md": "57658baca2e50e9cf98fdb6b74a51f2afd34b71019d516f7c5d45a51a28354b0"
+      },
+      "license": "MIT"
+    }
+  },
+  "files": {
+    "LICENSE": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5",
+    "skills/custom/code-review/SKILL.md": "8001c7979b6ccfc468944606ae0f65743e06026cb277031a7c23fa4e39e39f8f",
+    "skills/custom/codebase-design/DEEPENING.md": "f3dd099ce99289bd213914d8ee3e2429b78309c3957ca4583f7659551b1d53c1",
+    "skills/custom/codebase-design/DESIGN-IT-TWICE.md": "c222ab5a82e0405672eb9062d62496139a08828e45d07fc5f18e4952c10fac1a",
+    "skills/custom/codebase-design/SKILL.md": "7613250d3e66050742e66e7b38365ad8b04219e43cceadfcd538f758913beaa9",
+    "skills/custom/implement/SKILL.md": "ab4813bf1f31e77d67630280922439e5a33e4a36d9cc54015b09571e67bd4d24",
+    "skills/custom/pr/CREDITS.md": "a7a087127665d7298a72280ef6e19c41ad8404523712a788c8dc3ab414bc2497",
+    "skills/custom/pr/SKILL.md": "da5fc029aaa5deaec1615908523534015ec7efd3a9fd6b552ed2bc5c368ed614",
+    "skills/custom/tdd/mocking.md": "3ceb807fdf4a47d6a93d4d9a891e5ba6d362a6247bd08adc451feebfc17361ef",
+    "skills/custom/tdd/SKILL.md": "edcb5315d8feac619da922f057d80b7c0b60484c5b6e7e2f187fde49664790ad",
+    "skills/custom/tdd/tests.md": "859f9e592c188fda4fc7277dd180e4ce9c7a2e13f6efe1f6f29eccc9d28c106a"
+  },
+  "adaptations": [
+    "LF normalization",
+    "manual invocation enforced by controller; unsupported metadata removed",
+    "DeerFlow controller/tool mapping appended"
+  ],
+  "license_source_blob": "f1dd2c09108dde1a5f56097cee8461b3ea834499"
+}

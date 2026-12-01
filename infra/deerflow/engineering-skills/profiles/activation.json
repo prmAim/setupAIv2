@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "bundle_sha256": "161648174a5c772c593d031d3648bcaa4c51ee4660fe79fe3ff052210a6a2e96",
+  "skills": [
+    "implement",
+    "tdd",
+    "code-review",
+    "codebase-design",
+    "pr"
+  ],
+  "required_tools": [
+    "read_file"
+  ],
+  "container_root": "/bundle/skills"
+}
