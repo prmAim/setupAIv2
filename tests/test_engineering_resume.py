@@ -99,6 +99,33 @@ class EngineeringResumeTests(unittest.TestCase):
 
 
 class PlanningRecoveryTests(unittest.TestCase):
+    def test_scoped_answer_is_not_overwritten_by_same_name_different_question(self):
+        from tools.engineering_resume import prepare_planning
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'manifest.json').write_text('{}')
+            checkpoint = EngineeringCheckpoint(Recovery(root / 'state.sqlite'), 'run', {'goal': 'fixture'})
+            for question, value in [('Current?', 'current answer'), ('Different?', 'other answer')]:
+                with self.assertRaisesRegex(ValueError, 'human_required'):
+                    checkpoint.require_decision('policy', question)
+                checkpoint.record_decision('policy', value, scope=checkpoint.state['questions']['policy']['scope'])
+            received = []
+
+            class Role:
+                bundle = root
+                profile_digest = 'fixture'
+
+                def validate_phase(self, *args):
+                    pass
+
+                def execute(self, phase, skill, context, tools):
+                    received.append(context)
+                    return {'result': '{"body":"fixture","questions":[]}'}
+
+            prepare_planning(checkpoint, Role(), 'spec', {}, [], {'policy': 'Current?'})
+            self.assertIn('current answer', str(received))
+            self.assertNotIn('other answer', str(received))
+
     def test_every_question_blocks_until_answered(self):
         from tools.engineering_resume import prepare_planning
         with tempfile.TemporaryDirectory() as tmp:

@@ -109,13 +109,10 @@ def prepare_planning(checkpoint, role, phase, context, tools, requirements):
     skills = dict(clarify='grill-with-docs', spec='to-spec', tickets='to-tickets')
     skill = skills[phase]
     role.validate_phase(phase, tools)
-    decisions = checkpoint.require_decisions(requirements)
-    for saved in list(checkpoint.state['decisions'].values()):
-        decisions[saved['name']] = saved['value']
-    pending = list(checkpoint.state['questions'].items())
-    if pending:
-        checkpoint.require_decision(pending[0][0], pending[0][1]['question'])
-    parameters = dict(context=context, decisions=decisions, profile=role.profile_digest,
+    checkpoint.require_decisions(requirements)
+    decisions = {scope: saved for scope, saved in checkpoint.state['decisions'].items()
+                 if saved['name'] not in requirements or requirements[saved['name']] == saved['question']}
+    parameters = dict(context=context, requirements=requirements, decisions=decisions, profile=role.profile_digest,
                       bundle=sha256((Path(role.bundle) / 'manifest.json').read_bytes()).hexdigest())
     artifact = checkpoint.perform('planning:' + phase + ':' + fingerprint(decisions), parameters,
         lambda: role.execute(phase, skill, context | dict(decisions=decisions), tools))
