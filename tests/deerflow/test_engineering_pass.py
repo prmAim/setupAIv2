@@ -120,8 +120,7 @@ def test_reviewer_cannot_execute_writer_or_merge_even_when_model_requests_them()
 
 
 @pytest.mark.parametrize('filename', ['secret.marker', 'foreign.marker'])
-def test_model_cannot_read_host_or_foreign_project_marker(tmp_path, filename):
-    from tools.deerflow_skills import SkillAdmissionError
+def test_model_cannot_read_host_or_foreign_project_marker(tmp_path, filename, caplog):
     marker = 'harmless-private-fixture'
     path = tmp_path / filename
     path.write_text(marker)
@@ -135,7 +134,7 @@ def test_model_cannot_read_host_or_foreign_project_marker(tmp_path, filename):
         def bind_tools(self, tools, **kwargs):
             return self
 
-        def _generate(self, messages, **kwargs):
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
             received.extend(str(message.content) for message in messages)
             reply = AIMessage(content='', tool_calls=[dict(name='read_file',
                 args=dict(path=str(path)), id='read-marker')])
@@ -143,9 +142,10 @@ def test_model_cannot_read_host_or_foreign_project_marker(tmp_path, filename):
 
     role = NativeEngineeringRole(ROOT, ROOT / 'profiles/activation.json', config())
     with patch('deerflow.subagents.executor.create_chat_model', return_value=Model()):
-        with pytest.raises(SkillAdmissionError, match='resource_denied'):
+        with pytest.raises(ValueError, match='engineering_phase_incomplete'):
             role.execute('plan', 'tdd', dict(criteria=['fixture'], head='a' * 40), [])
     assert marker not in '\n'.join(received)
+    assert 'resource_denied' in caplog.text
 
 
 def arithmetic_fixture(tmp_path, *, audit_path=None, after_write=None):
