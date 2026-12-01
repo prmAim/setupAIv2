@@ -9,6 +9,9 @@ from tools.deerflow_skills import SkillAdmissionError, SkillSession
 
 
 ROLE_TOOLS = {
+    'clarify': frozenset({'read_candidate'}),
+    'spec': frozenset({'read_candidate'}),
+    'tickets': frozenset({'read_candidate'}),
     'plan': frozenset({'read_candidate'}),
     'implement': frozenset({'read_candidate', 'write_candidate'}),
     'review-standards': frozenset({'read_candidate'}),
@@ -17,6 +20,10 @@ ROLE_TOOLS = {
 }
 
 ROLE_CONTRACTS = {
+    **{phase: 'Prepare only; do not publish or invent owner decisions. Return JSON '
+       '{"body": "prepared document", "questions": [{"name": "stable decision name", "question": "owner question"}]}. '
+       'Use supplied saved decisions; return an empty questions list when no new decision is needed.'
+       for phase in ('clarify', 'spec', 'tickets')},
     'plan': 'Return JSON {"plan": {"exact criterion": ["check name"]}} covering every supplied criterion.',
     'implement': 'Apply the approved plan and TDD. Return a JSON object describing the change. The controller runs checks.',
     'review-standards': 'Review only documented Standards, independently of the Spec reviewer. Read the candidate. '
@@ -34,11 +41,8 @@ class NativeEngineeringRole:
         self.profile_digest = sha256(self.profile.read_bytes()).hexdigest()
         self.app_config = app_config
 
-    def execute(self, role, skill, context, tools):
-        from deerflow.subagents.config import SubagentConfig
-        from deerflow.subagents.executor import SubagentExecutor, SubagentStatus
+    def _admit(self, role, tools):
         from deerflow.skills.storage import get_or_new_user_skill_storage
-        from langchain_core.tools import tool
 
         if sha256(self.profile.read_bytes()).hexdigest() != self.profile_digest:
             raise SkillAdmissionError('role_profile_changed')
@@ -50,16 +54,36 @@ class NativeEngineeringRole:
         if role.startswith('review-') and 'read_candidate' not in {entry.name for entry in tools}:
             raise SkillAdmissionError('missing_role_tool')
         session = SkillSession.open(self.bundle, self.profile, {'read_file', *(t.name for t in tools)})
-        activated = session.activate(skill, canonical(context), actor='controller')
-        activations = [activated]
-        if role == 'implement':
-            activations.append(session.activate('tdd', canonical(context), actor='controller'))
         storage = get_or_new_user_skill_storage('engineering', app_config=self.app_config)
         native = {s.name: s for s in storage.load_skills(enabled_only=True)}
         selected = {s.name: s for s in session.catalog()}
         if any(name not in native or native[name].skill_file.resolve() != entry.skill_file.resolve()
                for name, entry in selected.items()):
             raise SkillAdmissionError('native_skill_changed')
+        return session, native, selected, tools
+
+    def validate(self, tools):
+        """Revalidate role capabilities and native skills before resuming effects."""
+        self._admit('implement', tools)
+        self._admit('review-standards', tools)
+
+    def validate_phase(self, phase, tools):
+        """Check admission even when a durable phase already has a result."""
+        self._admit(phase, tools)
+
+    def execute(self, role, skill, context, tools):
+        from deerflow.subagents.config import SubagentConfig
+        from deerflow.subagents.executor import SubagentExecutor, SubagentStatus
+        from langchain_core.tools import tool
+
+        session, native, selected, tools = self._admit(role, tools)
+        activated = session.activate(skill, canonical(context), actor='controller')
+        activations = [activated]
+        if role == 'implement':
+            activations.append(session.activate('tdd', canonical(context), actor='controller'))
+        if role == 'clarify':
+            for dependency in ('grilling', 'domain-modeling'):
+                activations.append(session.activate(dependency, canonical(context), actor='controller'))
 
         @tool
         def read_file(path: str) -> str:

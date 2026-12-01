@@ -1,0 +1,158 @@
+"""Checkpoint-to-native-executor boundary, without live credentials."""
+from unittest.mock import patch
+import pytest
+
+from tools.cycle_recovery import Recovery
+from tools.engineering_resume import resume_engineering
+from test_engineering_pass import arithmetic_fixture
+
+
+def test_confirmed_native_pass_is_not_reexecuted_by_new_controller(tmp_path):
+    fixture = arithmetic_fixture(tmp_path)
+    path = tmp_path / 'state.sqlite'
+    goal = dict(criteria=['addition'], decisions=['fixture seam approved'])
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
+            patch('tools.project_gate.isolated', side_effect=fixture.broker):
+        first = resume_engineering(Recovery(path), 'run', fixture.role, goal, fixture.tools,
+                                   fixture.snapshot, fixture.check, profile_revision='fixture-v1')
+        count = len(fixture.seen)
+        second = resume_engineering(Recovery(path), 'run', fixture.role, goal, fixture.tools,
+                                    fixture.snapshot, fixture.check, profile_revision='fixture-v1')
+    assert first == second
+    assert first['next_action'] == 'publish'
+    assert len(fixture.seen) == count == 8
+
+
+def test_resume_after_confirmed_implementation_keeps_native_progress(tmp_path):
+    class Crash(BaseException):
+        pass
+
+    class CrashAfterImplementation(Recovery):
+        def progress(self, run, update=None):
+            result = super().progress(run, update)
+            if update and update.get('records', {}).get('role:implement:0', {}).get('status') == 'completed':
+                raise Crash()
+            return result
+
+    fixture = arithmetic_fixture(tmp_path)
+    path = tmp_path / 'state.sqlite'
+    goal = dict(criteria=['addition'], decisions=['fixture seam approved'])
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
+            patch('tools.project_gate.isolated', side_effect=fixture.broker):
+        with pytest.raises(Crash):
+            resume_engineering(CrashAfterImplementation(path), 'run', fixture.role, goal, fixture.tools,
+                               fixture.snapshot, fixture.check, profile_revision='fixture-v1')
+        result = resume_engineering(Recovery(path), 'run', fixture.role, goal, fixture.tools,
+                                    fixture.snapshot, fixture.check, profile_revision='fixture-v1')
+    assert result['next_action'] == 'publish'
+    assert len(fixture.seen) == 8
+    state = Recovery(path).progress('engineering:run')
+    assert state['binding']['goal'] == goal
+    assert state['records']['role:implement:0']['result']['activated_skills'] == ['implement', 'tdd']
+
+
+def test_disabled_skill_revokes_completed_checkpoint_admission(tmp_path):
+    from deerflow.skills.storage import get_or_new_user_skill_storage
+    from tools.deerflow_skills import SkillAdmissionError
+    fixture = arithmetic_fixture(tmp_path)
+    path = tmp_path / 'state.sqlite'
+    goal = dict(criteria=['addition'])
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
+            patch('tools.project_gate.isolated', side_effect=fixture.broker):
+        resume_engineering(Recovery(path), 'run', fixture.role, goal, fixture.tools,
+                           fixture.snapshot, fixture.check, profile_revision='fixture-v1')
+        storage = get_or_new_user_skill_storage('engineering', app_config=fixture.role.app_config)
+        storage.set_skill_enabled_state('tdd', False)
+        try:
+            with pytest.raises(SkillAdmissionError):
+                resume_engineering(Recovery(path), 'run', fixture.role, goal, fixture.tools,
+                                   fixture.snapshot, fixture.check, profile_revision='fixture-v1')
+        finally:
+            storage.set_skill_enabled_state('tdd', True)
+
+
+@pytest.mark.parametrize('phase,marker', [('clarify', 'design tree'), ('spec', 'Problem Statement'),
+                                         ('tickets', 'blocking edges')])
+def test_planning_skill_uses_saved_decision_and_transitive_resources(tmp_path, phase, marker):
+    from tools.engineering_resume import EngineeringCheckpoint, prepare_planning
+    from tools.deerflow_engineering import NativeEngineeringRole
+    from test_engineering_pass import ROOT, config
+    from langchain_core.language_models import BaseChatModel
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+    import json
+    calls = []
+
+    class Model(BaseChatModel):
+        @property
+        def _llm_type(self):
+            return 'offline-planning'
+
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            text = '\n'.join(str(m.content) for m in messages)
+            assert marker in text and 'owner approved fixture seam' in text
+            if phase == 'clarify':
+                assert 'Domain Modeling' in text
+            calls.append(phase)
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=json.dumps(
+                dict(body='Prepared fixture ' + phase, questions=[]))))])
+
+    role = NativeEngineeringRole(ROOT, ROOT / 'profiles/activation.json', config())
+    checkpoint = EngineeringCheckpoint(Recovery(tmp_path / 'state.sqlite'), 'run', {'goal': 'fixture'})
+    requirements = {'seam': 'Approve fixture seam'}
+    context = dict(criteria=['fixture'], head='a' * 40)
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=Model()):
+        with pytest.raises(ValueError, match='human_required'):
+            prepare_planning(checkpoint, role, phase, context, [], requirements)
+        assert calls == []
+        checkpoint.record_decision('seam', 'owner approved fixture seam',
+                                   scope=checkpoint.state['questions']['seam']['scope'])
+        result = prepare_planning(checkpoint, role, phase, context, [], requirements)
+        assert prepare_planning(checkpoint, role, phase, context, [], requirements) == result
+    assert calls == [phase]
+    assert result['next_action'] == 'planning_prepared'
+
+
+def test_new_planning_question_survives_restart_without_repeating_native_call(tmp_path):
+    from tools.engineering_resume import EngineeringCheckpoint, prepare_planning
+    from tools.deerflow_engineering import NativeEngineeringRole
+    from test_engineering_pass import ROOT, config
+    from langchain_core.language_models import BaseChatModel
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+    import json
+    calls = []
+
+    class Model(BaseChatModel):
+        @property
+        def _llm_type(self):
+            return 'offline-owner-question'
+
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            calls.append(1)
+            text = '\n'.join(str(m.content) for m in messages)
+            questions = [] if 'approved retention' in text else [dict(name='retention', question='Approve retention?')]
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(
+                content=json.dumps(dict(body='Prepared fixture', questions=questions))))])
+
+    path = tmp_path / 'state.sqlite'
+    role = NativeEngineeringRole(ROOT, ROOT / 'profiles/activation.json', config())
+    context = dict(criteria=['fixture'], head='a' * 40)
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=Model()):
+        checkpoint = EngineeringCheckpoint(Recovery(path), 'run', {'goal': 'fixture'})
+        with pytest.raises(ValueError, match='human_required'):
+            prepare_planning(checkpoint, role, 'spec', context, [], {})
+        checkpoint = EngineeringCheckpoint(Recovery(path), 'run', {'goal': 'fixture'})
+        with pytest.raises(ValueError, match='human_required'):
+            prepare_planning(checkpoint, role, 'tickets', context, [], {})
+        assert calls == [1]
+        checkpoint.record_decision('retention', 'approved retention',
+                                  scope=checkpoint.state['questions']['retention']['scope'])
+        assert prepare_planning(checkpoint, role, 'spec', context, [], {})['next_action'] == 'planning_prepared'
+        assert calls == [1, 1]

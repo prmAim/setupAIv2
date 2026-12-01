@@ -7,8 +7,9 @@ import sys
 import pytest
 import shutil
 from hashlib import sha1, sha256
-from threading import Barrier
+from threading import Barrier, Lock
 from collections import Counter
+from types import SimpleNamespace
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
@@ -118,27 +119,33 @@ def test_reviewer_cannot_execute_writer_or_merge_even_when_model_requests_them()
     assert markers == []
 
 
-def test_native_engineering_pass_observes_red_green_review_and_pr(tmp_path):
-    from tools.deerflow_engineering import engineering_pass
+def arithmetic_fixture(tmp_path):
     from tools.project_gate import tree_id, project_gate
     from tools.draft import Profile
     from tools.docker_gate import IMAGE
     import base64
     from langchain_core.tools import tool
     source = tmp_path / 'solution.py'
-    source.write_text('def add(a, b): return a - b\n')
+    if not source.exists():
+        source.write_text('def add(a, b): return a - b\n')
     regression = tmp_path / 'checks/test_regression.py'
-    regression.parent.mkdir()
+    regression.parent.mkdir(exist_ok=True)
     regression.write_text('import unittest\nfrom solution import add\n'
                           'class Addition(unittest.TestCase):\n'
                           ' def test_add(self): self.assertEqual(add(2, 3), 5)\n')
-    baseline = {'solution.py': source.read_bytes(), 'checks/test_regression.py': regression.read_bytes(),
+    baseline = {'solution.py': b'def add(a, b): return a - b\n', 'checks/test_regression.py': regression.read_bytes(),
                 'checks/__init__.py': b''}
-    profile = Profile('fixture/orbita', 'main', 'a' * 40, 'solution.py', sha256(source.read_bytes()).hexdigest(),
+    profile = Profile('fixture/orbita', 'main', 'a' * 40, 'solution.py', sha256(baseline['solution.py']).hexdigest(),
         IMAGE, b'', b'', tree_id(baseline), (('-m', 'unittest', 'checks.test_regression'),),
         tuple((name, sha256(data).hexdigest()) for name, data in baseline.items() if name != 'solution.py'))
     seen = []
     reviewers = Barrier(2)
+    audit_lock = Lock()
+
+    def audit(event):
+        with audit_lock, (tmp_path / 'audit.jsonl').open('a') as stream:
+            stream.write(json.dumps(event) + '\n')
+            stream.flush()
 
     def snapshot():
         files = baseline | {'solution.py': source.read_bytes()}
@@ -148,6 +155,7 @@ def test_native_engineering_pass_observes_red_green_review_and_pr(tmp_path):
         return dict(head=sha1(b'commit ' + str(len(commit)).encode() + b'\0' + commit).hexdigest(), tree=tree)
 
     def broker(cli, bootstrap, payload, expected):
+        audit('runner')
         # Fixture for the external Docker broker only. Real project_gate validates
         # profile/tree/protected files and constructs this payload unchanged.
         encoded, commands = json.loads(payload)
@@ -171,12 +179,14 @@ def test_native_engineering_pass_observes_red_green_review_and_pr(tmp_path):
     @tool
     def write_candidate() -> str:
         """Apply the arithmetic fix to the candidate."""
+        audit('write')
         source.write_text('def add(a, b): return a + b\n')
         return 'updated'
 
     @tool
     def read_candidate() -> str:
         """Read the candidate code and its exact commit identity."""
+        audit('read')
         return json.dumps(snapshot() | dict(source=source.read_text(), regression=regression.read_text()))
 
     class Model(BaseChatModel):
@@ -193,6 +203,7 @@ def test_native_engineering_pass_observes_red_green_review_and_pr(tmp_path):
             phase = next(p for p in ('plan', 'implement', 'review-standards', 'review-spec', 'pr')
                          if '"phase":"' + p + '"' in text)
             seen.append(phase)
+            audit('model:' + phase)
             if phase == 'implement':
                 assert 'Red before green' in text
             if phase == 'implement' and not any(m.type == 'tool' for m in messages):
@@ -212,15 +223,22 @@ def test_native_engineering_pass_observes_red_green_review_and_pr(tmp_path):
             return ChatResult(generations=[ChatGeneration(message=reply)])
 
     role = NativeEngineeringRole(ROOT, ROOT / 'profiles/activation.json', config())
-    with patch('deerflow.subagents.executor.create_chat_model', return_value=Model()), \
-            patch('tools.project_gate.isolated', side_effect=broker):
-        outcome = engineering_pass(role, dict(criteria=['addition']), [write_candidate, read_candidate], snapshot, check)
+    return SimpleNamespace(role=role, model=Model(), broker=broker, tools=[write_candidate, read_candidate],
+                           snapshot=snapshot, check=check, seen=seen)
+
+
+def test_native_engineering_pass_observes_red_green_review_and_pr(tmp_path):
+    from tools.deerflow_engineering import engineering_pass
+    fixture = arithmetic_fixture(tmp_path)
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
+            patch('tools.project_gate.isolated', side_effect=fixture.broker):
+        outcome = engineering_pass(fixture.role, dict(criteria=['addition']), fixture.tools, fixture.snapshot, fixture.check)
     assert outcome['next_action'] == 'publish'
-    assert outcome['head'] == snapshot()['head']
+    assert outcome['head'] == fixture.snapshot()['head']
     assert [entry['status'] for entry in outcome['checks']] == ['failure', 'success']
     assert [a['role'] for a in outcome['artifacts']] == ['plan', 'implement', 'review-standards', 'review-spec', 'pr']
-    assert seen[:3] == ['plan', 'implement', 'implement'] and seen[-1] == 'pr'
-    assert Counter(seen[3:-1]) == {'review-standards': 2, 'review-spec': 2}
+    assert fixture.seen[:3] == ['plan', 'implement', 'implement'] and fixture.seen[-1] == 'pr'
+    assert Counter(fixture.seen[3:-1]) == {'review-standards': 2, 'review-spec': 2}
     assert outcome['pr_body'] == PR_BODY
     assert outcome['artifacts'][1]['activated_skills'] == ['implement', 'tdd']
 

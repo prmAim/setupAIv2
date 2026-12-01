@@ -1,12 +1,17 @@
 {
   "schema": 1,
-  "bundle_sha256": "161648174a5c772c593d031d3648bcaa4c51ee4660fe79fe3ff052210a6a2e96",
+  "bundle_sha256": "76f92c2ebc269878dcbdce2eab954f7f0c6fced1c141664ac90783d52fc4f26d",
   "skills": [
     "implement",
     "tdd",
     "code-review",
     "codebase-design",
-    "pr"
+    "pr",
+    "grill-with-docs",
+    "grilling",
+    "domain-modeling",
+    "to-spec",
+    "to-tickets"
   ],
   "required_tools": [
     "read_file"
