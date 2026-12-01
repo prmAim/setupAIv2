@@ -37,7 +37,7 @@ docker image inspect $candidateImage
 
 Точные параметры контейнеров и команды — единый источник в
 [workflow DeerFlow](../../.github/workflows/deerflow-codex.yml): provider pytest
-и семь `verify_*` probes, затем `verify_profile_runner` через host broker.
+и семь `verify_*` probes, а также `verify_profile_runner` через host broker.
 Последний требует локальный закреплённый Python runner image; загрузка публичных
 образов выполняется отдельно от исполнения тестов. Контроллер не получает
 Docker socket, runner не получает mounts. Сеть `none`, нет mounts credentials или рабочего
