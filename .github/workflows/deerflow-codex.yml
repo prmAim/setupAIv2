@@ -60,7 +60,7 @@ jobs:
       - name: Check process restart and publication without external network
         run: |
           IMAGE=$(python3 -c 'import json; print(json.load(open(".scratch/deerflow-codex/image.json"))["image"])')
-          for PROBE in verify_deerflow_resume verify_cycle_publication verify_cycle_completion verify_cycle_delegation verify_engineering_resume; do
+          for PROBE in verify_deerflow_resume verify_cycle_publication verify_cycle_completion verify_cycle_delegation verify_engineering_resume verify_cycle_closeout; do
             docker run --rm --pull never --network none --read-only --cap-drop ALL \
               --security-opt no-new-privileges --pids-limit 128 --memory 1g \
               --env DEER_FLOW_HOME=/tmp/deerflow \
