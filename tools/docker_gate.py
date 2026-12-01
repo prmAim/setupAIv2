@@ -13,6 +13,7 @@ import uuid
 
 # Fixed official python:3.12-alpine image. No volumes, healthcheck or credentials.
 IMAGE = 'sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89'
+REFERENCE = 'python@' + IMAGE
 BOOT = ('import sys; b=sys.stdin.buffer; n=int.from_bytes(b.read(4)); '
         '''exec(compile(b.read(n), 'solution.py', 'exec'), {'__name__':'__main__'})''')
 
@@ -38,18 +39,23 @@ def isolated(cli, bootstrap, payload, expected):
             security = json.loads(control('info', '--format', '{{json .SecurityOptions}}'))
             if not any(s.startswith('name=seccomp,') for s in security):
                 return None
+            image, = json.loads(control('image', 'inspect', REFERENCE))
+            if (REFERENCE not in image['RepoDigests'] or image['Os'] != 'linux'
+                    or image['Architecture'] != 'amd64'
+                    or not re.fullmatch('sha256:[a-f0-9]{64}', image['Id'])):
+                return None
             cid = control('create', '-i', '--name', name, '--pull=never', '--platform=linux/amd64',
                           '--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
                           '--user=65534:65534', '--memory=96m', '--memory-swap=96m', '--pids-limit=12',
                           '--cpus=0.5', '--ipc=none', '--log-driver=none', '--no-healthcheck',
-                           '--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=8m', '--entrypoint=/usr/bin/env', IMAGE,
+                           '--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=8m', '--entrypoint=/usr/bin/env', REFERENCE,
                           '-i', '/bin/busybox', 'timeout', '-s', 'KILL', '10', '/usr/local/bin/python',
                            '-I', '-B', '-c', bootstrap).decode('ascii')
             if not re.fullmatch('[a-f0-9]{64}', cid):
                 return None
             spec, = json.loads(control('inspect', cid))
             host_cfg = spec['HostConfig']
-            if (spec['Id'] != cid or spec['Image'] != IMAGE or spec['Platform'] != 'linux' or spec['Mounts'] or host_cfg['Privileged']
+            if (spec['Id'] != cid or spec['Image'] != image['Id'] or spec['Platform'] != 'linux' or spec['Mounts'] or host_cfg['Privileged']
                     or host_cfg['NetworkMode'] != 'none' or not host_cfg['ReadonlyRootfs']
                     or host_cfg['CapAdd'] or host_cfg['Devices'] or host_cfg['PidMode'] == 'host'
                     or spec['Config']['User'] != '65534:65534' or 'ALL' not in host_cfg['CapDrop']):
@@ -81,7 +87,8 @@ def isolated(cli, bootstrap, payload, expected):
                 return None
             passed = proc.returncode == 0 and result[0] == expected
             return dict(status='passed' if passed else 'failed', exit=proc.returncode, image=IMAGE,
-                        inspected_image=spec['Image'], container=cid, duration_ms=int((time.monotonic() - start) * 1000))
+                        # Evidence carries the verified manifest pin, not its store-specific config ID.
+                        inspected_image=IMAGE, container=cid, duration_ms=int((time.monotonic() - start) * 1000))
         except (OSError, subprocess.SubprocessError, ValueError, IndexError, KeyError, TypeError):
             return None
         finally:

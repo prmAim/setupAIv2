@@ -17,6 +17,7 @@ on:
       - 'tests/test_deerflow_platform.py'
       - 'tests/test_build_deerflow_codex.py'
       - 'tools/*cycle*'
+      - 'tools/verify_profile*'
       - 'tools/deerflow_cycle_state.py'
       - 'tools/verify_deerflow_resume.py'
       - 'tools/draft*.py'
@@ -42,6 +43,7 @@ jobs:
         run: |
           BASE=$(python3 -c 'import json; print(json.load(open("infra/deerflow/images.json"))["backend"])')
           docker pull "$BASE"
+          docker pull --platform linux/amd64 python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89
           curl --fail --location --proto '=https' --tlsv1.2 --output /tmp/codex.tar.gz https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-x86_64-unknown-linux-musl.tar.gz
       - name: Build with verified checksums and network disabled
         run: python3 tools/build_deerflow_codex.py --codex-archive /tmp/codex.tar.gz
@@ -51,16 +53,18 @@ jobs:
           docker run --rm --pull never --network none --read-only --cap-drop ALL \
             --security-opt no-new-privileges --pids-limit 128 --memory 1g \
             --tmpfs /tmp:rw,nosuid,nodev,size=256m \
-            --env PYTHONPATH=/probe:/opt/setupaiv2-runtime --env DEER_FLOW_HOME=/tmp/deerflow \
+            --env PYTHONPATH=/probe:/tests:/opt/setupaiv2-runtime --env DEER_FLOW_HOME=/tmp/deerflow \
             --mount "type=bind,source=$PWD/tools,target=/probe/tools,readonly" \
             --mount "type=bind,source=$PWD/infra/deerflow/engineering-skills,target=/bundle,readonly" \
             --mount "type=bind,source=$PWD/tests/deerflow,target=/tests,readonly" \
             --entrypoint /app/backend/.venv/bin/python "$IMAGE" \
             -B -m pytest /tests -q -p no:cacheprovider
+      - name: Check profile with isolated host-brokered runner
+        run: python3 -m tools.verify_profile_runner
       - name: Check process restart and publication without external network
         run: |
           IMAGE=$(python3 -c 'import json; print(json.load(open(".scratch/deerflow-codex/image.json"))["image"])')
-          for PROBE in verify_deerflow_resume verify_cycle_publication verify_cycle_completion verify_cycle_delegation verify_engineering_resume verify_cycle_closeout; do
+          for PROBE in verify_deerflow_resume verify_cycle_publication verify_cycle_completion verify_cycle_delegation verify_engineering_resume verify_cycle_closeout verify_profile_cycle; do
             docker run --rm --pull never --network none --read-only --cap-drop ALL \
               --security-opt no-new-privileges --pids-limit 128 --memory 1g \
               --env DEER_FLOW_HOME=/tmp/deerflow \

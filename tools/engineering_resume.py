@@ -135,7 +135,7 @@ def prepare_planning(checkpoint, role, phase, context, tools, requirements):
     return result
 
 
-def resume_engineering(recovery, run, role, goal, tools, snapshot, check, *, profile_revision):
+def resume_engineering(recovery, run, role, goal, tools, snapshot, check, *, profile_revision, requirements=None):
     """Resume the offline engineering controller under the caller's claim lock."""
     from tools.deerflow_engineering import engineering_pass
 
@@ -150,6 +150,13 @@ def resume_engineering(recovery, run, role, goal, tools, snapshot, check, *, pro
         raise
     if any(record['status'] != 'completed' for record in checkpoint.state['records'].values()):
         checkpoint.block('phase_unconfirmed')
+    try:
+        answers = checkpoint.require_decisions(requirements or {})
+    except ValueError:
+        if checkpoint.state['stop_reason'] == 'human_required':
+            return dict(next_action='wait_human', stop_reason='human_required',
+                        questions=checkpoint.state['questions'])
+        raise
     if 'candidate' in checkpoint.state and snapshot() != checkpoint.state['candidate']:
         checkpoint.block('candidate_changed')
     counters = {}
@@ -165,7 +172,8 @@ def resume_engineering(recovery, run, role, goal, tools, snapshot, check, *, pro
             return record('role:' + phase, dict(skill=skill, context=context),
                           lambda: role.execute(phase, skill, context, capabilities))
 
-    result = engineering_pass(DurableRole(), goal, tools,
+    context = goal | (dict(owner_decisions=answers) if answers else {})
+    result = engineering_pass(DurableRole(), context, tools,
         lambda: record('snapshot', {}, snapshot), lambda: record('check', {}, check))
     if result.get('head') is not None and any(result.get(k) != value for k, value in snapshot().items()):
         checkpoint.block('candidate_changed')
