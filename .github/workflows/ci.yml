@@ -27,6 +27,8 @@ jobs:
         run: uv run --locked python tools/check_test_prerequisites.py
       - name: Check tracked documentation and JSON evidence
         run: uv run --locked python tools/check_repository_docs.py
+      - name: Check declared plan structure offline
+        run: uv run --locked python tools/check_plan_tracker.py
       - name: Check offline environment
         run: uv run --locked python tools/check_environment.py
       - name: Run unit tests
