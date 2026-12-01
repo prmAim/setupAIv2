@@ -48,7 +48,7 @@ skills, auth.json или другие credentials. Профиль не прин�
 и запрещается при активации. `allowed-tools` остаётся metadata и не выдаёт
 права. Нельзя открывать модели обходной unrestricted filesystem tool:
 политика активации не является системной ACL на чтение файлов.
-Минимальный профиль `implementation.json` требует `read_file` для этой
+Минимальный профиль `activation.json` требует `read_file` для этой
 границы; это не полный набор полномочий будущего implementation runner.
 
 ## Офлайн-проверка

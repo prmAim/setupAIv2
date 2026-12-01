@@ -50,6 +50,8 @@ class SkillSession:
             manifest = json.loads(raw)
             if manifest['schema'] != 1 or not manifest['skills']:
                 raise SkillAdmissionError('invalid_manifest')
+            if any(not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', name) for name in manifest['skills']):
+                raise SkillAdmissionError('invalid_skill_name')
             requested = profile['skills']
             if not requested or len(set(requested)) != len(requested):
                 raise SkillAdmissionError('invalid_skill_selection')
@@ -65,6 +67,11 @@ class SkillSession:
                 if relative.is_absolute() or str(relative) != item or any(
                         not re.fullmatch(r'[A-Za-z0-9_.-]+', p) or p in ('.', '..') for p in relative.parts):
                     raise SkillAdmissionError('unsafe_bundle_path')
+                if item != 'LICENSE' and (len(relative.parts) < 4
+                        or relative.parts[:2] != ('skills', 'custom')
+                        or relative.parts[2] not in manifest['skills']
+                        or ('SKILL.md' in relative.parts[3:] and len(relative.parts) != 4)):
+                    raise SkillAdmissionError('unexpected_skill_file')
                 target = root / item
                 if any(p.is_symlink() for p in target.parents) or sha256(_read(target)).hexdigest() != digest:
                     raise SkillAdmissionError('bundle_changed')
