@@ -65,6 +65,66 @@
         "SKILL.md": "57658baca2e50e9cf98fdb6b74a51f2afd34b71019d516f7c5d45a51a28354b0"
       },
       "license": "MIT"
+    },
+    "grill-with-docs": {
+      "dependencies": [
+        "grilling",
+        "domain-modeling"
+      ],
+      "manual_only": true,
+      "source": "https://github.com/mattpocock/skills.git",
+      "source_path": "skills/engineering/grill-with-docs/SKILL.md",
+      "installed_folder_hash": "eedaf2562c83155115e9c649fa3ecaac2e10e81d",
+      "original_sha256": {
+        "SKILL.md": "abc0fa7948db18b5fb0e1cc1c522ac5ff47d874e2da1e5df60619d79be11f38b"
+      },
+      "license": "MIT"
+    },
+    "grilling": {
+      "dependencies": [],
+      "manual_only": false,
+      "source": "https://github.com/mattpocock/skills.git",
+      "source_path": "skills/productivity/grilling/SKILL.md",
+      "installed_folder_hash": "f551b6e0d219fdda0b6abf277f8f915b3127d1e9",
+      "original_sha256": {
+        "SKILL.md": "ec91c3f684a0a6323eaf30faa26d3aac5b95f28811eca6d4f108138934063c5c"
+      },
+      "license": "MIT"
+    },
+    "domain-modeling": {
+      "dependencies": [],
+      "manual_only": false,
+      "source": "https://github.com/mattpocock/skills.git",
+      "source_path": "skills/engineering/domain-modeling/SKILL.md",
+      "installed_folder_hash": "ea30ee454ba264543dbe40737973b1a5afb9f0e6",
+      "original_sha256": {
+        "ADR-FORMAT.md": "b7021c31a1c2485b07356a8110fd1fd1ae4facbab3e210983789f425f867d95b",
+        "GLOSSARY-FORMAT.md": "61fa9f6f9231070461dd4f7d4cfad377c33013c1e5668e1e6c0a8e4500944b3b",
+        "SKILL.md": "b62d997256cc073e123d4303da8e9db00db0e28de9739660ca3e55ab76e09cdb"
+      },
+      "license": "MIT"
+    },
+    "to-spec": {
+      "dependencies": [],
+      "manual_only": true,
+      "source": "https://github.com/mattpocock/skills.git",
+      "source_path": "skills/engineering/to-spec/SKILL.md",
+      "installed_folder_hash": "136b9651747cfccbfbb7c50a6b0dfb757e7547d2",
+      "original_sha256": {
+        "SKILL.md": "c73a2250beac0479e384f5466e834bb54ce6e30b7f8705e9999ba840d9d59b36"
+      },
+      "license": "MIT"
+    },
+    "to-tickets": {
+      "dependencies": [],
+      "manual_only": true,
+      "source": "https://github.com/mattpocock/skills.git",
+      "source_path": "skills/engineering/to-tickets/SKILL.md",
+      "installed_folder_hash": "2dee20ad722a31c04ededf9f2d83842473573045",
+      "original_sha256": {
+        "SKILL.md": "b8eb6dca1085e85220b0f5990ed787ebf8a924844d090689f1073b06367e2f7a"
+      },
+      "license": "MIT"
     }
   },
   "files": {
@@ -78,7 +138,14 @@
     "skills/custom/pr/SKILL.md": "da5fc029aaa5deaec1615908523534015ec7efd3a9fd6b552ed2bc5c368ed614",
     "skills/custom/tdd/mocking.md": "3ceb807fdf4a47d6a93d4d9a891e5ba6d362a6247bd08adc451feebfc17361ef",
     "skills/custom/tdd/SKILL.md": "edcb5315d8feac619da922f057d80b7c0b60484c5b6e7e2f187fde49664790ad",
-    "skills/custom/tdd/tests.md": "859f9e592c188fda4fc7277dd180e4ce9c7a2e13f6efe1f6f29eccc9d28c106a"
+    "skills/custom/tdd/tests.md": "859f9e592c188fda4fc7277dd180e4ce9c7a2e13f6efe1f6f29eccc9d28c106a",
+    "skills/custom/grill-with-docs/SKILL.md": "45103b7ba41be27848da009f3a504983eb745738dd3e46eb7ec997cae1a6c331",
+    "skills/custom/grilling/SKILL.md": "92b939573357a674313f0ee3ac6ba3cfc912ddf90e7e92e6b59be39bf69b7785",
+    "skills/custom/domain-modeling/ADR-FORMAT.md": "944c92aa790e8fbdc9199640b170979abb8a34ba8d0fe18c2a01a63bce140ca0",
+    "skills/custom/domain-modeling/GLOSSARY-FORMAT.md": "21dcc40cdec8e151a829b98ab1517c1867bc444e3665134a98c6983411996801",
+    "skills/custom/domain-modeling/SKILL.md": "8733b6e59185bf2005570a99b091cebb17458c6ee9405c6b2ba10a5f22f656ef",
+    "skills/custom/to-spec/SKILL.md": "a64ac806d1dfdc534b6412016cb779ecfbfb582bc957134720900deb61b8ef12",
+    "skills/custom/to-tickets/SKILL.md": "06d034591485ed707015a77aed7ecaba50aa9da5b986fb7e94bc1a9f53b096cd"
   },
   "adaptations": [
     "LF normalization",

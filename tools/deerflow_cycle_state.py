@@ -25,6 +25,8 @@ class CycleProgress(TypedDict):
     stop_reason: str | None
     goal_digest: NotRequired[str]
     recovery_run: NotRequired[str]
+    engineering_goal: NotRequired[dict]
+    engineering: NotRequired[dict]
 
 
 class CycleState(AgentState):

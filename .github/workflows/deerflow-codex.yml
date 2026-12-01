@@ -11,6 +11,8 @@ on:
       - 'tools/deerflow_platform.py'
       - 'tools/deerflow_skills.py'
       - 'tools/deerflow_engineering.py'
+      - 'tools/engineering_resume.py'
+      - 'tools/verify_engineering_resume.py'
       - '.gitattributes'
       - 'tests/test_deerflow_platform.py'
       - 'tests/test_build_deerflow_codex.py'
@@ -58,12 +60,15 @@ jobs:
       - name: Check process restart and publication without external network
         run: |
           IMAGE=$(python3 -c 'import json; print(json.load(open(".scratch/deerflow-codex/image.json"))["image"])')
-          for PROBE in verify_deerflow_resume verify_cycle_publication verify_cycle_completion verify_cycle_delegation; do
+          for PROBE in verify_deerflow_resume verify_cycle_publication verify_cycle_completion verify_cycle_delegation verify_engineering_resume; do
             docker run --rm --pull never --network none --read-only --cap-drop ALL \
               --security-opt no-new-privileges --pids-limit 128 --memory 1g \
               --env DEER_FLOW_HOME=/tmp/deerflow \
+              --env PYTHONPATH=/probe:/tests:/opt/setupaiv2-runtime \
               --tmpfs /tmp:rw,nosuid,nodev,size=256m \
               --mount "type=bind,source=$PWD/tools,target=/probe/tools,readonly" \
+              --mount "type=bind,source=$PWD/tests/deerflow,target=/tests,readonly" \
+              --mount "type=bind,source=$PWD/infra/deerflow/engineering-skills,target=/bundle,readonly" \
               --workdir /probe --entrypoint /app/backend/.venv/bin/python "$IMAGE" \
               -B -m "tools.$PROBE"
           done

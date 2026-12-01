@@ -18,7 +18,7 @@ message assembly и отдельный executor каждой роли. Конф�
 Четвёртого исправления нет. Без наблюдаемого red проход останавливается;
 это ограниченный TDD-сценарий, не универсальный режим документационных задач.
 Ошибка JSON/контракта или смена tested/reviewed head вызывает отказ.
-Сохранение этапов и восстановление после сбоя добавляются в #43.
+Сохранение этапов и восстановление после сбоя описаны ниже (#43).
 
 ## Доверенные границы
 
@@ -64,3 +64,30 @@ digest контекста и результат. PR description получает
 [skills config](https://github.com/bytedance/deer-flow/blob/v2.2.0/backend/docs/CONFIGURATION.md),
 [LangChain tools](https://docs.langchain.com/oss/python/langchain/tools).
 Live CodexChatModel, Gateway, сервисы, ночная работа: NOT_RUN.
+
+## Восстановление и решения владельца — #43
+
+[`resume_engineering`](../../../tools/engineering_resume.py) сохраняет каждый
+вызов роли, snapshot и runner в существующем `Recovery.progress`. Перед действием
+сохраняется intent, после — результат и readback кандидата. При новом процессе
+подтверждённые результаты воспроизводятся без повторных вызовов. Неизвестный
+исход останавливает работу (`phase_unconfirmed`), а не повторяет действие.
+Вызывающий код удерживает существующий claim lock на весь проход.
+
+Checkpoint связан с полной целью, редакцией проектного профиля, хешами skill
+profile и manifest. Изменение отзывает допуск, сохраняя записи эффектов.
+При каждом resume повторно проверяются реальные файлы и native enablement.
+Версия checkpoint проверяется до изменения данных; неизвестная версия не
+сбрасывается. Состояние не является разрешением на публикацию.
+
+`prepare_planning` выбирает `grill-with-docs` (+ `grilling`, `domain-modeling`),
+`to-spec` или `to-tickets` по доверенной фазе. Роли готовят артефакт без
+публикации и имеют только read-only capabilities. Требуемые решения и новые
+вопросы сохраняются с областью применимости. `human_required` означает ожидание,
+не PASS. Ответ записывает доверенный владелец через `record_decision`; этот
+метод не выдаётся модели как инструмент. После ответа подготовка продолжается.
+
+`verify_engineering_resume` уничтожает первый процесс после подтверждённого
+implementation, второй после terminal checkpoint, третий проверяет readback.
+Реальны native lead factory, SQLite saver и child SubagentExecutor; provider
+синтетический, внешний Docker broker — fixture. Никаких live credentials.

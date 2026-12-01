@@ -37,7 +37,7 @@ docker image inspect $candidateImage
 
 Точные параметры контейнеров и команды — единый источник в
 [workflow DeerFlow](../../.github/workflows/deerflow-codex.yml): provider pytest
-и четыре `verify_*` probes. Сеть `none`, нет mounts credentials или рабочего
+и пять `verify_*` probes. Сеть `none`, нет mounts credentials или рабочего
 состояния сервисов. Эти probes не заменяют живую приёмку Gateway, refresh
 или удалённых эффектов. Не запускать весь `unittest discover` в runtime-образе.
 

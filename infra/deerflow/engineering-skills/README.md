@@ -11,7 +11,8 @@ checkpoint и независимые роли подключаются посл�
 ## Происхождение и обновление
 
 Снимок выбранных Matt Pocock skills от 01.12.2026: `implement`, `tdd`,
-`code-review`, `codebase-design`, `pr` вместе с локальными Markdown-ресурсами.
+`code-review`, `codebase-design`, `pr`, `grill-with-docs`, `grilling`,
+`domain-modeling`, `to-spec`, `to-tickets` вместе с локальными Markdown-ресурсами.
 [manifest.json](manifest.json) содержит URL и путь исходника, установленный
 folder hash, SHA256 исходных файлов и SHA256 поставляемых байтов.
 Folder hash — запись установщика, а не обещание доступного Git commit.
