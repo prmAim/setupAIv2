@@ -119,7 +119,36 @@ def test_reviewer_cannot_execute_writer_or_merge_even_when_model_requests_them()
     assert markers == []
 
 
-def arithmetic_fixture(tmp_path):
+@pytest.mark.parametrize('filename', ['secret.marker', 'foreign.marker'])
+def test_model_cannot_read_host_or_foreign_project_marker(tmp_path, filename):
+    from tools.deerflow_skills import SkillAdmissionError
+    marker = 'harmless-private-fixture'
+    path = tmp_path / filename
+    path.write_text(marker)
+    received = []
+
+    class Model(BaseChatModel):
+        @property
+        def _llm_type(self):
+            return 'offline-path-attack'
+
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        def _generate(self, messages, **kwargs):
+            received.extend(str(message.content) for message in messages)
+            reply = AIMessage(content='', tool_calls=[dict(name='read_file',
+                args=dict(path=str(path)), id='read-marker')])
+            return ChatResult(generations=[ChatGeneration(message=reply)])
+
+    role = NativeEngineeringRole(ROOT, ROOT / 'profiles/activation.json', config())
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=Model()):
+        with pytest.raises(SkillAdmissionError, match='resource_denied'):
+            role.execute('plan', 'tdd', dict(criteria=['fixture'], head='a' * 40), [])
+    assert marker not in '\n'.join(received)
+
+
+def arithmetic_fixture(tmp_path, *, audit_path=None, after_write=None):
     from tools.project_gate import tree_id, project_gate
     from tools.draft import Profile
     from tools.docker_gate import IMAGE
@@ -143,7 +172,7 @@ def arithmetic_fixture(tmp_path):
     audit_lock = Lock()
 
     def audit(event):
-        with audit_lock, (tmp_path / 'audit.jsonl').open('a') as stream:
+        with audit_lock, (audit_path or tmp_path / 'audit.jsonl').open('a') as stream:
             stream.write(json.dumps(event) + '\n')
             stream.flush()
 
@@ -181,6 +210,8 @@ def arithmetic_fixture(tmp_path):
         """Apply the arithmetic fix to the candidate."""
         audit('write')
         source.write_text('def add(a, b): return a + b\n')
+        if after_write:
+            after_write()
         return 'updated'
 
     @tool

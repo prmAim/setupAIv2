@@ -3,6 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 import json
+import shutil
 
 from test_engineering_pass import arithmetic_fixture
 from tools.cycle_recovery import Recovery, fingerprint
@@ -20,16 +21,17 @@ PROFILE = dict(version=2, repo='fixture/orbita', base='main', order='number_asce
 class Remote:
     conditional_writes = True
 
-    def __init__(self, fixture):
+    def __init__(self, fixture, *, number=1, merge_sha=MERGE, head='c' * 40):
         self.fixture = fixture
+        self.merge_sha, self.head = merge_sha, head
         self.comments, self.prs, self.refs, self.receipts = [], [], {}, {}
         self.merged = False
         self.followup = False
         self.deliveries = {}
         self.effects = []
-        self.issue = dict(repository='fixture/orbita', issue_number=1, revision='criteria-v1',
-            criteria=['addition'], checked=[], state='open', state_reason=None, main_sha=MERGE,
-            version=1, url='https://github.com/fixture/orbita/issues/1')
+        self.issue = dict(repository=fixture.profile.repo, issue_number=number, revision='criteria-v1',
+            criteria=['addition'], checked=[], state='open', state_reason=None, main_sha=merge_sha,
+            version=1, url=f'https://github.com/{fixture.profile.repo}/issues/{number}')
 
     def github(self, args):
         if args[0] == 'graphql':
@@ -39,23 +41,24 @@ class Remote:
                     nodes=[dict(id='event1', __typename='LabeledEvent', label=dict(id='label1'),
                                 actor=dict(__typename='User', databaseId=123))])))))]
         path = args[-1]
-        row = dict(number=1, state=self.issue['state'], user=dict(type='User', id=123),
-            repository_url='https://api.github.com/repos/fixture/orbita', assignees=[],
+        number = self.issue['issue_number']
+        row = dict(number=number, state=self.issue['state'], user=dict(type='User', id=123),
+            repository_url='https://api.github.com/repos/' + self.fixture.profile.repo, assignees=[],
             labels=[dict(name='ready-for-agent', node_id='label1')], body='', comments=len(self.comments),
             issue_dependencies_summary=dict(total_blocked_by=0, blocked_by=0))
         if '/issues?' in path:
             return [[row]] if row['state'] == 'open' else (
-                [[row | dict(number=2, state='open', comments=0)]] if self.followup else [[]])
-        if path.endswith('/issues/1'):
+                [[row | dict(number=number + 1, state='open', comments=0)]] if self.followup else [[]])
+        if path.endswith(f'/issues/{number}'):
             return row
         if '/comments?' in path:
-            return [list(self.comments)] if '/issues/1/' in path else [[]]
+            return [list(self.comments)] if f'/issues/{number}/' in path else [[]]
         if '/blocked_by?' in path:
             return [[]]
         raise AssertionError(path)
 
     def post(self, repo, number, body):
-        assert (repo, number) == ('fixture/orbita', 1)
+        assert (repo, number) == (self.fixture.profile.repo, self.issue['issue_number'])
         row = dict(id=42, body=body, user=dict(type='User', id=123), created_at='now', updated_at='now')
         self.comments.append(row)
         self.effects.append('claim')
@@ -66,7 +69,7 @@ class Remote:
 
     def prepare(self, claim, profile, data, *, tested_tree):
         assert tested_tree == self.fixture.snapshot()['tree']
-        return 'c' * 40
+        return self.head
 
     def commit(self, repo, head):
         return dict(sha=head, tree=dict(sha=self.fixture.snapshot()['tree']),
@@ -80,8 +83,8 @@ class Remote:
         return list(self.prs)
 
     def create_draft(self, repo, branch, base, number, *, body=None):
-        self.prs.append(dict(repo=repo, base_repo=repo, branch=branch, base=base, head='c' * 40,
-                             state='open', draft=True, number=7, body=body))
+        self.prs.append(dict(repo=repo, base_repo=repo, branch=branch, base=base, head=self.head,
+                             state='open', draft=True, number=6 + number, body=body))
         self.effects.append('pr')
 
     def review(self, expected):
@@ -92,10 +95,10 @@ class Remote:
     def observe(self, expected):
         if isinstance(expected, str):
             return self.deliveries.get(expected)
-        return expected | dict(merged=self.merged, merge_commit=MERGE if self.merged else None)
+        return expected | dict(merged=self.merged, merge_commit=self.merge_sha if self.merged else None)
 
     def deliver(self, operation, task):
-        assert task['issue_number'] == 2
+        assert task['issue_number'] == self.issue['issue_number'] + 1
         assert operation not in self.deliveries
         self.deliveries[operation] = fingerprint(task)
         self.effects.append('dispatch')
@@ -122,18 +125,19 @@ class Remote:
         self.effects.append(kind)
 
     def ci(self, path):
-        row = dict(id=1, workflow_id=10, path='.github/workflows/ci.yml',
-            repository=dict(full_name='fixture/orbita'), head_branch='main', head_sha=MERGE,
+        number, repo = self.issue['issue_number'], self.fixture.profile.repo
+        row = dict(id=number, workflow_id=10, path='.github/workflows/ci.yml',
+            repository=dict(full_name=repo), head_branch='main', head_sha=self.merge_sha,
             event='push', run_attempt=1, status='completed', conclusion='success',
-            html_url='https://github.com/fixture/orbita/actions/runs/1')
+            html_url=f'https://github.com/{repo}/actions/runs/{number}')
         return dict(total_count=1, workflow_runs=[row]) if '?' in path else row
 
 
-def fixture_cycle(root, *, merge=True):
+def fixture_cycle(root, *, merge=True, audit_path=None, after_write=None):
     from tools.profile_cycle import ProfileCycle
     work = root / 'work'
     work.mkdir()
-    fixture = arithmetic_fixture(work)
+    fixture = arithmetic_fixture(work, audit_path=audit_path, after_write=after_write)
     remote = Remote(fixture)
     baseline = root / 'baseline'
     baseline.mkdir()
@@ -273,3 +277,149 @@ def test_missing_policy_does_not_claim_or_pin_invalid_configuration(tmp_path):
     cycle.policy['required_checks'] = checks
     remote.issue['state'] = 'closed'
     assert cycle.run(RUN)['next_action'] == 'no_work'
+
+
+def test_resume_restores_confirmed_candidate_without_old_workspace(tmp_path):
+    cycle, fixture, remote = fixture_cycle(tmp_path, merge=False)
+    cycle.project.workspace = tmp_path / 'work'
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
+            patch('tools.project_gate.isolated', side_effect=fixture.broker):
+        assert cycle.run(RUN)['next_action'] == 'wait_merge'
+        calls = list(fixture.seen)
+        shutil.rmtree(cycle.project.workspace)
+        result = cycle.run(RUN)
+    assert result['next_action'] == 'wait_merge'
+    assert (cycle.project.workspace / 'solution.py').read_text() == 'def add(a, b): return a + b\n'
+    assert fixture.seen == calls
+    assert remote.effects == ['claim', 'ref', 'pr']
+
+
+def test_required_owner_decision_blocks_model_and_resumes_with_saved_answer(tmp_path):
+    from tools.engineering_resume import EngineeringCheckpoint
+    cycle, fixture, remote = fixture_cycle(tmp_path)
+    cycle.project.requirements = {'scope': 'Confirm arithmetic-only scope'}
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
+            patch('tools.project_gate.isolated', side_effect=fixture.broker):
+        waiting = cycle.run(RUN)
+        assert waiting['next_action'] == 'wait_human'
+        assert remote.effects == ['claim'] and fixture.seen == []
+        saved = waiting['engineering_checkpoint']
+        checkpoint = EngineeringCheckpoint(cycle.recovery, RUN, saved['binding'])
+        checkpoint.record_decision('scope', 'Arithmetic only', scope=saved['questions']['scope']['scope'])
+        assert cycle.run(RUN)['next_action'] == 'no_work'
+    assert remote.effects.count('claim') == 1
+
+
+def test_dispatch_identity_cannot_claim_a_different_issue(tmp_path):
+    cycle, fixture, remote = fixture_cycle(tmp_path)
+    task = dict(repository='fixture/orbita', issue_number=2, run_id=RUN, ready=True)
+    result = cycle.run(RUN, task=task)
+    assert result['stop_reason'] == 'next_task_changed'
+    assert remote.effects == fixture.seen == []
+
+
+def test_dispatched_claim_reconciles_lost_response_before_reselection(tmp_path):
+    import pytest
+    class Crash(BaseException):
+        pass
+    cycle, fixture, remote = fixture_cycle(tmp_path)
+    task = dict(repository='fixture/orbita', issue_number=1, run_id=RUN, ready=True)
+    def interrupted(*args):
+        remote.post(*args)
+        raise Crash()
+    cycle.post = interrupted
+    with pytest.raises(Crash):
+        cycle.run(RUN, task=task)
+    cycle.post = remote.post
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
+            patch('tools.project_gate.isolated', side_effect=fixture.broker):
+        assert cycle.run(RUN, task=task)['next_action'] == 'no_work'
+    assert remote.effects.count('claim') == 1
+
+
+def test_ci_gates_and_read_only_closeout_preserve_prepared_evidence(tmp_path):
+    cycle, fixture, remote = fixture_cycle(tmp_path)
+    mode = 'waiting'
+    def ci(path):
+        if mode == 'missing':
+            return dict(total_count=0, workflow_runs=[])
+        value = remote.ci(path)
+        rows = value['workflow_runs'] if '?' in path else [value]
+        for row in rows:
+            row.update(status='in_progress' if mode == 'waiting' else 'completed',
+                conclusion=None if mode == 'waiting' else 'failure' if mode == 'red' else 'success',
+                run_attempt=2 if mode == 'green' else 1)
+        return value
+    cycle.project.ci.request = ci
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
+            patch('tools.project_gate.isolated', side_effect=fixture.broker):
+        assert cycle.run(RUN)['next_action'] == 'wait_main_ci'
+        for mode in ('red', 'missing'):
+            assert cycle.run(RUN)['next_action'] == 'stop'
+            assert remote.effects == ['claim', 'ref', 'pr', 'merge']
+        mode = 'green'
+        cycle.project.authorize = lambda phase, claim: phase != 'closeout'
+        result = cycle.run(RUN)
+        assert result['stop_reason'] == 'closeout_read_only'
+        assert result['completion']['closeout']['prepared']['checked'] == ['addition']
+        assert remote.effects == ['claim', 'ref', 'pr', 'merge']
+        cycle.project.authorize = lambda *args: True
+        assert cycle.run(RUN)['next_action'] == 'no_work'
+
+
+def test_unknown_model_intent_stops_with_preserved_reason_without_retry(tmp_path):
+    import pytest
+    class Crash(BaseException):
+        pass
+    class InterruptedRecovery(Recovery):
+        def progress(self, run, update=None):
+            result = super().progress(run, update)
+            if update and update.get('records', {}).get('role:plan:0', {}).get('status') == 'started':
+                raise Crash()
+            return result
+    cycle, fixture, remote = fixture_cycle(tmp_path)
+    cycle.recovery = InterruptedRecovery(cycle.recovery.path)
+    with pytest.raises(Crash):
+        cycle.run(RUN)
+    cycle.recovery = Recovery(cycle.recovery.path)
+    result = cycle.run(RUN)
+    assert result['stop_reason'] == 'phase_unconfirmed'
+    assert remote.effects == ['claim'] and fixture.seen == []
+    assert cycle.run(RUN)['stop_reason'] == 'phase_unconfirmed'
+
+
+def test_profile_revalidates_owner_goal_policy_candidate_and_permissions(tmp_path):
+    cycle, fixture, remote = fixture_cycle(tmp_path, merge=False)
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
+            patch('tools.project_gate.isolated', side_effect=fixture.broker):
+        assert cycle.run(RUN)['next_action'] == 'wait_merge'
+        calls = list(fixture.seen)
+        goal = cycle.project.goal(None)
+        goal['goal'] = 'Changed scope'
+        assert cycle.run(RUN)['stop_reason'] == 'goal_changed'
+        goal['goal'] = 'Fix addition'
+        cycle.policy['budget'] = 2
+        assert cycle.run(RUN)['stop_reason'] == 'profile_binding_changed'
+        cycle.policy['budget'] = 1
+        source = tmp_path / 'work/solution.py'
+        source.write_text('def add(a, b): return 0\n')
+        assert cycle.run(RUN)['stop_reason'] == 'candidate_changed'
+        source.write_text('def add(a, b): return a + b\n')
+        cycle.project.authorize = lambda *args: False
+        assert cycle.run(RUN)['stop_reason'] == 'authorization_revoked'
+        cycle.project.authorize = lambda *args: True
+        remote.comments[0]['user']['id'] = 999
+        assert cycle.run(RUN)['stop_reason'] == 'claim_observation_failed'
+        remote.comments[0]['user']['id'] = 123
+        assert cycle.run(RUN)['next_action'] == 'wait_merge'
+    assert fixture.seen == calls
+    assert remote.effects == ['claim', 'ref', 'pr']
+
+
+def test_competing_execution_owner_cannot_claim(tmp_path):
+    from tools.claim_issue import locked
+    cycle, fixture, remote = fixture_cycle(tmp_path)
+    with locked(cycle.execution_state):
+        result = cycle.run(RUN)
+    assert result['next_action'] == 'stop'
+    assert remote.effects == fixture.seen == []

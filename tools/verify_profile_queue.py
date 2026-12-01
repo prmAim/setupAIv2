@@ -1,0 +1,216 @@
+"""Two fixture Issues and a separate profile through the same native controller."""
+import argparse
+from dataclasses import replace
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import uuid
+from urllib.parse import parse_qs, urlsplit
+
+from tools.cycle_recovery import Recovery, fingerprint
+from tools.verify_deerflow_resume import require
+from tools.verify_profile_cycle import persistent_remote, core_fingerprint
+
+
+class QueueRemote:
+    conditional_writes = True
+
+    def __init__(self, remotes):
+        self.remotes = remotes
+
+    def current_main(self):
+        merged = [remote for remote in self.remotes.values() if remote.merged]
+        return merged[-1].merge_sha if merged else 'a' * 40
+
+    def github(self, args):
+        path = args[-1]
+        if args[0] == 'graphql':
+            return next(iter(self.remotes.values())).github(args)
+        if '/issues?' in path:
+            rows = [remote.github(args)[0] for remote in self.remotes.values()]
+            return [[row for group in rows for row in group]]
+        match = re.search(r'/issues/([1-9][0-9]*)', path)
+        require(match is not None, 'unexpected fixture route')
+        return self.remotes[int(match[1])].github(args)
+
+    def post(self, repo, number, body):
+        return self.remotes[number].post(repo, number, body)
+
+    def branch_remote(self, branch):
+        return self.remotes[int(re.fullmatch(r'setupai/([1-9][0-9]*)-[a-f0-9]{32}', branch)[1])]
+
+    def ref(self, repo, branch):
+        return self.current_main() if branch == 'main' else self.branch_remote(branch).ref(repo, branch)
+
+    def prepare(self, claim, *args, **kwargs):
+        return self.remotes[claim['number']].prepare(claim, *args, **kwargs)
+
+    def commit(self, repo, head):
+        remote = next(remote for remote in self.remotes.values() if remote.head == head)
+        return remote.commit(repo, head)
+
+    def create_ref(self, repo, branch, head):
+        return self.branch_remote(branch).create_ref(repo, branch, head)
+
+    def drafts(self, repo, branch):
+        return self.branch_remote(branch).drafts(repo, branch)
+
+    def create_draft(self, repo, branch, *args, **kwargs):
+        return self.branch_remote(branch).create_draft(repo, branch, *args, **kwargs)
+
+    def review(self, expected):
+        remote = self.remotes[expected['issue_number']]
+        require(expected['head'] == remote.head, 'fixture review head mismatch')
+        return remote.review(expected)
+
+    def observe(self, expected):
+        if isinstance(expected, str):
+            receipts = [remote.observe(expected) for remote in self.remotes.values()]
+            return next((receipt for receipt in receipts if receipt is not None), None)
+        return self.remotes[expected['issue_number']].observe(expected)
+
+    def merge(self, expected):
+        return self.remotes[expected['issue_number']].merge(expected)
+
+    def read(self, goal):
+        return self.remotes[goal['issue_number']].read(goal) | dict(main_sha=self.current_main())
+
+    def find(self, operation):
+        return next((remote.find(operation) for remote in self.remotes.values()
+                     if remote.find(operation) is not None), None)
+
+    def apply(self, kind, operation, binding, expected, payload):
+        remote = self.remotes[expected['issue_number']]
+        remote.issue['main_sha'] = self.current_main()
+        return remote.apply(kind, operation, binding, expected, payload)
+
+    def deliver(self, operation, task):
+        previous = self.remotes[task['issue_number'] - 1]
+        return previous.deliver(operation, task)
+
+    def ci(self, path):
+        if '?' in path:
+            sha = parse_qs(urlsplit(path).query)['head_sha'][0]
+            remote = next((r for r in self.remotes.values() if r.merged and r.merge_sha == sha), None)
+            return remote.ci(path) if remote else dict(total_count=0, workflow_runs=[])
+        return self.remotes[int(path.rsplit('/', 1)[1])].ci(path)
+
+
+def worker(root, repository, run, task=None):
+    from unittest.mock import patch
+    from langchain_core.language_models import BaseChatModel
+    from langgraph.checkpoint.sqlite import SqliteSaver
+    from test_profile_cycle import fixture_cycle
+    from tools.profile_cycle import profile_agent
+    from tools.cycle_ci import MainCI
+
+    root = root.resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    for old in root.glob('assembly-*'):
+        require(old.resolve().is_relative_to(root) and old.is_dir(), 'unsafe fixture workspace')
+        shutil.rmtree(old)
+    assembly = root / ('assembly-' + uuid.uuid4().hex)
+    assembly.mkdir()
+    cycle, fixture, _ = fixture_cycle(assembly, audit_path=root / f'audit-{run}.jsonl')
+    fixture.profile = replace(fixture.profile, repo=repository)
+    remotes = {number: persistent_remote(fixture, root / f'issue-{number}.sqlite', 'none', number=number,
+        merge_sha=fingerprint([repository, number, 'merge'])[:40],
+        head=fingerprint([repository, number, 'head'])[:40])
+        for number in range(1, 3 if repository == 'fixture/orbita' else 2)}
+    remote = QueueRemote(remotes)
+    pin = root / f'base-{run}.json'
+    if not pin.exists():
+        with pin.open('x') as stream:
+            json.dump(remote.current_main(), stream)
+    fixture.profile = replace(fixture.profile, revision=json.loads(pin.read_text()))
+    cycle.profile = cycle.profile | dict(repo=repository)
+    cycle.name = repository.split('/')[1]
+    cycle.recovery = Recovery(root / 'controller.sqlite')
+    for name in ('claims', 'execution'):
+        (root / name).mkdir(exist_ok=True)
+    cycle.claim_state, cycle.execution_state = root / 'claims', root / 'execution'
+    cycle.github, cycle.post = remote.github, remote.post
+    project = cycle.project
+    project.workspace = assembly / 'work'
+    shutil.rmtree(project.workspace)
+    project.draft = replace(project.draft, profile=fixture.profile, publisher=remote, journal=root / 'draft.sqlite')
+    project.goal = lambda claim: dict(repository=repository, issue_number=claim['number'], revision='criteria-v1',
+        goal='Fix addition', criteria=['addition'], decisions=['approved seam'], constraints=['offline'])
+    project.review, project.remote = remote.review, remote
+    project.issue_remote, project.receiver = remote, remote
+    project.ci = MainCI(repository, {10: '.github/workflows/ci.yml'}, remote.ci)
+
+    class NeverModel(BaseChatModel):
+        @property
+        def _llm_type(self):
+            return 'offline-queue-lead'
+
+        def _generate(self, *args, **kwargs):
+            raise AssertionError('lead inference forbidden')
+
+    config = dict(configurable=dict(thread_id=run))
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
+            patch('tools.project_gate.isolated', side_effect=fixture.broker), \
+            SqliteSaver.from_conn_string(str(root / 'native.sqlite')) as saver:
+        agent = profile_agent(cycle, NeverModel(), saver)
+        pending = agent.get_state(config)
+        result = agent.invoke(None if pending.next else dict(
+            messages=[dict(role='user', content='offline queue')], cycle=dict(run_id=run, task=task)), config)['cycle']
+    require(result['next_action'] in ('dispatched', 'no_work'), str(result))
+    saved = cycle.recovery.progress('profile:' + run)
+    counts = {number: item.counts() for number, item in remotes.items()}
+    for item in counts.values():
+        require(item['requests'] == item['effects'] and all(n == 1 for n in item['effects'].values()),
+                'duplicate queue effects')
+    completed = sum(item.issue['state'] == 'closed' for item in remotes.values())
+    print(json.dumps(dict(status='passed', next_action=result['next_action'],
+        task=saved['completion'].get('task'), completed=completed, counts=counts,
+        core=core_fingerprint(), base=fixture.profile.revision, merge=saved['completion']['merge_commit'])))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--root', type=Path, required=True)
+    parser.add_argument('--worker', action='store_true')
+    parser.add_argument('--repository')
+    parser.add_argument('--run')
+    parser.add_argument('--task')
+    args = parser.parse_args()
+    if args.worker:
+        worker(args.root, args.repository, args.run, json.loads(args.task) if args.task else None)
+        return
+    reports, completed, dispatches = [], {}, 0
+    for repository in ('fixture/orbita', 'fixture/fortune'):
+        root = args.root / repository.split('/')[1]
+        run = fingerprint([repository, 'first'])[:32]
+        previous_merge = None
+        task = None
+        for _ in range(3):
+            process = subprocess.run([sys.executable, '-B', '-m', 'tools.verify_profile_queue', '--worker',
+                '--root', str(root), '--repository', repository, '--run', run,
+                *(['--task', json.dumps(task)] if task else [])],
+                capture_output=True, text=True, timeout=120)
+            require(process.returncode == 0, process.stderr[-3000:] + process.stdout[-1000:])
+            report = json.loads(process.stdout)
+            require(not reports or reports[0]['core'] == report['core'], 'core changed between profiles')
+            if previous_merge is not None:
+                require(report['base'] == previous_merge, 'next Issue did not start from merged main')
+            reports.append(dict(repository=repository, **report))
+            completed[repository] = report['completed']
+            if report['next_action'] == 'no_work':
+                break
+            dispatches += 1
+            task = report['task']
+            require(task['repository'] == repository, 'cross-profile task')
+            run, previous_merge = task['run_id'], report['merge']
+        else:
+            raise AssertionError('fixture queue did not stop')
+    require(completed == {'fixture/orbita': 2, 'fixture/fortune': 1} and dispatches == 1, 'queue incomplete')
+    print(json.dumps(dict(status='passed', completed=completed, dispatches=dispatches, reports=reports, live_calls=0)))
+
+
+if __name__ == '__main__':
+    main()

@@ -18,7 +18,7 @@ class ProfileCycle:
         self.claim_state, self.execution_state = claim_state, execution_state
         self.project = project
 
-    def run(self, run):
+    def run(self, run, *, task=None):
         if not isinstance(run, str) or not re.fullmatch('[a-f0-9]{32}', run):
             raise ValueError('invalid_run')
         key = 'profile:' + run
@@ -38,21 +38,32 @@ class ProfileCycle:
         project = self.project
         stage = 'admission'
         try:
+            if task is not None and (not isinstance(task, dict) or task.get('run_id') != run
+                    or task.get('repository') != self.profile['repo'] or task.get('ready') is not True
+                    or type(task.get('issue_number')) is not int or task['issue_number'] <= 0):
+                return save(next_action='stop', stop_reason='invalid_next_task')
+            task = json.loads(canonical(task))
             checks = self.policy.get('required_checks')
+            requirements = getattr(project, 'requirements', None) or {}
+            if (not isinstance(requirements, dict) or any(not isinstance(k, str) or not k.strip()
+                    or not isinstance(v, str) or not v.strip() for k, v in requirements.items())):
+                return save(next_action='stop', stop_reason='invalid_requirements', failure_stage=stage)
             if (type(self.policy.get('merge')) is not bool or not isinstance(checks, list) or not checks
                     or any(not isinstance(name, str) or not name.strip() for name in checks)
                     or len(set(checks)) != len(checks) or type(self.policy.get('budget')) is not int
                     or type(self.policy.get('allow_partial', False)) is not bool):
                 return save(next_action='stop', stop_reason='invalid_policy', failure_stage=stage)
-            binding = json.loads(canonical(dict(name=self.name, profile=self.profile, revision=self.revision,
+            binding = json.loads(canonical(dict(schema=1, name=self.name, profile=self.profile, revision=self.revision,
                 policy=self.policy, owner=self.owner, skill_profile=project.role.profile_digest,
+                requirements=requirements,
+                task=task,
                 bundle=sha256((Path(project.role.bundle) / 'manifest.json').read_bytes()).hexdigest(),
                 publisher=repr(project.draft.profile))))
             with locked(self.execution_state):
                 state = self.recovery.progress(key) or {}
                 if state.get('binding', binding) != binding:
                     return save(next_action='stop', stop_reason='profile_binding_changed', approvals=None)
-                save(binding=binding)
+                save(binding=binding, failure_stage=None)
                 if state.get('next_action') == 'no_work' and 'claim' not in state:
                     return state
                 if type(self.policy.get('budget')) is not int or self.policy['budget'] <= 0:
@@ -65,16 +76,19 @@ class ProfileCycle:
                     save(claim_started=True, next_action='claim')
                     def post(*args):
                         if (self.policy != binding['policy'] or self.profile != binding['profile']
+                                or task is not None and args[:2] != (task['repository'], task['issue_number'])
                                 or not project.authorize('claim', None)):
                             raise PermissionError('claim_not_authorized')
                         return self.post(*args)
                     claim = resume_or_claim(self.name, run, profile=self.profile,
                         github=self.github, post=post, approved_repo=self.profile['repo'],
-                        owner=self.owner, state=self.claim_state)
+                        owner=self.owner, state=self.claim_state,
+                        expected_number=task['issue_number'] if task else None)
                     if claim['status'] == 'no_work':
                         return save(next_action='no_work', stop_reason='queue_empty')
                     if claim['status'] not in ('claimed', 'verified_only'):
-                        return save(next_action='stop', stop_reason='claim_unconfirmed', claim_result=claim)
+                        reason = 'next_task_changed' if claim.get('reason') == 'next_task_changed' else 'claim_unconfirmed'
+                        return save(next_action='stop', stop_reason=reason, claim_result=claim)
                     claim = {name: claim[name] for name in ('repo', 'number', 'run_id', 'owner', 'claim_id')}
                     verify_owned_claim(claim, self.github)
                     save(claim=claim)
@@ -84,6 +98,7 @@ class ProfileCycle:
                     verify_owned_claim(claim, self.github)
                     if (self.policy != binding['policy'] or self.profile != binding['profile']
                             or self.revision != binding['revision']
+                            or (getattr(project, 'requirements', None) or {}) != binding['requirements']
                             or 'goal' in state and project.goal(claim) != state['goal']
                             or not project.authorize(phase, claim)):
                         raise PermissionError('authorization_revoked')
@@ -97,8 +112,14 @@ class ProfileCycle:
                 save(goal=goal)
                 authorize('engineering')
                 project.role.validate(project.tools)
-                if 'engineering' not in state:
-                    self.recovery.save(run, goal, project.baseline, {}, 'engineering')
+                self.recovery.save(run, goal, project.baseline, {}, 'engineering')
+                workspace = getattr(project, 'workspace', None)
+                if workspace is not None and not Path(workspace).exists():
+                    checkpoint = self.recovery.progress('engineering:' + run) or {}
+                    candidate = checkpoint.get('candidate')
+                    package = run + ':candidate:' + candidate['tree'] if candidate else run
+                    self.recovery.restore(package, workspace)
+                if 'engineering' not in state or state['engineering']['next_action'] == 'wait_human':
 
                     def snapshot():
                         observed = project.snapshot()
@@ -128,13 +149,14 @@ class ProfileCycle:
                             return project.role.execute(*args)
 
                     engineering = resume_engineering(self.recovery, run, Role(), goal,
-                        tools, snapshot, check, profile_revision=self.revision)
+                        tools, snapshot, check, profile_revision=self.revision,
+                        requirements=getattr(project, 'requirements', None))
                     checkpoint = self.recovery.progress('engineering:' + run)
                     save(engineering=engineering, engineering_checkpoint=checkpoint,
                          counters={name: record['status'] for name, record in checkpoint['records'].items()})
                 engineering = state['engineering']
                 if engineering['next_action'] != 'publish':
-                    return save(next_action='stop', stop_reason=engineering['stop_reason'])
+                    return save(next_action=engineering['next_action'], stop_reason=engineering['stop_reason'])
                 if project.snapshot() != {k: engineering[k] for k in ('head', 'tree')}:
                     return save(next_action='stop', stop_reason='candidate_changed', approvals=None)
                 stage = 'publication'
@@ -181,7 +203,6 @@ class ProfileCycle:
                 controller = self
                 class Closeout:
                     def finish(self, recovery, identity, progress):
-                        authorize('closeout')
                         closeout = IssueCloseout(goal, project.evidence(progress['merge_commit']),
                             project.issue_remote, lambda: authorize('closeout'))
                         return closeout.finish(recovery, identity, progress)
@@ -201,7 +222,13 @@ class ProfileCycle:
         except OSError:
             return save(next_action='stop', stop_reason='profile_io_failed', failure_stage=stage)
         except (ValueError, KeyError, TypeError):
-            return save(next_action='stop', stop_reason='profile_validation_failed', failure_stage=stage)
+            checkpoint = self.recovery.progress('engineering:' + run) if stage == 'engineering' else None
+            reason = (checkpoint or {}).get('stop_reason')
+            if reason not in {'phase_unconfirmed', 'candidate_changed', 'binding_changed',
+                              'phase_binding_changed', 'skill_admission_revoked'}:
+                reason = 'profile_validation_failed'
+            return save(next_action='stop', stop_reason=reason, failure_stage=stage,
+                        **(dict(engineering_checkpoint=checkpoint) if checkpoint else {}))
 
 
 def profile_agent(controller, model, checkpointer):
@@ -216,7 +243,7 @@ def profile_agent(controller, model, checkpointer):
         @hook_config(can_jump_to=['end'])
         def before_model(self, state, runtime):
             progress = state['cycle']
-            result = controller.run(progress['run_id'])
+            result = controller.run(progress['run_id'], task=progress.get('task'))
             return dict(jump_to='end', cycle=progress | dict(profile=result,
                 next_action=result['next_action'], stop_reason=result.get('stop_reason')))
 

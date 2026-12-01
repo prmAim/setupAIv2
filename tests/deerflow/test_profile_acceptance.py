@@ -1,0 +1,20 @@
+"""Acceptance runs the same public profile interface in fresh processes."""
+import subprocess
+import sys
+import json
+
+
+def test_profile_survives_process_death_after_claim_without_workspace(tmp_path):
+    for crash, expected in [('claim', 81), ('none', 0)]:
+        process = subprocess.run([sys.executable, '-B', '-m', 'tools.verify_profile_cycle',
+            '--worker', '--root', str(tmp_path), '--crash', crash], capture_output=True, text=True, timeout=120)
+        assert process.returncode == expected, process.stderr[-4000:] + process.stdout[-2000:]
+
+
+def test_two_issues_and_another_profile_use_one_controller_without_manual_handoff(tmp_path):
+    process = subprocess.run([sys.executable, '-B', '-m', 'tools.verify_profile_queue',
+        '--root', str(tmp_path)], capture_output=True, text=True, timeout=240)
+    assert process.returncode == 0, process.stderr[-4000:] + process.stdout[-2000:]
+    report = json.loads(process.stdout)
+    assert report['completed'] == {'fixture/orbita': 2, 'fixture/fortune': 1}
+    assert report['dispatches'] == 1

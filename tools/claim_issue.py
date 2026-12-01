@@ -71,7 +71,7 @@ def _claim_intents(state):
     return intents, numbers
 
 
-def resume_or_claim(name, run_id, **options):
+def resume_or_claim(name, run_id, *, expected_number=None, **options):
     """Resume only a durable intent; a failed read before intent may select again.
 
     Caller holds a separate execution lock. A concurrent writer between this
@@ -80,6 +80,12 @@ def resume_or_claim(name, run_id, **options):
     with locked(options['state']):
         intents, _ = _claim_intents(options['state'])
         resume = run_id in intents
+        if expected_number is not None and resume and intents[run_id][0] != expected_number:
+            raise Diagnostic('claim task changed')
+    if expected_number is not None and not resume:
+        selected = select([name], {name: options['profile']}, options['github'])
+        if selected.get('status') != 'selected' or selected.get('number') != expected_number:
+            return dict(status='diagnostic', phase='prewrite', reason='next_task_changed')
     return run_profile(name, run_id, resume=resume, include_receipt=True, **options)
 
 
