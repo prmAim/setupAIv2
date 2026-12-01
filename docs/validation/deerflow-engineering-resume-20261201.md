@@ -23,7 +23,9 @@ native planning-сценария прошли. Регрессия отключё
 сохранённый результат; повторная проверка допуска закрыла обход.
 
 - Host preflight: PASS.
-- Windows unittest: 71 tests, PASS, 15 Linux-only skips.
+- Windows unittest: 74 tests, PASS, 15 Linux-only skips.
+- Полный DeerFlow provider suite: 336 tests, PASS; после правок code-review
+  затронутые native resume tests: 7 PASS.
 - `verify_engineering_resume`: PASS, 3 процесса; 8 синтетических вызовов child
   model, одна запись кандидата, два runner-вызова, два чтения reviewers.
   Первый процесс уничтожен после подтверждённого implementation, второй —
@@ -31,8 +33,19 @@ native planning-сценария прошли. Регрессия отключё
 
 Runner использует реальный project_gate, но внешний Docker broker заменён
 fixture с настоящим арифметическим unittest. Это не живая приёмка проекта.
-Полный provider suite, независимое review и remote CI фиксируются при поставке
-в PR; незавершённые проверки не считаются PASS.
+Remote CI и точный merge SHA фиксируются при поставке в PR;
+незавершённые проверки не считаются PASS.
+
+## Независимое ревью
+
+Standards: malformed JSON теперь сохраняет диагностическую остановку;
+переходы состояния инкапсулированы. Spec: все вопросы сохраняются до ожидания,
+ответ на первый не снимает остальные блокировки. Обе находки закрыты.
+
+Security: 0 находок. Business Logic: решения передаются с scope и текстом
+вопроса, одноимённый ответ другой области больше не подменяет требуемый.
+Duplication + Dead Code: недостижимая проверка pending удалена. Все замечания
+закрыты повторным независимым просмотром. Регрессии воспроизведены RED/GREEN.
 
 ## Документация API и ограничения
 
