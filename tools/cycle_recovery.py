@@ -7,9 +7,13 @@ from contextlib import closing
 from hashlib import sha256
 import base64
 import json
+import math
 from pathlib import Path, PurePosixPath
 import re
 import sqlite3
+import time
+
+from tools.cycle_ci import CIObservationError
 
 
 def canonical(value):
@@ -155,6 +159,11 @@ def reconcile_merge(recovery, operation, expected, remote, recheck):
         if any(observation.get(k) != v for k, v in expected.items()):
             return 'binding_changed'
         if observation.get('merged') is True and observation.get('merge_commit'):
+            receipt = dict(expected=expected, merge_commit=observation['merge_commit'])
+            previous = recovery.progress(operation)
+            if previous is not None and previous != receipt:
+                return 'binding_changed'
+            recovery.progress(operation, receipt)
             return 'merged'
         return None
     try:
@@ -205,18 +214,55 @@ def checks_ready(head, checks, required_checks):
     return True
 
 
-def finish_cycle(recovery, run, expected, remote, recheck, candidates, *, budget):
+def finish_cycle(recovery, run, expected, remote, recheck, candidates, *, budget,
+                 ci=None, now=None, timeout=1800):
     """Offline completion controller; all remote and policy capabilities injected."""
+    previous = recovery.progress(run) or {}
     if budget <= 0:
-        return recovery.progress(run, dict(next_action='stop', stop_reason='budget_exhausted'))
+        return recovery.progress(run, previous | dict(next_action='stop', stop_reason='budget_exhausted'))
+    now = time.time() if now is None else now
+    if ci is not None and (type(now) not in (int, float) or not math.isfinite(now)
+                          or type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0
+                          or not math.isfinite(now + timeout)):
+        return recovery.progress(run, previous | dict(next_action='stop', stop_reason='invalid_ci_deadline'))
+    if previous.get('stop_reason') == 'ci_deadline_exceeded':
+        return previous
+    binding = dict(expected=expected, ci=ci.binding if ci else None)
+    if previous.get('binding', binding) != binding:
+        return recovery.progress(run, previous | dict(next_action='stop', stop_reason='binding_changed'))
     status = reconcile_merge(recovery, run + ':merge', expected, remote, recheck)
-    recovery.progress(run, dict(next_action='select_next' if status == 'merged' else 'stop',
-                               stop_reason=None if status == 'merged' else status, merge=status))
+    progress = previous | dict(binding=binding, next_action='stop',
+                               stop_reason=None if status == 'merged' else status, merge=status)
+    recovery.progress(run, progress)
     if status != 'merged':
         return recovery.progress(run)
-    next_task = recovery.next_task(run, expected['repository'], candidates, merged=True)
-    return recovery.progress(run, dict(next_action='dispatch' if next_task else 'stop',
-        stop_reason=None if next_task else 'queue_empty', merge='merged', task=next_task))
+    progress['merge_commit'] = recovery.progress(run + ':merge')['merge_commit']
+    if ci is None:
+        return recovery.progress(run, progress | dict(stop_reason='main_ci_required'))
+    if ci.repository != expected['repository']:
+        return recovery.progress(run, progress | dict(stop_reason='ci_repository_changed'))
+    progress.setdefault('ci_deadline', now + timeout)
+    recovery.progress(run, progress)
+    if now >= progress['ci_deadline'] and previous.get('main_ci', {}).get('status') != 'success':
+        return recovery.progress(run, progress | dict(stop_reason='ci_deadline_exceeded'))
+    try:
+        observation = ci.observe(progress['merge_commit'], expected['base'])
+    except (ValueError, ConnectionError, TimeoutError) as error:
+        reason = str(error) if isinstance(error, CIObservationError) else 'ci_observation_failed'
+        return recovery.progress(run, progress | dict(stop_reason=reason))
+    old_runs = {r['workflow_id']: r for r in previous.get('main_ci', {}).get('runs', [])}
+    for row in observation['runs']:
+        old = old_runs.get(row['workflow_id'])
+        if old and (old['id'] != row['id'] or old['run_attempt'] > row['run_attempt']):
+            return recovery.progress(run, progress | dict(stop_reason='ci_attempt_regressed'))
+    progress['main_ci'] = observation
+    if observation['status'] == 'success':
+        progress.update(next_action='reconcile_criteria', stop_reason=None)
+    elif observation['status'] == 'waiting' and now < progress['ci_deadline']:
+        progress.update(next_action='wait_main_ci', stop_reason=None)
+    else:
+        progress.update(next_action='stop', stop_reason=observation['reason'] or 'ci_deadline_exceeded')
+    return recovery.progress(run, progress)
 
 
 def dispatch_next(recovery, run, receiver):

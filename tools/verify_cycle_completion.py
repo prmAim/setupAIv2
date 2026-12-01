@@ -1,4 +1,4 @@
-"""Process-death fixture for merge reconciliation and durable queue assignment."""
+"""Process death at merge/main-CI; separate legacy delivery primitive fixture."""
 import argparse
 from contextlib import closing
 import json
@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 from tools.cycle_recovery import Recovery, dispatch_next, fingerprint, finish_cycle, reconcile_merge
+from tools.cycle_ci import MainCI
 
 EXPECTED = dict(repository='fixture/orbita', pr=7, head='c' * 40, base='main',
                 goal='fixture-v1', tree='d' * 40)
@@ -61,22 +62,41 @@ def worker(root, phase):
     recovery = Recovery(root / 'controller.sqlite')
     remote = Remote(root / 'remote.sqlite', phase == 'merge')
     receiver = Receiver(root / 'receiver.sqlite', phase == 'deliver')
-    if phase in ('merge', 'before_queue'):
+    if phase == 'merge':
         status = reconcile_merge(recovery, 'run:merge', EXPECTED, remote, lambda _: True)
         assert status == 'merged'
-        recovery.progress('run', dict(next_action='select_next', merge=status, stop_reason=None))
+        raise AssertionError('expected process death during merge')
+
+    def request(path):
+        row = dict(id=1, workflow_id=10, path='.github/workflows/ci.yml',
+            repository={'full_name': 'fixture/orbita'}, head_branch='main', head_sha='e' * 40,
+            event='push', run_attempt=1, status='queued' if phase == 'waiting' else 'completed',
+            conclusion=None if phase == 'waiting' else 'success',
+            html_url='https://github.com/fixture/orbita/actions/runs/1')
+        return dict(total_count=1, workflow_runs=[row]) if '?' in path else row
+
+    ci = MainCI('fixture/orbita', {10: '.github/workflows/ci.yml'}, request)
+    result = finish_cycle(recovery, 'run', EXPECTED, remote, lambda _: True, [CANDIDATE],
+                          budget=1, ci=ci, now=10 if phase == 'waiting' else 20, timeout=30)
+    assert result['merge_commit'] == 'e' * 40 and remote.count() == 1 and 'task' not in result
+    assert result['ci_deadline'] == 40
+    if phase == 'waiting':
+        assert result['next_action'] == 'wait_main_ci'
         os._exit(77)
-    if phase == 'handoff':
-        result = finish_cycle(recovery, 'run', EXPECTED, remote, lambda _: True, [CANDIDATE], budget=1)
-        assert result['task'] == CANDIDATE
+    assert result['next_action'] == 'reconcile_criteria'
+    if phase == 'green':
         os._exit(78)
-    result = finish_cycle(recovery, 'run', EXPECTED, remote, lambda _: True, [], budget=1)
-    assert result['task'] == CANDIDATE and remote.count() == 1
-    delivered = dispatch_next(recovery, 'run', receiver)
+
+    # Keep the previously tested delivery primitive as an explicitly separate
+    # fixture. This is not controller closeout or permission to dispatch.
+    task = recovery.next_task('delivery-fixture', 'fixture/orbita', [CANDIDATE], merged=True)
+    recovery.progress('delivery-fixture', dict(next_action='dispatch', task=task))
+    delivered = dispatch_next(recovery, 'delivery-fixture', receiver)
     assert delivered['next_action'] == 'dispatched' and receiver.counts() == [1, 1]
     assert recovery.next_task('other', 'fixture/orbita', [CANDIDATE], merged=True) is None
     print(json.dumps(dict(status='passed', merge_requests=remote.count(), assigned_tasks=1,
-                          delivery_requests=1, accepted_tasks=1, result=delivered, live_calls=0)))
+                          delivery_requests=1, accepted_tasks=1, completion=result,
+                          separate_delivery_fixture=delivered, live_calls=0)))
 
 
 def main():
@@ -88,7 +108,7 @@ def main():
         worker(args.root, args.worker)
         return
     with tempfile.TemporaryDirectory() as tmp:
-        for phase, expected_code in [('merge', 76), ('before_queue', 77), ('handoff', 78), ('deliver', 79), ('verify', 0)]:
+        for phase, expected_code in [('merge', 76), ('waiting', 77), ('green', 78), ('deliver', 79), ('verify', 0)]:
             result = subprocess.run([sys.executable, '-B', '-m', 'tools.verify_cycle_completion',
                 '--worker', phase, '--root', tmp], capture_output=True, text=True, timeout=30)
             if result.returncode != expected_code:
