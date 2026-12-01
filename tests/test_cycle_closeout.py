@@ -51,15 +51,15 @@ class IssueRemote:
         self.receipts[operation] = dict(binding=binding, url=self.issue['url'], version=self.issue['version'])
 
 
-def complete(path, issue_remote, evidence=None, authorize=lambda: True):
+def complete(path, issue_remote, evidence=None, authorize=lambda: True, **options):
     from tools.cycle_closeout import IssueCloseout
     closeout = IssueCloseout(GOAL, EVIDENCE if evidence is None else evidence, issue_remote, authorize)
     merge = MergeRemote()
     merge.merged = True
     merge.observe = lambda expected: EXPECTED | dict(merged=True, merge_commit=MERGE_SHA)
     ci = MainCI('fixture/orbita', {10: '.github/workflows/ci.yml'}, Transport([workflow()]))
-    return finish_cycle(Recovery(path), 'run', EXPECTED, merge, lambda _: True, [],
-                        budget=1, ci=ci, now=10, closeout=closeout)
+    settings = dict(budget=1, ci=ci, now=10, closeout=closeout) | options
+    return finish_cycle(Recovery(path), 'run', EXPECTED, merge, lambda _: True, [], **settings)
 
 
 class CloseoutTests(unittest.TestCase):
