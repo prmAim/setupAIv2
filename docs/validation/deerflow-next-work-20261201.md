@@ -51,7 +51,12 @@ task сохранённому assignment. Один `next_action=dispatch` не �
   merge, waiting CI, closeout, assignment и delivery. Один merge, одно назначение,
   один delivery request и один accepted task. Теперь весь переход идёт через
   completion controller; отдельная legacy delivery fixture заменена этим путём.
-- Полные host/provider проверки и независимые review фиксируются при поставке.
+- Windows: 103 tests PASS, 15 Linux-only skips. Provider: 336 PASS.
+  Host preflight, environment и docs: PASS.
+- Code-review Standards: 0 находок; Spec: ошибка запуска selector теперь
+  сохраняет queue_observation_failed (RED/GREEN, независимая перепроверка закрыла
+  замечание). Security, Business Logic, Duplication + Dead Code: по 0 находок.
+  Remote CI и merge SHA фиксируются в PR при поставке.
 
 Никаких live adapters/import side effects. Live model/auth/GitHub/Gateway:
 NOT_RUN. Назначение здесь — существующая локальная транзакция Recovery;
