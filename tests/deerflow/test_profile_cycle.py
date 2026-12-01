@@ -226,6 +226,20 @@ def test_missing_skill_tools_blocks_before_claim(tmp_path):
     assert remote.effects == []
 
 
+def test_valid_profile_without_pr_skill_is_rejected_before_claim(tmp_path):
+    cycle, fixture, remote = fixture_cycle(tmp_path)
+    profile = json.loads(fixture.role.profile.read_text())
+    profile['skills'].remove('pr')
+    path = tmp_path / 'missing-pr.json'
+    path.write_text(json.dumps(profile))
+    cycle.project.role = type(fixture.role)(fixture.role.bundle, path, fixture.role.app_config)
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
+            patch('tools.project_gate.isolated', side_effect=fixture.broker):
+        result = cycle.run(RUN)
+    assert result['next_action'] == 'stop'
+    assert remote.effects == fixture.seen == []
+
+
 def test_publication_never_reproposes_reviewed_candidate(tmp_path):
     cycle, fixture, remote = fixture_cycle(tmp_path)
     def forbidden(*args):

@@ -64,7 +64,9 @@ class NativeEngineeringRole:
 
     def validate(self, tools):
         """Revalidate role capabilities and native skills before resuming effects."""
-        self._admit('implement', tools)
+        _, _, selected, _ = self._admit('implement', tools)
+        if not {'tdd', 'implement', 'code-review', 'pr'} <= selected.keys():
+            raise SkillAdmissionError('missing_engineering_skill')
         self._admit('review-standards', tools)
 
     def validate_phase(self, phase, tools):
