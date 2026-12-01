@@ -248,3 +248,28 @@ def test_publication_never_reproposes_reviewed_candidate(tmp_path):
     with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
             patch('tools.project_gate.isolated', side_effect=fixture.broker):
         assert cycle.run(RUN)['next_action'] == 'no_work'
+
+
+def test_transient_selection_failure_can_resume_without_claim_intent(tmp_path):
+    from tools.select_issue import Diagnostic
+    cycle, fixture, remote = fixture_cycle(tmp_path)
+    def unavailable(args):
+        raise Diagnostic('temporary queue failure')
+    cycle.github = unavailable
+    assert cycle.run(RUN)['next_action'] == 'stop'
+    assert remote.effects == []
+    cycle.github = remote.github
+    remote.issue['state'] = 'closed'
+    assert cycle.run(RUN)['next_action'] == 'no_work'
+    assert remote.effects == fixture.seen == []
+
+
+def test_missing_policy_does_not_claim_or_pin_invalid_configuration(tmp_path):
+    cycle, fixture, remote = fixture_cycle(tmp_path)
+    checks = cycle.policy.pop('required_checks')
+    result = cycle.run(RUN)
+    assert result['stop_reason'] == 'invalid_policy'
+    assert remote.effects == fixture.seen == []
+    cycle.policy['required_checks'] = checks
+    remote.issue['state'] = 'closed'
+    assert cycle.run(RUN)['next_action'] == 'no_work'

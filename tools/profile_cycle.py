@@ -29,7 +29,7 @@ class ProfileCycle:
 
         if self.project.candidate_runner is not True:
             return save(next_action='stop', stop_reason='candidate_runner_unavailable')
-        from tools.claim_issue import locked, run_profile, verify_owned_claim
+        from tools.claim_issue import locked, resume_or_claim, verify_owned_claim
         from tools.engineering_resume import resume_engineering
         from tools.cycle_publication import publish_cycle
         from tools.cycle_closeout import IssueCloseout
@@ -38,6 +38,12 @@ class ProfileCycle:
         project = self.project
         stage = 'admission'
         try:
+            checks = self.policy.get('required_checks')
+            if (type(self.policy.get('merge')) is not bool or not isinstance(checks, list) or not checks
+                    or any(not isinstance(name, str) or not name.strip() for name in checks)
+                    or len(set(checks)) != len(checks) or type(self.policy.get('budget')) is not int
+                    or type(self.policy.get('allow_partial', False)) is not bool):
+                return save(next_action='stop', stop_reason='invalid_policy', failure_stage=stage)
             binding = json.loads(canonical(dict(name=self.name, profile=self.profile, revision=self.revision,
                 policy=self.policy, owner=self.owner, skill_profile=project.role.profile_digest,
                 bundle=sha256((Path(project.role.bundle) / 'manifest.json').read_bytes()).hexdigest(),
@@ -56,16 +62,15 @@ class ProfileCycle:
                 if 'claim' not in state:
                     if not project.authorize('claim', None):
                         return save(next_action='stop', stop_reason='claim_not_authorized')
-                    started = state.get('claim_started', False)
                     save(claim_started=True, next_action='claim')
                     def post(*args):
                         if (self.policy != binding['policy'] or self.profile != binding['profile']
                                 or not project.authorize('claim', None)):
                             raise PermissionError('claim_not_authorized')
                         return self.post(*args)
-                    claim = run_profile(self.name, run, resume=started, profile=self.profile,
+                    claim = resume_or_claim(self.name, run, profile=self.profile,
                         github=self.github, post=post, approved_repo=self.profile['repo'],
-                        owner=self.owner, state=self.claim_state, include_receipt=True)
+                        owner=self.owner, state=self.claim_state)
                     if claim['status'] == 'no_work':
                         return save(next_action='no_work', stop_reason='queue_empty')
                     if claim['status'] not in ('claimed', 'verified_only'):
