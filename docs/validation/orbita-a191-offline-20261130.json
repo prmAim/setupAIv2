@@ -1,0 +1,39 @@
+{
+  "stages": [
+    {
+      "command": [
+        "sh",
+        "mvnw",
+        "--offline",
+        "--batch-mode",
+        "--no-transfer-progress",
+        "-Dmaven.repo.local=/tmp/.m2/repository",
+        "-Duser.home=/tmp",
+        "-Dtest=CurrencyPairCopyIT",
+        "spotless:check",
+        "test"
+      ],
+      "directory": "backend",
+      "exit": 0,
+      "diagnostic": "",
+      "test_reports": [
+        {
+          "name": "TEST-ru.orbita.copy.CurrencyPairCopyIT.xml",
+          "kind": "surefire-reports",
+          "tests": 2,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        }
+      ],
+      "missing_classes": []
+    }
+  ],
+  "tracked_inputs_unchanged": true,
+  "status": "passed",
+  "tree": "e88116c3a5b655e9776eae2be68b00a934ae899f",
+  "image": "sha256:4b2db988d264fe94d812ab5ecc67e49b66b382fc7a3266dbc05aa606e5738fb3",
+  "container": "0ec501408f525206a9b20ee7f14c0943ebde87c726e0363bc1c1e9fb31ba415d",
+  "network": "orbita-it-164ba912401c4e20bc5c058f7c0201b3",
+  "live_acceptance": false
+}

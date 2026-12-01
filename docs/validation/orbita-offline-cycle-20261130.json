@@ -1,0 +1,470 @@
+{
+  "publication": {
+    "status": "passed",
+    "runtime": "DeerFlow embedded",
+    "scenarios": [
+      {
+        "scenario": "lost_response",
+        "creation_posts": 1,
+        "created_prs": 1,
+        "cycle": {
+          "run_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "repository": "fixture/orbita",
+          "issue_number": 1,
+          "profile_revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "goal": "Return two",
+          "decisions": [
+            "DeerFlow harness",
+            "no external effects"
+          ],
+          "plan": [
+            "preserve context",
+            "synthetic model",
+            "stop"
+          ],
+          "completed_steps": [
+            "preserve context"
+          ],
+          "checks": [
+            {
+              "name": "fixture-only",
+              "status": "passed"
+            }
+          ],
+          "external_effects": [
+            {
+              "repo": "fixture/orbita",
+              "number": 1,
+              "owner": "fixture",
+              "claim_id": "fixture-claim",
+              "run_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "image": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "head": "cccccccccccccccccccccccccccccccccccccccc",
+              "status": "draft",
+              "profile_digest": "f59bed2b85e70e2565577452bd11fe76224dc3c9a34d62f3cfcb64213a0465fa",
+              "container": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "exit": 0,
+              "duration_ms": 0,
+              "changed": [
+                "solution.py"
+              ],
+              "edit_sha256": "1f49a844499b314e62f54dc40050831a6517dfc03dee62eb0b55a459db792a88",
+              "gate": [
+                [
+                  "-m",
+                  "unittest",
+                  "tests.test_solution"
+                ]
+              ],
+              "branch": "setupai/1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "pr": "https://github.com/fixture/orbita/pull/7"
+            }
+          ],
+          "next_action": "review",
+          "stop_reason": null,
+          "goal_digest": "4c9f251887858bbe5991a408f64f7a59720faac8fea7f3ba97ac2f4400c1e6c7",
+          "recovery_run": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "scenario": "ambiguous",
+        "creation_posts": 1,
+        "created_prs": 0,
+        "cycle": {
+          "run_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "repository": "fixture/orbita",
+          "issue_number": 1,
+          "profile_revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "goal": "Return two",
+          "decisions": [
+            "DeerFlow harness",
+            "no external effects"
+          ],
+          "plan": [
+            "preserve context",
+            "synthetic model",
+            "stop"
+          ],
+          "completed_steps": [
+            "preserve context"
+          ],
+          "checks": [
+            {
+              "name": "fixture-only",
+              "status": "passed"
+            }
+          ],
+          "external_effects": [
+            {
+              "repo": "fixture/orbita",
+              "number": 1,
+              "owner": "fixture",
+              "claim_id": "fixture-claim",
+              "run_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "image": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "head": "cccccccccccccccccccccccccccccccccccccccc",
+              "status": "write_unconfirmed",
+              "profile_digest": "f59bed2b85e70e2565577452bd11fe76224dc3c9a34d62f3cfcb64213a0465fa",
+              "container": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "exit": 0,
+              "duration_ms": 0,
+              "changed": [
+                "solution.py"
+              ],
+              "edit_sha256": "1f49a844499b314e62f54dc40050831a6517dfc03dee62eb0b55a459db792a88",
+              "gate": [
+                [
+                  "-m",
+                  "unittest",
+                  "tests.test_solution"
+                ]
+              ],
+              "branch": "setupai/1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "next_action": "stop",
+          "stop_reason": "write_unconfirmed",
+          "goal_digest": "4c9f251887858bbe5991a408f64f7a59720faac8fea7f3ba97ac2f4400c1e6c7",
+          "recovery_run": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ],
+    "live_calls": 0,
+    "gate": "synthetic identity; real fixture unittest"
+  },
+  "completion": {
+    "status": "passed",
+    "merge_requests": 1,
+    "assigned_tasks": 1,
+    "delivery_requests": 1,
+    "accepted_tasks": 1,
+    "result": {
+      "merge": "merged",
+      "next_action": "dispatched",
+      "stop_reason": null,
+      "task": {
+        "issue_number": 2,
+        "ready": true,
+        "repository": "fixture/orbita"
+      }
+    },
+    "live_calls": 0
+  },
+  "delegation": {
+    "status": "passed",
+    "native_subagent": true,
+    "goal_digest": "4c9f251887858bbe5991a408f64f7a59720faac8fea7f3ba97ac2f4400c1e6c7",
+    "synthetic_model_calls": 1,
+    "live_calls": 0
+  },
+  "baseline_resume": {
+    "status": "passed",
+    "runtime": "DeerFlow embedded factory",
+    "projects": [
+      "orbita",
+      "fortune"
+    ],
+    "processes": 6,
+    "synthetic_model_calls_per_project": 1,
+    "live_model_calls": 0,
+    "external_writes": 0,
+    "gateway_restart": "not_run",
+    "live_effect_recovery": "not_run"
+  },
+  "runner_safety": {
+    "status": "passed",
+    "successful_command": true,
+    "mutation_rejected": true,
+    "output_flood_rejected": true,
+    "missing_test_class_rejected": true,
+    "image": "sha256:60339a5f03c5ac76717f8641161e4bfa7ea581af2d720824add147a03621d59e",
+    "network": "none"
+  },
+  "orbita_build": {
+    "stages": [
+      {
+        "command": [
+          "python3",
+          "-B",
+          "tools/check_demo_schema.py"
+        ],
+        "directory": ".",
+        "exit": 0,
+        "diagnostic": "",
+        "test_reports": []
+      },
+      {
+        "command": [
+          "python3",
+          "-B",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "tests",
+          "-p",
+          "test_dev_checks.py"
+        ],
+        "directory": ".",
+        "exit": 0,
+        "diagnostic": "",
+        "test_reports": []
+      },
+      {
+        "command": [
+          "npm",
+          "ci",
+          "--offline",
+          "--ignore-scripts"
+        ],
+        "directory": "frontend",
+        "exit": 0,
+        "diagnostic": "",
+        "test_reports": []
+      },
+      {
+        "command": [
+          "npm",
+          "run",
+          "typecheck"
+        ],
+        "directory": "frontend",
+        "exit": 0,
+        "diagnostic": "",
+        "test_reports": []
+      },
+      {
+        "command": [
+          "npm",
+          "run",
+          "build"
+        ],
+        "directory": "frontend",
+        "exit": 0,
+        "diagnostic": "",
+        "test_reports": []
+      },
+      {
+        "command": [
+          "sh",
+          "mvnw",
+          "--offline",
+          "--batch-mode",
+          "--no-transfer-progress",
+          "-Dmaven.repo.local=/tmp/.m2/repository",
+          "-Duser.home=/tmp",
+          "-Dtest=ArchitectureTest,ArchitectureGuardTest,RepositoryBoundaryTest,DomainRulesBoundaryTest,HttpDtoContractTest",
+          "spotless:check",
+          "test"
+        ],
+        "directory": "backend",
+        "exit": 0,
+        "diagnostic": "",
+        "test_reports": [
+          {
+            "name": "TEST-ru.orbita.account.RepositoryBoundaryTest.xml",
+            "kind": "surefire-reports",
+            "tests": 45,
+            "failures": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          {
+            "name": "TEST-ru.orbita.architecture.ArchitectureGuardTest.xml",
+            "kind": "surefire-reports",
+            "tests": 21,
+            "failures": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          {
+            "name": "TEST-ru.orbita.architecture.ArchitectureTest.xml",
+            "kind": "surefire-reports",
+            "tests": 1,
+            "failures": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          {
+            "name": "TEST-ru.orbita.copy.DomainRulesBoundaryTest.xml",
+            "kind": "surefire-reports",
+            "tests": 8,
+            "failures": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          {
+            "name": "TEST-ru.orbita.web.HttpDtoContractTest.xml",
+            "kind": "surefire-reports",
+            "tests": 20,
+            "failures": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        ]
+      }
+    ],
+    "tracked_inputs_unchanged": true,
+    "status": "passed",
+    "tree": "d0173d848ac41fd4967e4f9b44c9377498f5ec59",
+    "image": "sha256:4b2db988d264fe94d812ab5ecc67e49b66b382fc7a3266dbc05aa606e5738fb3",
+    "container": "1e3c28849d6fc5b7c018f08adc7308b45911c188f2aba15bc40bf82954a37c9b",
+    "network": "none",
+    "live_acceptance": false,
+    "scope": "build"
+  },
+  "orbita_full": {
+    "stages": [
+      {
+        "command": [
+          "python3",
+          "-B",
+          "tools/check_demo_schema.py"
+        ],
+        "directory": ".",
+        "exit": 0,
+        "diagnostic": "",
+        "test_reports": []
+      },
+      {
+        "command": [
+          "python3",
+          "-B",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "tests",
+          "-p",
+          "test_dev_checks.py"
+        ],
+        "directory": ".",
+        "exit": 0,
+        "diagnostic": "",
+        "test_reports": []
+      },
+      {
+        "command": [
+          "npm",
+          "ci",
+          "--offline",
+          "--ignore-scripts"
+        ],
+        "directory": "frontend",
+        "exit": 0,
+        "diagnostic": "",
+        "test_reports": []
+      },
+      {
+        "command": [
+          "npm",
+          "run",
+          "typecheck"
+        ],
+        "directory": "frontend",
+        "exit": 0,
+        "diagnostic": "",
+        "test_reports": []
+      },
+      {
+        "command": [
+          "npm",
+          "run",
+          "build"
+        ],
+        "directory": "frontend",
+        "exit": 0,
+        "diagnostic": "",
+        "test_reports": []
+      },
+      {
+        "command": [
+          "sh",
+          "mvnw",
+          "--offline",
+          "--batch-mode",
+          "--no-transfer-progress",
+          "-Dmaven.repo.local=/tmp/.m2/repository",
+          "-Duser.home=/tmp",
+          "-Dtest=ArchitectureTest,ArchitectureGuardTest,RepositoryBoundaryTest,DomainRulesBoundaryTest,HttpDtoContractTest",
+          "spotless:check",
+          "test"
+        ],
+        "directory": "backend",
+        "exit": 0,
+        "diagnostic": "",
+        "test_reports": [
+          {
+            "name": "TEST-ru.orbita.account.RepositoryBoundaryTest.xml",
+            "kind": "surefire-reports",
+            "tests": 45,
+            "failures": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          {
+            "name": "TEST-ru.orbita.architecture.ArchitectureGuardTest.xml",
+            "kind": "surefire-reports",
+            "tests": 21,
+            "failures": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          {
+            "name": "TEST-ru.orbita.architecture.ArchitectureTest.xml",
+            "kind": "surefire-reports",
+            "tests": 1,
+            "failures": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          {
+            "name": "TEST-ru.orbita.copy.DomainRulesBoundaryTest.xml",
+            "kind": "surefire-reports",
+            "tests": 8,
+            "failures": 0,
+            "errors": 0,
+            "skipped": 0
+          },
+          {
+            "name": "TEST-ru.orbita.web.HttpDtoContractTest.xml",
+            "kind": "surefire-reports",
+            "tests": 20,
+            "failures": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        ]
+      },
+      {
+        "command": [
+          "sh",
+          "mvnw",
+          "--offline",
+          "--batch-mode",
+          "--no-transfer-progress",
+          "-Dmaven.repo.local=/tmp/.m2/repository",
+          "-Duser.home=/tmp",
+          "spotless:check",
+          "verify"
+        ],
+        "directory": "backend",
+        "exit": 1,
+        "diagnostic": "Testcontainers: no valid Docker environment; 261 IT errors, no live data involved",
+        "test_reports": []
+      }
+    ],
+    "status": "failed",
+    "tree": "d0173d848ac41fd4967e4f9b44c9377498f5ec59",
+    "image": "sha256:4b2db988d264fe94d812ab5ecc67e49b66b382fc7a3266dbc05aa606e5738fb3",
+    "container": "7e282f1d0c7c16ce3589f04538feff112569ffe70a94ce0bb9b3f613e98890bc",
+    "network": "none",
+    "live_acceptance": false
+  },
+  "unit_tests": {
+    "windows": 47,
+    "linux_selected": 36
+  }
+}

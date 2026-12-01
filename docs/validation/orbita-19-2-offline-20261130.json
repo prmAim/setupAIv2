@@ -1,0 +1,89 @@
+{
+  "commit": "74f390971fb1827c2bfc171b53339c16adf7d5b0",
+  "request": {
+    "test": "CopyLifecycleIT#ambiguousExecutionsKeepOnlyTheirInstrumentWaitingWhileAnotherIsSentOnce",
+    "tree": "c018cc119d53e360de108fe377364bc2fa458c53",
+    "base": "4a8ca770640b2766877b48050135738901291a0e"
+  },
+  "runner": {
+    "stages": [
+      {
+        "command": [
+          "sh",
+          "mvnw",
+          "--offline",
+          "--batch-mode",
+          "--no-transfer-progress",
+          "-Dmaven.repo.local=/tmp/.m2/repository",
+          "-Duser.home=/tmp",
+          "-Dtest=CopyLifecycleIT#ambiguousExecutionsKeepOnlyTheirInstrumentWaitingWhileAnotherIsSentOnce",
+          "spotless:check",
+          "test"
+        ],
+        "directory": "backend",
+        "exit": 0,
+        "diagnostic": "",
+        "test_reports": [
+          {
+            "name": "TEST-ru.orbita.copy.CopyLifecycleIT.xml",
+            "kind": "surefire-reports",
+            "tests": 1,
+            "failures": 0,
+            "errors": 0,
+            "skipped": 0
+          }
+        ],
+        "missing_classes": []
+      }
+    ],
+    "tracked_inputs_unchanged": true,
+    "status": "passed",
+    "tree": "c018cc119d53e360de108fe377364bc2fa458c53",
+    "image": "sha256:4b2db988d264fe94d812ab5ecc67e49b66b382fc7a3266dbc05aa606e5738fb3",
+    "container": "a2608faba4be10326eaac580b90ed440f3e70db774286bd71a784bb33b07be0a",
+    "network": "orbita-it-9469459ffa12431595e35a20a5f75152",
+    "live_acceptance": false
+  },
+  "checkpoint": {
+    "run_id": "orbita-19-2-4a8ca770",
+    "repository": "prmAim/orbita",
+    "issue_number": 19,
+    "criterion": "19.2",
+    "profile_revision": "4a8ca770640b2766877b48050135738901291a0e",
+    "goal": "На симуляторе подтвердить, что при неоднозначном порядке исполнений A ждёт без новой заявки, а готовый B обрабатывается с одной ожидаемой отправкой.",
+    "decisions": [
+      "Scope is criterion 19.2 only",
+      "Executor DeerFlow Orbita"
+    ],
+    "plan": [
+      "Restore work order",
+      "Design offline two-instrument scenario"
+    ],
+    "completed_steps": [
+      "Scoped claim verified",
+      "Run offline two-instrument scenario"
+    ],
+    "checks": [
+      {
+        "name": "github_claim",
+        "status": "passed"
+      },
+      {
+        "name": "CopyLifecycleIT#ambiguousExecutionsKeepOnlyTheirInstrumentWaitingWhileAnotherIsSentOnce",
+        "status": "passed",
+        "tree": "c018cc119d53e360de108fe377364bc2fa458c53",
+        "container": "a2608faba4be10326eaac580b90ed440f3e70db774286bd71a784bb33b07be0a"
+      }
+    ],
+    "external_effects": [
+      {
+        "url": "https://github.com/prmAim/orbita/issues/19#issuecomment-7285408164",
+        "kind": "criterion_claim",
+        "executor": "DeerFlow Orbita",
+        "id": 7285408164
+      }
+    ],
+    "next_action": "Review evidence for criterion 19.2",
+    "stop_reason": null
+  }
+}

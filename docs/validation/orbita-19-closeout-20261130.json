@@ -1,0 +1,28 @@
+{
+  "number": 19,
+  "state": "CLOSED",
+  "stateReason": "COMPLETED",
+  "main": "618558e9b74aab7ce223b95f6b95a4645619fe70",
+  "checked": 3,
+  "comment": "https://github.com/prmAim/orbita/issues/19#issuecomment-7287657432",
+  "post_merge_ci": [
+    {
+      "conclusion": "success",
+      "event": "push",
+      "head_branch": "main",
+      "head_sha": "618558e9b74aab7ce223b95f6b95a4645619fe70",
+      "html_url": "https://github.com/prmAim/orbita/actions/runs/46478341246",
+      "name": "Python checks",
+      "status": "completed"
+    },
+    {
+      "conclusion": "success",
+      "event": "push",
+      "head_branch": "main",
+      "head_sha": "618558e9b74aab7ce223b95f6b95a4645619fe70",
+      "html_url": "https://github.com/prmAim/orbita/actions/runs/46478341174",
+      "name": "Java and TypeScript checks",
+      "status": "completed"
+    }
+  ]
+}
