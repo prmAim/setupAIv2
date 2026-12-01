@@ -7,6 +7,7 @@ separate non-root, mount-free runner. No services or live model are contacted.
 import argparse
 import base64
 import json
+import os
 from pathlib import Path
 import queue
 import shutil
@@ -54,6 +55,9 @@ def host(image):
             '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
             '--pids-limit', '128', '--memory', '1g', '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m',
             '--env', 'PYTHONPATH=/probe:/tests:/opt/setupaiv2-runtime', '--env', 'DEER_FLOW_HOME=/tmp/deerflow']
+        if os.name == 'posix':
+            # Keep the host's private temporary directory mode; match its owner.
+            args += ['--user', f'{os.getuid()}:{os.getgid()}']
         for source, target, readonly in [(repo / 'tools', '/probe/tools', True),
                 (repo / 'tests/deerflow', '/tests', True),
                 (repo / 'infra/deerflow/engineering-skills', '/bundle', True), (root, '/state', False)]:

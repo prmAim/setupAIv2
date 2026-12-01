@@ -67,6 +67,10 @@ Windows host suite — 108 tests, 15 Linux-only skipped. Preflight/environment/d
 PASS. Первый PR CI выявил отсутствие `/tests` в наследуемом PYTHONPATH новых
 процессов (356 PASS, 2 import failures); путь добавлен в штатный workflow.
 Итоговый CI точного head и merge SHA проверяется отдельно, ссылки — в квитанции PR.
+Следующий CI подтвердил 358 tests и всю crash-матрицу; host probe выявил Linux
+UID mismatch приватного TEMP. Контроллер probe теперь работает с UID/GID
+владельца каталога на POSIX; права TEMP не расширяются. Этот короткий probe
+перенесён перед полной матрицей для ранней диагностики окружения.
 
 Runner проверяет manifest RepoDigest → image ID → container Image. Эти digest
 могут различаться в Docker stores; `inspected_image` в evidence означает
