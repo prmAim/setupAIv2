@@ -98,5 +98,54 @@ class EngineeringResumeTests(unittest.TestCase):
             self.assertEqual(checkpoint.state['records']['plan:0']['result'], {'receipt': 'kept'})
 
 
+class PlanningRecoveryTests(unittest.TestCase):
+    def test_every_question_blocks_until_answered(self):
+        from tools.engineering_resume import prepare_planning
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'manifest.json').write_text('{}')
+            checkpoint = EngineeringCheckpoint(Recovery(root / 'state.sqlite'), 'run', {'goal': 'fixture'})
+
+            class Role:
+                bundle = root
+                profile_digest = 'fixture'
+
+                def validate_phase(self, *args):
+                    pass
+
+                def execute(self, *args):
+                    return {'result': '{"body":"fixture","questions":[{"name":"A","question":"A?"},{"name":"B","question":"B?"}]}'}
+
+            with self.assertRaisesRegex(ValueError, 'human_required'):
+                prepare_planning(checkpoint, Role(), 'spec', {}, [], {})
+            checkpoint.record_decision('A', 'approved', scope=checkpoint.state['questions']['A']['scope'])
+            fresh = EngineeringCheckpoint(Recovery(root / 'state.sqlite'), 'run', {'goal': 'fixture'})
+            self.assertEqual(fresh.state['questions']['B']['question'], 'B?')
+            with self.assertRaisesRegex(ValueError, 'human_required'):
+                fresh.perform('dependent', {}, lambda: self.fail('ran without B'))
+
+    def test_invalid_planning_json_persists_diagnostic_on_restart(self):
+        from tools.engineering_resume import prepare_planning
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'manifest.json').write_text('{}')
+            checkpoint = EngineeringCheckpoint(Recovery(root / 'state.sqlite'), 'run', {'goal': 'fixture'})
+
+            class Role:
+                bundle = root
+                profile_digest = 'fixture'
+
+                def validate_phase(self, *args):
+                    pass
+
+                def execute(self, *args):
+                    return {'result': 'not JSON'}
+
+            with self.assertRaisesRegex(ValueError, 'planning_result_invalid'):
+                prepare_planning(checkpoint, Role(), 'spec', {}, [], {})
+            fresh = EngineeringCheckpoint(Recovery(root / 'state.sqlite'), 'run', {'goal': 'fixture'})
+            self.assertEqual(fresh.state['stop_reason'], 'planning_result_invalid')
+
+
 if __name__ == '__main__':
     unittest.main()

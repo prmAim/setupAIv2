@@ -28,6 +28,11 @@ class EngineeringCheckpoint:
     def _save(self):
         self.recovery.progress(self.key, self.state)
 
+    def transition(self, **update):
+        with self.lock:
+            self.state.update(update)
+            self._save()
+
     def block(self, reason):
         with self.lock:
             self.state.update(next_action='stop', stop_reason=reason)
@@ -66,17 +71,24 @@ class EngineeringCheckpoint:
         return result
 
     def require_decision(self, name, question):
+        return self.require_decisions({name: question})[name]
+
+    def require_decisions(self, questions):
         with self.lock:
             if self.state['stop_reason'] not in (None, 'human_required'):
                 raise ValueError(self.state['stop_reason'])
-            scope = fingerprint([self.state['binding'], name, question])
-            previous = self.state['decisions'].get(scope)
-            if previous is not None:
-                return previous['value']
-            self.state['questions'][name] = dict(question=question, scope=scope)
-            self.state.update(next_action='wait_human', stop_reason='human_required')
-            self._save()
-        raise ValueError('human_required')
+            answers = {}
+            for name, question in questions.items():
+                scope = fingerprint([self.state['binding'], name, question])
+                previous = self.state['decisions'].get(scope)
+                if previous is not None:
+                    answers[name] = previous['value']
+                else:
+                    self.state['questions'][name] = dict(question=question, scope=scope)
+            if self.state['questions']:
+                self.transition(next_action='wait_human', stop_reason='human_required')
+                raise ValueError('human_required')
+            return answers
 
     def record_decision(self, name, value, *, scope):
         """Trusted owner input only; never expose this method as a model tool."""
@@ -97,8 +109,7 @@ def prepare_planning(checkpoint, role, phase, context, tools, requirements):
     skills = dict(clarify='grill-with-docs', spec='to-spec', tickets='to-tickets')
     skill = skills[phase]
     role.validate_phase(phase, tools)
-    decisions = {name: checkpoint.require_decision(name, question)
-                 for name, question in requirements.items()}
+    decisions = checkpoint.require_decisions(requirements)
     for saved in list(checkpoint.state['decisions'].values()):
         decisions[saved['name']] = saved['value']
     pending = list(checkpoint.state['questions'].items())
@@ -108,18 +119,22 @@ def prepare_planning(checkpoint, role, phase, context, tools, requirements):
                       bundle=sha256((Path(role.bundle) / 'manifest.json').read_bytes()).hexdigest())
     artifact = checkpoint.perform('planning:' + phase + ':' + fingerprint(decisions), parameters,
         lambda: role.execute(phase, skill, context | dict(decisions=decisions), tools))
-    parsed = json.loads(artifact['result'])
+    try:
+        parsed = json.loads(artifact['result'])
+    except (ValueError, TypeError, KeyError):
+        checkpoint.block('planning_result_invalid')
     if (not isinstance(parsed, dict) or not isinstance(parsed.get('body'), str)
             or not parsed['body'].strip() or not isinstance(parsed.get('questions'), list)
             or any(not isinstance(q, dict) or set(q) != {'name', 'question'}
                    or any(not isinstance(v, str) or not v.strip() for v in q.values())
                    for q in parsed['questions'])):
         checkpoint.block('planning_result_invalid')
-    for question in parsed['questions']:
-        checkpoint.require_decision(question['name'], question['question'])
+    questions = {q['name']: q['question'] for q in parsed['questions']}
+    if len(questions) != len(parsed['questions']):
+        checkpoint.block('planning_result_invalid')
+    checkpoint.require_decisions(questions)
     result = dict(next_action='planning_prepared', artifact=artifact)
-    checkpoint.state.update(outcome=result, next_action='planning_prepared', stop_reason=None)
-    checkpoint._save()
+    checkpoint.transition(outcome=result, next_action='planning_prepared', stop_reason=None)
     return result
 
 
@@ -134,8 +149,7 @@ def resume_engineering(recovery, run, role, goal, tools, snapshot, check, *, pro
     try:
         role.validate(tools)
     except SkillAdmissionError:
-        checkpoint.state.update(next_action='stop', stop_reason='skill_admission_revoked')
-        checkpoint._save()
+        checkpoint.transition(next_action='stop', stop_reason='skill_admission_revoked')
         raise
     if any(record['status'] != 'completed' for record in checkpoint.state['records'].values()):
         checkpoint.block('phase_unconfirmed')
@@ -158,6 +172,5 @@ def resume_engineering(recovery, run, role, goal, tools, snapshot, check, *, pro
         lambda: record('snapshot', {}, snapshot), lambda: record('check', {}, check))
     if result.get('head') is not None and any(result.get(k) != value for k, value in snapshot().items()):
         checkpoint.block('candidate_changed')
-    checkpoint.state.update(outcome=result, next_action=result['next_action'], stop_reason=result.get('stop_reason'))
-    checkpoint._save()
+    checkpoint.transition(outcome=result, next_action=result['next_action'], stop_reason=result.get('stop_reason'))
     return result
