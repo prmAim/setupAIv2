@@ -105,7 +105,8 @@ def select_for_claim(name, profile, github):
     return select([name], {name: profile}, github, read_comments=remember, on_change=changed)
 
 
-def run_profile(name, run_id, *, resume, profile, github, post, approved_repo, owner, state):
+def run_profile(name, run_id, *, resume, profile, github, post, approved_repo, owner, state,
+                include_receipt=False):
     phase = 'verification' if resume else 'prewrite'
     try:
         if (profile['repo'] != approved_repo or type(owner) is not int or owner <= 0
@@ -185,8 +186,9 @@ def run_profile(name, run_id, *, resume, profile, github, post, approved_repo, o
             if known_id is None:
                 record.rename(record.with_name(f'{record.name}.{comment_id}'))
                 os.fsync(directory)
-        return dict(status='verified_only' if resume else 'claimed', repo=approved_repo, number=number,
-                    run_id=run_id, owner=owner)
+        result = dict(status='verified_only' if resume else 'claimed', repo=approved_repo, number=number,
+                      run_id=run_id, owner=owner)
+        return result | (dict(claim_id=comment_id) if include_receipt else {})
     except Diagnostic as error:
         return dict(status='diagnostic', phase=phase, reason=str(error))
     except (ImportError, OSError, ValueError, AttributeError, TypeError, KeyError,

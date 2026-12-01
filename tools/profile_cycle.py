@@ -1,6 +1,7 @@
 """Operator-owned profile controller. Imports never construct live adapters."""
 import json
 import re
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 
@@ -35,11 +36,12 @@ class ProfileCycle:
         from tools.cycle_next import NextWork
 
         project = self.project
-        binding = json.loads(canonical(dict(name=self.name, profile=self.profile, revision=self.revision,
-            policy=self.policy, owner=self.owner, skill_profile=project.role.profile_digest,
-            bundle=sha256((Path(project.role.bundle) / 'manifest.json').read_bytes()).hexdigest(),
-            publisher=repr(project.draft.profile))))
+        stage = 'admission'
         try:
+            binding = json.loads(canonical(dict(name=self.name, profile=self.profile, revision=self.revision,
+                policy=self.policy, owner=self.owner, skill_profile=project.role.profile_digest,
+                bundle=sha256((Path(project.role.bundle) / 'manifest.json').read_bytes()).hexdigest(),
+                publisher=repr(project.draft.profile))))
             with locked(self.execution_state):
                 state = self.recovery.progress(key) or {}
                 if state.get('binding', binding) != binding:
@@ -49,6 +51,8 @@ class ProfileCycle:
                     return state
                 if type(self.policy.get('budget')) is not int or self.policy['budget'] <= 0:
                     return save(next_action='stop', stop_reason='budget_exhausted')
+                project.role.validate(project.tools)
+                stage = 'claim'
                 if 'claim' not in state:
                     if not project.authorize('claim', None):
                         return save(next_action='stop', stop_reason='claim_not_authorized')
@@ -61,16 +65,12 @@ class ProfileCycle:
                         return self.post(*args)
                     claim = run_profile(self.name, run, resume=started, profile=self.profile,
                         github=self.github, post=post, approved_repo=self.profile['repo'],
-                        owner=self.owner, state=self.claim_state)
+                        owner=self.owner, state=self.claim_state, include_receipt=True)
                     if claim['status'] == 'no_work':
                         return save(next_action='no_work', stop_reason='queue_empty')
                     if claim['status'] not in ('claimed', 'verified_only'):
                         return save(next_action='stop', stop_reason='claim_unconfirmed', claim_result=claim)
-                    claim = {name: claim[name] for name in ('repo', 'number', 'run_id', 'owner')}
-                    matches = list(self.claim_state.glob(f"{claim['number']}.{run}.{self.owner}.*"))
-                    if len(matches) != 1:
-                        return save(next_action='stop', stop_reason='claim_unconfirmed')
-                    claim['claim_id'] = int(matches[0].name.rsplit('.', 1)[1])
+                    claim = {name: claim[name] for name in ('repo', 'number', 'run_id', 'owner', 'claim_id')}
                     verify_owned_claim(claim, self.github)
                     save(claim=claim)
                 claim = state['claim']
@@ -84,7 +84,8 @@ class ProfileCycle:
                         raise PermissionError('authorization_revoked')
                     return True
 
-                goal = project.goal(claim)
+                stage = 'engineering'
+                goal = json.loads(canonical(project.goal(claim)))
                 if (goal['repository'] != claim['repo'] or goal['issue_number'] != claim['number']
                         or state.get('goal', goal) != goal):
                     return save(next_action='stop', stop_reason='goal_changed', approvals=None)
@@ -131,12 +132,21 @@ class ProfileCycle:
                     return save(next_action='stop', stop_reason=engineering['stop_reason'])
                 if project.snapshot() != {k: engineering[k] for k in ('head', 'tree')}:
                     return save(next_action='stop', stop_reason='candidate_changed', approvals=None)
+                stage = 'publication'
                 if 'publication' not in state:
                     def publication_authorize(*args):
+                        if project.snapshot() != {k: engineering[k] for k in ('head', 'tree')}:
+                            raise PermissionError('candidate_changed')
                         return authorize('publish')
+                    files = project.files()
+                    if not self.recovery.validate(run + ':candidate:' + engineering['tree'], goal, files):
+                        return save(next_action='stop', stop_reason='candidate_changed', approvals=None)
+                    draft = replace(project.draft, prepared=dict(data=files[project.draft.profile.source],
+                        evidence=engineering['checks'][-1]['evidence'], tree=engineering['tree'],
+                        body=engineering['pr_body']))
                     cycle = dict(run_id=run, repository=claim['repo'], issue_number=claim['number'],
                                  goal_digest=fingerprint(goal))
-                    result = publish_cycle(cycle, self.recovery, project.draft, claim, goal, publication_authorize)
+                    result = publish_cycle(cycle, self.recovery, draft, claim, goal, publication_authorize)
                     if result['next_action'] != 'review':
                         return save(next_action=result['next_action'], stop_reason=result['stop_reason'],
                                     publication_attempt=result)
@@ -146,6 +156,7 @@ class ProfileCycle:
                     pr=int(report['pr'].rsplit('/', 1)[1]), head=report['head'], base=self.profile['base'],
                     goal=fingerprint(goal), tree=engineering['tree'])
                 save(expected=expected)
+                stage = 'review'
                 merged = self.recovery.progress(run + ':merge')
                 if merged is None:
                     authorize('review')
@@ -173,12 +184,19 @@ class ProfileCycle:
                 next_work = NextWork(lambda: select([controller.name], {controller.name: controller.profile},
                     controller.github), project.receiver, lambda: authorize('next'),
                     allow_partial=self.policy.get('allow_partial', False))
+                stage = 'completion'
                 completion = finish_cycle(self.recovery, run, expected, project.remote, merge_authorize, [],
                     budget=self.policy['budget'], ci=project.ci, closeout=Closeout(), next_work=next_work)
                 return save(completion=completion, next_action=completion['next_action'],
                             stop_reason=completion.get('stop_reason'))
-        except (Diagnostic, PermissionError, OSError, ValueError, KeyError, TypeError):
-            return save(next_action='stop', stop_reason='profile_observation_failed')
+        except PermissionError:
+            return save(next_action='stop', stop_reason='authorization_revoked', failure_stage=stage)
+        except Diagnostic:
+            return save(next_action='stop', stop_reason='claim_observation_failed', failure_stage=stage)
+        except OSError:
+            return save(next_action='stop', stop_reason='profile_io_failed', failure_stage=stage)
+        except (ValueError, KeyError, TypeError):
+            return save(next_action='stop', stop_reason='profile_validation_failed', failure_stage=stage)
 
 
 def profile_agent(controller, model, checkpointer):

@@ -51,6 +51,13 @@ class DraftDiagnosticsTests(unittest.TestCase):
         self.assertEqual((report['status'], report['failure_stage']), ('validation_failed', 'evidence'))
         self.remote.prepare.assert_not_called()
 
+    def test_prepared_candidate_must_match_engineering_tree_before_remote_writes(self):
+        self.draft.prepared = dict(data=b'new', evidence=self.evidence, tree='9' * 40, body='Reviewed PR')
+        self.assertEqual(self.invoke()['status'], 'invalid_evidence')
+        self.draft.propose.assert_not_called()
+        self.draft.gate.assert_not_called()
+        self.remote.prepare.assert_not_called()
+
     def test_snapshot_io_and_unknown_adapter_failures_are_classified(self):
         for error, status in ((OSError('PRIVATE_MESSAGE'), 'io_error'),
                               (AdapterFailure('PRIVATE_MESSAGE'), 'adapter_error')):

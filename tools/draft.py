@@ -76,6 +76,7 @@ class Draft:
     gate: object
     publisher: object
     journal: object
+    prepared: object = None  # Trusted engineering result: data/evidence/tree/body.
 
     def recovery_artifacts(self, claim):
         """Read the already journaled candidate and tested evidence for recovery."""
@@ -88,7 +89,11 @@ class Draft:
         return {self.profile.source: candidate[1]}, json.loads(proof[3])
 
     def binding(self, claim):
-        return sha256(repr((self.profile, claim['repo'], claim['number'], claim['owner'], claim['claim_id'])).encode()).hexdigest()
+        identity = (self.profile, claim['repo'], claim['number'], claim['owner'], claim['claim_id'])
+        if self.prepared is not None:
+            identity += (sha256(self.prepared['data']).hexdigest(), self.prepared['tree'],
+                         json.dumps(self.prepared['evidence'], sort_keys=True), self.prepared['body'])
+        return sha256(repr(identity).encode()).hexdigest()
 
     def own_ref(self, claim):
         if not self.journal.is_file():
@@ -121,7 +126,8 @@ class Draft:
                         return report | dict(status='profile_changed')
                     data = row[1]
                 else:
-                    edit = self.propose({p.source: source}, task)
+                    edit = ({p.source: self.prepared['data']} if self.prepared is not None
+                            else self.propose({p.source: source}, task))
                     if type(edit) is not dict or set(edit) != {p.source}:
                         return report | dict(status='invalid_edit')
                     data = edit[p.source]
@@ -140,7 +146,12 @@ class Draft:
                 if (proof[:2] != (binding, digest) or not re.fullmatch('[a-f0-9]{40}', proof[2])
                         or proof[2] == p.revision):
                     return report
-            evidence = json.loads(proof[3]) if proof else self.gate(p, data)
+            evidence = (json.loads(proof[3]) if proof else self.prepared['evidence']
+                        if self.prepared is not None else self.gate(p, data))
+            if self.prepared is not None and (evidence['tree'] != self.prepared['tree']
+                    or data != self.prepared['data'] or not isinstance(self.prepared['body'], str)
+                    or not self.prepared['body'].strip()):
+                return report | dict(status='invalid_evidence')
             fields = {'commands', 'edit_sha256', 'tree', 'baseline', 'protected', 'inspected_image',
                       'image', 'status', 'container', 'exit', 'duration_ms'}
             if not isinstance(evidence, dict) or set(evidence) != fields:
@@ -209,7 +220,12 @@ class Draft:
                 return report | dict(status='remote_conflict')
             unconfirmed = False
             if prs == []:
-                if not attempt('pr', remote.create_draft, p.repo, branch, p.base, claim['number']):
+                def create():
+                    if self.prepared is None:
+                        remote.create_draft(p.repo, branch, p.base, claim['number'])
+                    else:
+                        remote.create_draft(p.repo, branch, p.base, claim['number'], body=self.prepared['body'])
+                if not attempt('pr', create):
                     return report | dict(status='write_unconfirmed')
             ref, prs = observe()
             if prs == []:
@@ -218,6 +234,7 @@ class Draft:
                 pr = prs[0]
                 expected = dict(repo=p.repo, base_repo=p.repo, branch=branch, base=p.base, head=head, state='open')
                 if (all(pr.get(k) == v for k, v in expected.items()) and pr.get('draft') is True
+                        and (self.prepared is None or pr.get('body') == self.prepared['body'])
                         and type(pr.get('number')) is int and pr['number'] > 0):
                     with closing(sqlite3.connect(self.journal)) as db, db:
                         db.execute('CREATE TABLE IF NOT EXISTS published (run TEXT PRIMARY KEY, number INTEGER)')

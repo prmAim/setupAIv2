@@ -79,9 +79,9 @@ class Remote:
     def drafts(self, repo, branch):
         return list(self.prs)
 
-    def create_draft(self, repo, branch, base, number):
+    def create_draft(self, repo, branch, base, number, *, body=None):
         self.prs.append(dict(repo=repo, base_repo=repo, branch=branch, base=base, head='c' * 40,
-                             state='open', draft=True, number=7))
+                             state='open', draft=True, number=7, body=body))
         self.effects.append('pr')
 
     def review(self, expected):
@@ -190,6 +190,7 @@ def test_native_profile_from_selection_to_closeout(tmp_path):
     assert saved['completion']['merge_commit'] == MERGE
     assert saved['engineering']['head'] != saved['expected']['head']
     assert saved['approvals']['review_head'] == saved['expected']['head']
+    assert remote.prs[0]['body'] == saved['engineering']['pr_body']
 
 
 def test_merge_denied_preserves_wait_and_resume_does_not_repeat_model_or_pr(tmp_path):
@@ -215,3 +216,21 @@ def test_empty_queue_has_no_model_claim_and_stable_resume(tmp_path):
     assert first['next_action'] == 'no_work'
     assert cycle.run(RUN) == first
     assert remote.effects == fixture.seen == []
+
+
+def test_missing_skill_tools_blocks_before_claim(tmp_path):
+    cycle, fixture, remote = fixture_cycle(tmp_path)
+    cycle.project.tools = []
+    result = cycle.run(RUN)
+    assert result['next_action'] == 'stop'
+    assert remote.effects == []
+
+
+def test_publication_never_reproposes_reviewed_candidate(tmp_path):
+    cycle, fixture, remote = fixture_cycle(tmp_path)
+    def forbidden(*args):
+        raise AssertionError('second proposal after engineering review')
+    cycle.project.draft.propose = forbidden
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
+            patch('tools.project_gate.isolated', side_effect=fixture.broker):
+        assert cycle.run(RUN)['next_action'] == 'no_work'
