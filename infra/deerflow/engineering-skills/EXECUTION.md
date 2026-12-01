@@ -29,6 +29,7 @@ message assembly и отдельный executor каждой роли. Конф�
   plan и pr получают только `read_candidate`. Произвольный shell/merge tool
   не передаётся ни одной роли. Тело `read_candidate` обязано быть read-only:
   фильтр по имени не проверяет произвольную реализацию Python callback.
+  У reviewers отсутствие `read_candidate` блокирует создание модели.
 - `read_file` обвязки читает только проверенные ресурсы навыков, с повторной
   проверкой bundle и manual-only. Native user-scoped catalog сверяется с
   закреплёнными физическими файлами; legacy fallback поддерживается явно.

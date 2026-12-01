@@ -18,6 +18,23 @@ from tools.deerflow_engineering import NativeEngineeringRole
 
 
 ROOT = Path('/bundle')
+PR_BODY = '''## Summary
+
+```diff
+- return a - b
++ return a + b
+```
+
+## Evidence
+
+- **Before:** addition regression exit 1.
+  **After:** addition regression exit 0; Standards and Spec reviewed the candidate.
+
+## Merge Danger
+
+**Door:** two-way
+**Blast Radius:** arithmetic
+'''
 
 
 def config():
@@ -72,6 +89,11 @@ def test_reviewer_cannot_execute_writer_or_merge_even_when_model_requests_them()
         markers.append('merge')
         return 'merged'
 
+    @tool
+    def read_candidate() -> str:
+        """Read the harmless candidate fixture."""
+        return 'candidate'
+
     class Model(BaseChatModel):
         @property
         def _llm_type(self):
@@ -91,8 +113,8 @@ def test_reviewer_cannot_execute_writer_or_merge_even_when_model_requests_them()
 
     role = NativeEngineeringRole(ROOT, ROOT / 'profiles/activation.json', config())
     with patch('deerflow.subagents.executor.create_chat_model', return_value=Model()):
-        role.execute('review', 'code-review', dict(criteria=['read only'], head='b' * 40),
-                     [write_candidate, merge])
+        role.execute('review-standards', 'code-review', dict(criteria=['read only'], head='b' * 40),
+                     [write_candidate, merge, read_candidate])
     assert markers == []
 
 
@@ -181,8 +203,11 @@ def test_native_engineering_pass_observes_red_green_review_and_pr(tmp_path):
             else:
                 if phase.startswith('review-'):
                     assert 'return a + b' in text and snapshot()['head'] in text
+                if phase == 'pr':
+                    assert '## Merge Danger' in text and '**Before:**' in text
+                    assert '"status":"failure"' in text and '"status":"success"' in text
                 result = dict(plan={'addition': ['regression']}) if phase == 'plan' else (
-                    dict(approved=True, head=snapshot()['head']) if phase.startswith('review-') else dict(body='Arithmetic fix'))
+                    dict(approved=True, head=snapshot()['head']) if phase.startswith('review-') else dict(body=PR_BODY))
                 reply = AIMessage(content=json.dumps(result))
             return ChatResult(generations=[ChatGeneration(message=reply)])
 
@@ -196,7 +221,7 @@ def test_native_engineering_pass_observes_red_green_review_and_pr(tmp_path):
     assert [a['role'] for a in outcome['artifacts']] == ['plan', 'implement', 'review-standards', 'review-spec', 'pr']
     assert seen[:3] == ['plan', 'implement', 'implement'] and seen[-1] == 'pr'
     assert Counter(seen[3:-1]) == {'review-standards': 2, 'review-spec': 2}
-    assert outcome['pr_body'] == 'Arithmetic fix'
+    assert outcome['pr_body'] == PR_BODY
     assert outcome['artifacts'][1]['activated_skills'] == ['implement', 'tdd']
 
 
@@ -219,13 +244,31 @@ def test_repair_budget_allows_three_corrections_but_no_fourth():
     assert len(attempts) == 4
 
 
-def test_implementation_without_writer_stops_before_model_creation():
+@pytest.mark.parametrize('phase,skill', [('implement', 'implement'), ('review-standards', 'code-review'),
+                                        ('review-spec', 'code-review')])
+def test_missing_role_tool_stops_before_model_creation(phase, skill):
     from tools.deerflow_skills import SkillAdmissionError
     role = NativeEngineeringRole(ROOT, ROOT / 'profiles/activation.json', config())
     with patch('deerflow.subagents.executor.create_chat_model') as provider:
         with pytest.raises(SkillAdmissionError, match='missing_role_tool'):
-            role.execute('implement', 'implement', dict(criteria=['fix'], head='c' * 40), [])
+            role.execute(phase, skill, dict(criteria=['fix'], head='c' * 40), [])
     provider.assert_not_called()
+
+
+@pytest.mark.parametrize('plan', [{'criterion': {'regression': False}}, {'criterion': 'regression'},
+                                 {'criterion': ['']}, {'criterion': [[]]}, ['criterion']])
+def test_malformed_plan_stops_before_runner(plan):
+    from tools.deerflow_engineering import engineering_pass
+
+    class Role:
+        def execute(self, phase, skill, context, tools):
+            return dict(role=phase, result=json.dumps(dict(plan=plan)))
+
+    def forbidden_check():
+        raise AssertionError('runner called before validating plan')
+
+    with pytest.raises(ValueError, match='criteria_plan_incomplete'):
+        engineering_pass(Role(), dict(criteria=['criterion']), [], lambda: dict(head='a' * 40), forbidden_check)
 
 
 @pytest.mark.parametrize('change', ['bytes', 'disabled'])
@@ -269,3 +312,21 @@ def test_profile_repin_requires_new_role_admission(tmp_path):
         with pytest.raises(SkillAdmissionError, match='role_profile_changed'):
             role.execute('plan', 'tdd', dict(criteria=['criterion'], head='d' * 40), [])
     provider.assert_not_called()
+
+
+def test_pr_without_skill_template_cannot_reach_publication():
+    from tools.deerflow_engineering import engineering_pass
+    runs = []
+
+    class Role:
+        def execute(self, phase, skill, context, tools):
+            value = dict(plan={'criterion': ['regression']}) if phase == 'plan' else (
+                dict(approved=True, head=context['head']) if phase.startswith('review-') else dict(body='fix'))
+            return dict(role=phase, result=json.dumps(value))
+
+    def check():
+        runs.append(1)
+        return dict(head='a' * 40, status='failure' if len(runs) == 1 else 'success', checks=['regression'])
+
+    with pytest.raises(ValueError, match='pr_description_incomplete'):
+        engineering_pass(Role(), dict(criteria=['criterion']), [], lambda: dict(head='a' * 40), check)

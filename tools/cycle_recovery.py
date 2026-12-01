@@ -191,10 +191,16 @@ def review_ready(expected, observation, required_checks):
             or observation.get('independent_review') is not True
             or observation.get('mergeable') is not True):
         return False
-    checks = observation.get('checks', [])
+    return checks_ready(expected['head'], observation.get('checks', []), required_checks)
+
+
+def checks_ready(head, checks, required_checks):
+    """Shared exact-head check predicate; grants no PR or merge permission."""
+    if not required_checks:
+        return False
     for name in required_checks:
         matching = [c for c in checks if c.get('name') == name]
-        if len(matching) != 1 or matching[0].get('head') != expected['head'] or matching[0].get('status') != 'success':
+        if len(matching) != 1 or matching[0].get('head') != head or matching[0].get('status') != 'success':
             return False
     return True
 

@@ -4,14 +4,13 @@ from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
 
-from tools.cycle_recovery import canonical, fingerprint, review_ready
+from tools.cycle_recovery import canonical, fingerprint, checks_ready
 from tools.deerflow_skills import SkillAdmissionError, SkillSession
 
 
 ROLE_TOOLS = {
     'plan': frozenset({'read_candidate'}),
     'implement': frozenset({'read_candidate', 'write_candidate'}),
-    'review': frozenset({'read_candidate'}),
     'review-standards': frozenset({'read_candidate'}),
     'review-spec': frozenset({'read_candidate'}),
     'pr': frozenset({'read_candidate'}),
@@ -20,7 +19,6 @@ ROLE_TOOLS = {
 ROLE_CONTRACTS = {
     'plan': 'Return JSON {"plan": {"exact criterion": ["check name"]}} covering every supplied criterion.',
     'implement': 'Apply the approved plan and TDD. Return a JSON object describing the change. The controller runs checks.',
-    'review': 'Read the candidate. Return JSON {"approved": boolean, "head": "reviewed SHA", "findings": []}.',
     'review-standards': 'Review only documented Standards, independently of the Spec reviewer. Read the candidate. '
                         'Return JSON {"approved": boolean, "head": "reviewed SHA", "findings": []}.',
     'review-spec': 'Review only compliance with the supplied criteria, independently of the Standards reviewer. Read the candidate. '
@@ -48,6 +46,8 @@ class NativeEngineeringRole:
             raise ValueError('unknown_engineering_role')
         tools = [entry for entry in tools if entry.name in ROLE_TOOLS[role]]
         if role == 'implement' and 'write_candidate' not in {entry.name for entry in tools}:
+            raise SkillAdmissionError('missing_role_tool')
+        if role.startswith('review-') and 'read_candidate' not in {entry.name for entry in tools}:
             raise SkillAdmissionError('missing_role_tool')
         session = SkillSession.open(self.bundle, self.profile, {'read_file', *(t.name for t in tools)})
         activated = session.activate(skill, canonical(context), actor='controller')
@@ -113,7 +113,10 @@ def engineering_pass(role, goal, tools, snapshot, check):
         return json.loads(artifact['result'])
 
     plan = execute('plan', 'tdd')['plan']
-    if set(plan) != set(goal['criteria']) or any(not value for value in plan.values()):
+    if (not isinstance(plan, dict) or not plan or set(plan) != set(goal['criteria'])
+            or any(not isinstance(value, list) or not value
+                   or any(not isinstance(name, str) or not name.strip() for name in value)
+                   for value in plan.values())):
         raise ValueError('criteria_plan_incomplete')
     required = sorted({name for values in plan.values() for name in values})
     checks.append(check())
@@ -139,19 +142,17 @@ def engineering_pass(role, goal, tools, snapshot, check):
         reviews = [json.loads(report['result']) for report in reports]
         if snapshot() != expected:
             raise ValueError('reviewed_head_changed')
-        # Reuse current-head/check matching. These are candidate reviews only:
-        # actual PR state, remote CI and merge authorization must be re-observed
-        # by the existing completion controller after publication.
-        def ready(review):
-            observation = expected | dict(draft=False, state='open', review_decision='APPROVED' if review.get('approved') is True else '',
-                review_head=review.get('head'), independent_review=True, mergeable=True,
-                checks=[dict(name=name, head=expected['head'], status='success') for name in checks[-1]['checks']])
-            return review_ready(expected, observation, required)
-        if all(ready(review) for review in reviews):
+        candidate_checks = [dict(name=name, head=expected['head'], status='success') for name in checks[-1]['checks']]
+        if (all(review.get('approved') is True and review.get('head') == expected['head'] for review in reviews)
+                and checks_ready(expected['head'], candidate_checks, required)):
             break
     else:
         return dict(next_action='stop', stop_reason='repair_budget_exhausted', artifacts=artifacts, checks=checks)
     body = execute('pr', 'pr')['body']
     if snapshot() != expected or not isinstance(body, str) or not body.strip():
         raise ValueError('pr_preparation_changed')
+    if any(marker not in body for marker in (
+            '## Summary', '## Evidence', '## Merge Danger', '**Before:**', '**After:**',
+            '**Door:**', '**Blast Radius:**')) or body.count('```') < 2:
+        raise ValueError('pr_description_incomplete')
     return expected | dict(next_action='publish', artifacts=artifacts, checks=checks, pr_body=body)
