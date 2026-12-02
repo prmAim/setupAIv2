@@ -63,24 +63,24 @@ def complete(path, issue_remote, evidence=None, authorize=lambda: True, **option
 
 
 class CloseoutTests(unittest.TestCase):
-    def test_owner_unchecks_criterion_before_close_prevents_close(self):
+    def test_owner_edits_checklist_before_close_prevents_close(self):
         class Race(IssueRemote):
             def apply(self, kind, *args):
                 super().apply(kind, *args)
                 if kind == 'comment':
-                    self.issue['checked'].remove('addition')
+                    self.issue['checked'].append('addition')
                     self.issue['version'] += 1
         with tempfile.TemporaryDirectory() as tmp:
             remote = Race()
             result = complete(Path(tmp) / 'state.sqlite', remote)
             self.assertEqual(result['next_action'], 'stop')
             self.assertEqual(remote.issue['state'], 'open')
-            self.assertEqual(remote.requests, ['criteria', 'comment'])
+            self.assertEqual(remote.requests, ['comment'])
 
     def test_crash_after_each_effect_recovers_without_duplicate_request(self):
         class Crash(BaseException):
             pass
-        for effect in ('criteria', 'comment', 'close'):
+        for effect in ('comment', 'close'):
             with self.subTest(effect=effect), tempfile.TemporaryDirectory() as tmp:
                 class Remote(IssueRemote):
                     def apply(self, kind, *args):
@@ -93,7 +93,7 @@ class CloseoutTests(unittest.TestCase):
                     complete(path, remote)
                 result = complete(path, remote)
                 self.assertEqual(result['next_action'], 'closeout_confirmed')
-                self.assertEqual(remote.requests, ['criteria', 'comment', 'close'])
+                self.assertEqual(remote.requests, ['comment', 'close'])
                 self.assertEqual(remote.effects, remote.requests)
 
     def test_unknown_effect_never_blindly_retries(self):
@@ -109,8 +109,8 @@ class CloseoutTests(unittest.TestCase):
             for _ in range(2):
                 result = complete(path, remote)
                 self.assertEqual(result['stop_reason'], 'closeout_unconfirmed')
-            self.assertEqual(remote.requests, ['criteria'])
-            self.assertEqual(remote.effects, ['criteria'])
+            self.assertEqual(remote.requests, ['comment'])
+            self.assertEqual(remote.effects, ['comment'])
 
     def test_read_only_and_missing_concurrency_guard_preserve_prepared_summary(self):
         for allowed, guarded, reason in [(False, True, 'closeout_read_only'),
@@ -145,7 +145,7 @@ class CloseoutTests(unittest.TestCase):
             result = complete(path, remote)
             self.assertEqual(result['stop_reason'], 'closeout_readback_changed')
             self.assertEqual(remote.issue['state'], 'open')
-            self.assertEqual(remote.requests, ['criteria', 'comment', 'close'])
+            self.assertEqual(remote.requests, ['comment', 'close'])
 
     def test_revoked_permission_after_completion_blocks_next_transition(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -154,7 +154,7 @@ class CloseoutTests(unittest.TestCase):
             complete(path, remote)
             result = complete(path, remote, authorize=lambda: False)
             self.assertEqual(result['stop_reason'], 'closeout_read_only')
-            self.assertEqual(remote.requests, ['criteria', 'comment', 'close'])
+            self.assertEqual(remote.requests, ['comment', 'close'])
 
     def test_partial_result_stays_open_with_specific_remainder(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -166,8 +166,8 @@ class CloseoutTests(unittest.TestCase):
             self.assertEqual(result['next_action'], 'closeout_confirmed')
             self.assertFalse(result['closeout']['complete'])
             self.assertEqual(remote.issue['state'], 'open')
-            self.assertEqual(remote.requests, ['criteria', 'comment'])
-            self.assertEqual(set(remote.issue['checked']), {'addition', 'regression'})
+            self.assertEqual(remote.requests, ['comment'])
+            self.assertEqual(set(remote.issue['checked']), {'regression'})
             self.assertIn('Integration case still missing', remote.comments[0])
 
     def test_missing_evidence_or_shifted_main_cannot_write(self):
@@ -194,11 +194,11 @@ class CloseoutTests(unittest.TestCase):
             self.assertEqual(first['next_action'], 'closeout_confirmed')
             self.assertEqual(first['closeout']['readback']['state'], 'closed')
             self.assertEqual(first['closeout']['readback']['state_reason'], 'completed')
-            self.assertEqual(remote.issue['checked'], GOAL['criteria'])
+            self.assertEqual(remote.issue['checked'], [])
             self.assertEqual(remote.issue['body'], 'Owner text must survive')
             second = complete(path, remote)
             self.assertEqual(second, first)
-            self.assertEqual(remote.requests, ['criteria', 'comment', 'close'])
+            self.assertEqual(remote.requests, ['comment', 'close'])
             self.assertEqual(remote.effects, remote.requests)
             self.assertEqual(len(remote.comments), 1)
             self.assertIn(MERGE_SHA, remote.comments[0])

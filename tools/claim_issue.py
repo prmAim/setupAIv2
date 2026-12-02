@@ -89,6 +89,12 @@ def resume_or_claim(name, run_id, *, expected_number=None, **options):
     return run_profile(name, run_id, resume=resume, include_receipt=True, **options)
 
 
+class ForeignComment(Diagnostic):
+    def __init__(self, comment_id):
+        super().__init__('foreign_issue_comment')
+        self.comment_id = comment_id
+
+
 def verify_owned_claim(claim, github):
     """Read-only lifecycle proof under the caller's execution lock.
 
@@ -112,6 +118,17 @@ def verify_owned_claim(claim, github):
                 or issue['state'] not in ('open', 'closed')):
             raise Diagnostic('incomplete or unstable ownership evidence')
         rows = _stable_comments(github, ['--method', 'GET', path], issue, path + '/comments?per_page=100')
+        # The confirmed claim is the durable boundary in chronological issue comments.
+        after_claim = False
+        for row in rows:
+            if after_claim:
+                actor = row.get('user')
+                actor_id = actor.get('id') if isinstance(actor, dict) else None
+                if type(actor_id) is not int or actor_id <= 0:
+                    raise Diagnostic('unknown comment author')
+                if actor_id != owner:
+                    raise ForeignComment(row['id'])
+            after_claim |= row['id'] == known
         return verify_claim([row for row in rows if '<!-- setupai:claim' in row['body'].lower()])
 
     return verify(read, f'<!-- setupai:claim v1 {repo}#{number} {run} {owner} -->', owner, known)

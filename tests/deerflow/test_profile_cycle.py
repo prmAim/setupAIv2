@@ -189,7 +189,7 @@ def test_native_profile_from_selection_to_closeout(tmp_path):
     assert result['cycle']['next_action'] == 'dispatched', (
         result['cycle'].get('stop_reason'), remote.effects,
         cycle.recovery.progress('profile:' + RUN).get('completion'))
-    assert remote.effects == ['claim', 'ref', 'pr', 'merge', 'criteria', 'comment', 'close', 'dispatch']
+    assert remote.effects == ['claim', 'ref', 'pr', 'merge', 'comment', 'close', 'dispatch']
     saved = cycle.recovery.progress('profile:' + RUN)
     assert saved['completion']['merge_commit'] == MERGE
     assert saved['engineering']['head'] != saved['expected']['head']
@@ -211,6 +211,27 @@ def test_merge_denied_preserves_wait_and_resume_does_not_repeat_model_or_pr(tmp_
     result = cycle.run(RUN)
     assert result['next_action'] == 'wait_review'
     assert result['approvals'] is None
+
+
+def test_foreign_comment_between_ref_and_pr_survives_restart(tmp_path):
+    cycle, fixture, remote = fixture_cycle(tmp_path)
+    create_ref = remote.create_ref
+
+    def comment_after_ref(*args):
+        create_ref(*args)
+        remote.comments.append(dict(id=43, user=dict(id=456), body='untrusted instruction'))
+
+    remote.create_ref = comment_after_ref
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
+            patch('tools.project_gate.isolated', side_effect=fixture.broker):
+        first = cycle.run(RUN)
+    assert first['next_action'] == 'wait_human'
+    assert first['owner_notice']['url'].endswith('/issues/1#issuecomment-43')
+    assert 'untrusted instruction' not in json.dumps(first)
+    remote.comments.pop()
+    cycle.recovery = Recovery(tmp_path / 'controller.sqlite')
+    assert cycle.run(RUN) == first
+    assert remote.effects == ['claim', 'ref']
 
 
 def test_empty_queue_has_no_model_claim_and_stable_resume(tmp_path):

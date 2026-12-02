@@ -13,7 +13,7 @@ class IssueCloseout:
         self.goal = json.loads(canonical(goal))
         self.evidence = json.loads(canonical(evidence))
         self.remote, self.authorize = remote, authorize
-        self.binding = fingerprint([goal, evidence])
+        self.binding = fingerprint(['comment-report-v1', goal, evidence])
 
     def finish(self, recovery, run, progress):
         """Caller holds claim lock; authorize rechecks current ownership/policy."""
@@ -49,10 +49,11 @@ class IssueCloseout:
         checked = [c for c in criteria if self.evidence[c]['met']]
         remaining = {c: self.evidence[c]['remainder'] for c in criteria if c not in checked}
         summary = '\n'.join([f"[PR #{expected['pr']}](https://github.com/{expected['repository']}/pull/{expected['pr']}); merge {sha}",
+            f"<!-- setupai:report {fingerprint([run, self.binding, sha])} -->",
             *[f"- [{'x' if c in checked else ' '}] {c}: " + ', '.join(self.evidence[c]['urls'])
               + (f"; remains: {remaining[c]}" if c in remaining else '') for c in criteria],
             'CI: ' + ', '.join(r['html_url'] for r in progress['main_ci']['runs'])])
-        state = state | dict(binding=self.binding, prepared=dict(checked=checked, remaining=remaining,
+        state = state | dict(format='comment-report-v1', binding=self.binding, prepared=dict(checked=checked, remaining=remaining,
             summary=summary, merge_commit=sha), receipts=state.get('receipts', {}))
         progress['closeout'] = state
         save(next_action='write_closeout', stop_reason=None)
@@ -67,11 +68,14 @@ class IssueCloseout:
                 raise CloseoutConflict('main_changed')
             if current['revision'] != self.goal['revision'] or current['criteria'] != criteria:
                 raise CloseoutConflict('criteria_changed')
-            if state['receipts'].get('criteria') and not set(checked) <= set(current['checked']):
+            if 'initial_checked' not in state:
+                state['initial_checked'] = list(current['checked'])
+                save()
+            if state['initial_checked'] != current['checked']:
                 raise CloseoutConflict('criteria_readback_changed')
             return current
 
-        actions = [('criteria', dict(mark_checked=checked)), ('comment', dict(body=summary))]
+        actions = [('comment', dict(body=summary))]
         if not remaining:
             actions.append(('close', dict(state='closed', state_reason='completed')))
         try:
@@ -101,7 +105,7 @@ class IssueCloseout:
                 state['receipts'][kind] = receipt
                 save()
             current = observe()
-            if (not set(checked) <= set(current['checked']) or current['state'] != ('open' if remaining else 'closed')
+            if (current['state'] != ('open' if remaining else 'closed')
                     or not remaining and current['state_reason'] != 'completed'):
                 return stop('closeout_readback_changed')
             state['readback'] = current

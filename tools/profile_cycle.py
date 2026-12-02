@@ -33,13 +33,18 @@ class ProfileCycle:
             raise ValueError('invalid_run')
         key = 'profile:' + run
         state = self.recovery.progress(key) or {}
+        if 'owner_notice' in state:
+            return state
+
         def save(**changes):
+            if 'owner_notice' in state:
+                return state
             state.update(changes)
             return self.recovery.progress(key, state)
 
         if self.project.candidate_runner is not True:
             return save(next_action='stop', stop_reason='candidate_runner_unavailable')
-        from tools.claim_issue import resume_or_claim, verify_owned_claim
+        from tools.claim_issue import ForeignComment, resume_or_claim, verify_owned_claim
         from tools.engineering_resume import resume_engineering
         from tools.cycle_publication import publish_cycle
         from tools.cycle_closeout import IssueCloseout
@@ -99,12 +104,21 @@ class ProfileCycle:
                     reason = 'next_task_changed' if claim.get('reason') == 'next_task_changed' else 'claim_unconfirmed'
                     return save(next_action='stop', stop_reason=reason, claim_result=claim)
                 claim = {name: claim[name] for name in ('repo', 'number', 'run_id', 'owner', 'claim_id')}
-                verify_owned_claim(claim, self.github)
                 save(claim=claim)
             claim = state['claim']
 
             def authorize(phase):
-                verify_owned_claim(claim, self.github)
+                if 'owner_notice' in state:
+                    raise PermissionError('owner_decision_required')
+                try:
+                    verify_owned_claim(claim, self.github)
+                except ForeignComment as error:
+                    notice = dict(comment_id=error.comment_id, url=(
+                        f"https://github.com/{claim['repo']}/issues/{claim['number']}"
+                        f"#issuecomment-{error.comment_id}"))
+                    save(next_action='wait_human', stop_reason='foreign_issue_comment',
+                         owner_notice=notice, approvals=None)
+                    raise PermissionError('owner_decision_required') from None
                 if (self.policy != binding['policy'] or self.profile != binding['profile']
                         or self.revision != binding['revision']
                         or (getattr(project, 'requirements', None) or {}) != binding['requirements']

@@ -283,6 +283,8 @@ def completion_ready(progress):
         closeout = progress['closeout']
         readback = closeout['readback']
         required = {'criteria', 'comment'} | ({'close'} if closeout['complete'] else set())
+        if closeout.get('format') == 'comment-report-v1':
+            required.remove('criteria')
         return (progress['merge'] == 'merged' and progress['main_ci']['status'] == 'success'
                 and bool(progress['main_ci']['runs'])
                 and all(r['head_sha'] == progress['merge_commit'] and r['event'] == 'push'

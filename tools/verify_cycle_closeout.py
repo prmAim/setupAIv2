@@ -103,21 +103,21 @@ def worker(root, crash, verify):
     if not verify:
         require(crash == 'readback', 'effect crash not reached')
         os._exit(86)
-    require(remote.counts() == dict(requests=3, effects=3, comments=1), 'duplicate remote effects')
+    require(remote.counts() == dict(requests=2, effects=2, comments=1), 'duplicate remote effects')
     require(recovery.progress('run') == result, 'readback not saved')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path)
-    parser.add_argument('--crash', choices=['criteria', 'comment', 'close', 'readback'])
+    parser.add_argument('--crash', choices=['comment', 'close', 'readback'])
     parser.add_argument('--verify', action='store_true')
     args = parser.parse_args()
     if args.root:
         worker(args.root, args.crash, args.verify)
         return
     with tempfile.TemporaryDirectory(prefix='closeout-') as folder:
-        for crash in ('criteria', 'comment', 'close', 'readback'):
+        for crash in ('comment', 'close', 'readback'):
             root = Path(folder) / crash
             root.mkdir()
             for verify, expected in [(False, 86 if crash == 'readback' else 85), (True, 0)]:
@@ -125,8 +125,8 @@ def main():
                     '--root', str(root), '--crash', crash] + (['--verify'] if verify else [])
                 result = subprocess.run(command, capture_output=True, text=True, timeout=30)
                 require(result.returncode == expected, f'{crash}/{verify}: {result.stderr[-3000:]}')
-    print(json.dumps(dict(status='passed', processes=8, scenarios=4,
-                         requests_per_scenario=3, effects_per_scenario=3, comments_per_scenario=1, live_calls=0)))
+    print(json.dumps(dict(status='passed', processes=6, scenarios=3,
+                         requests_per_scenario=2, effects_per_scenario=2, comments_per_scenario=1, live_calls=0)))
 
 
 if __name__ == '__main__':

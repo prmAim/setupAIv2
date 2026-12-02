@@ -19,6 +19,20 @@ RUN = 'a' * 32
 USER = {'type': 'User', 'id': 123}
 
 
+class DiscussionTests(unittest.TestCase):
+    def test_foreign_author_after_claim_blocks_even_with_copied_marker(self):
+        from tools.claim_issue import ForeignComment, verify_owned_claim
+        with tempfile.TemporaryDirectory() as folder:
+            remote = Remote(Path(folder))
+            marker = remote.post('owner/project', 19, f'<!-- setupai:claim v1 owner/project#19 {RUN} 123 -->')
+            with (remote.root / 'posts').open('a') as stream:
+                print(json.dumps(marker | dict(id=43, user={'id': 789})), file=stream)
+            claim = dict(repo='owner/project', number=19, run_id=RUN, owner=123, claim_id=42)
+            with self.assertRaises(ForeignComment) as caught:
+                verify_owned_claim(claim, remote.read)
+            self.assertEqual(caught.exception.comment_id, 43)
+
+
 class Remote:
     def __init__(self, root):
         self.root = root
