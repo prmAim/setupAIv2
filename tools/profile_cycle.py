@@ -7,6 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from tools.cycle_recovery import canonical, fingerprint, finish_cycle, review_ready
+from tools.project_gate import tree_id
 from tools.select_issue import Diagnostic, select
 
 
@@ -98,6 +99,13 @@ class ProfileCycle:
             if type(self.policy.get('budget')) is not int or self.policy['budget'] <= 0:
                 return save(next_action='stop', stop_reason='budget_exhausted')
             project.role.validate(project.tools)
+            modes = getattr(project, 'file_modes', None)
+            if modes is not None:
+                if not isinstance(modes, dict) or modes.keys() != project.baseline.keys():
+                    return save(next_action='stop', stop_reason='baseline_tree_changed')
+                modes = modes.copy()
+            if tree_id(project.baseline, modes) != project.draft.profile.project_tree:
+                return save(next_action='stop', stop_reason='baseline_tree_changed')
             stage = 'claim'
             if 'claim' not in state:
                 if not project.authorize('claim', None):
@@ -155,7 +163,7 @@ class ProfileCycle:
             save(goal=goal)
             authorize('engineering')
             project.role.validate(project.tools)
-            self.recovery.save(run, goal, project.baseline, {}, 'engineering')
+            self.recovery.save(run, goal, project.baseline, {}, 'engineering', modes=modes)
             workspace = getattr(project, 'workspace', None)
             if workspace is not None and not Path(workspace).exists():
                 checkpoint = self.recovery.progress('engineering:' + run) or {}
@@ -170,8 +178,11 @@ class ProfileCycle:
 
                 def snapshot():
                     observed = project.snapshot()
+                    files = project.files()
+                    if tree_id(files, modes) != observed['tree']:
+                        raise ValueError('candidate tree differs from package')
                     self.recovery.save(run + ':candidate:' + observed['tree'], goal,
-                        project.files(), {}, 'engineering')
+                        files, {}, 'engineering', modes=modes)
                     return observed
 
                 from langchain_core.tools import StructuredTool
@@ -213,7 +224,7 @@ class ProfileCycle:
                         raise PermissionError('candidate_changed')
                     return authorize('publish')
                 files = project.files()
-                if not self.recovery.validate(run + ':candidate:' + engineering['tree'], goal, files):
+                if not self.recovery.validate(run + ':candidate:' + engineering['tree'], goal, files, modes=modes):
                     return save(next_action='stop', stop_reason='candidate_changed', approvals=None)
                 draft = replace(project.draft, prepared=dict(data=files[project.draft.profile.source],
                     evidence=engineering['checks'][-1]['evidence'], tree=engineering['tree'],

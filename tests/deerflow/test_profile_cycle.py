@@ -328,6 +328,31 @@ def test_missing_policy_does_not_claim_or_pin_invalid_configuration(tmp_path):
     assert cycle.run(RUN)['next_action'] == 'no_work'
 
 
+def test_resume_restores_executable_from_pinned_baseline(tmp_path):
+    from dataclasses import replace
+    from tools.project_gate import tree_id
+    cycle, fixture, remote = fixture_cycle(tmp_path)
+    project = cycle.project
+    project.workspace = tmp_path / 'work'
+    project.baseline = fixture.baseline | {'backend/mvnw': b'wrapper'}
+    project.file_modes = {name: '100644' for name in project.baseline} | {'backend/mvnw': '100755'}
+    profile = replace(project.draft.profile, project_tree=tree_id(project.baseline, project.file_modes))
+    project.draft = replace(project.draft, profile=profile)
+    project.requirements = {'scope': 'Confirm pilot scope'}
+    modes = project.file_modes
+    project.file_modes = None
+    assert cycle.run(RUN)['stop_reason'] == 'baseline_tree_changed'
+    assert not remote.effects and not fixture.seen
+    project.file_modes = modes
+    assert cycle.run(RUN)['next_action'] == 'wait_human'
+    shutil.rmtree(project.workspace)
+    cycle.recovery = Recovery(tmp_path / 'controller.sqlite')
+    assert cycle.run(RUN)['next_action'] == 'wait_human'
+    wrapper = project.workspace / 'backend/mvnw'
+    assert wrapper.read_bytes() == b'wrapper' and wrapper.stat().st_mode & 0o111
+    assert remote.effects == ['claim'] and not fixture.seen
+
+
 def test_resume_restores_confirmed_candidate_without_old_workspace(tmp_path):
     cycle, fixture, remote = fixture_cycle(tmp_path, merge=False)
     cycle.project.workspace = tmp_path / 'work'
