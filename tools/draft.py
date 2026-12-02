@@ -129,6 +129,35 @@ class Draft:
                          json.dumps(self.prepared['evidence'], sort_keys=True), self.prepared['body'])
         return sha256(repr(identity).encode()).hexdigest()
 
+    def _orbita_admission(self, claim):
+        """Bind the late IT receipt before any effect and restore it on restart."""
+        evidence = self.prepared['evidence']
+        tree, runs = self.prepared['tree'], evidence['runs']
+        if evidence['tree'] != tree:
+            raise ValueError('Orbita evidence tree changed')
+        if 'full' not in runs:
+            if self.journal.is_file():
+                with closing(sqlite3.connect(self.journal)) as db:
+                    exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='orbita_full'").fetchone()
+                    row = db.execute('SELECT binding,receipt FROM orbita_full WHERE run=?',
+                                     (claim['run_id'],)).fetchone() if exists else None
+                if row:
+                    runs = runs | dict(full=json.loads(row[1]))
+                    self.prepared = self.prepared | dict(evidence=evidence | dict(runs=runs))
+                    if self.binding(claim) != row[0]:
+                        raise ValueError('Orbita admission changed')
+        if not self.profile.publication_evidence(runs, tree, self.prepared['paths']):
+            return False
+        binding = self.binding(claim)
+        receipt = json.dumps(runs['full'], sort_keys=True)
+        with closing(sqlite3.connect(self.journal)) as db, db:
+            db.execute('CREATE TABLE IF NOT EXISTS orbita_full (run TEXT PRIMARY KEY, binding TEXT, receipt TEXT)')
+            db.execute('INSERT OR IGNORE INTO orbita_full VALUES (?,?,?)', (claim['run_id'], binding, receipt))
+            if db.execute('SELECT binding,receipt FROM orbita_full WHERE run=?',
+                          (claim['run_id'],)).fetchone() != (binding, receipt):
+                raise ValueError('Orbita admission changed')
+        return True
+
     def own_ref(self, claim):
         if not self.journal.is_file():
             return None
@@ -177,11 +206,8 @@ class Draft:
             if orbita:
                 stage = 'evidence'
                 tree = self.prepared['tree']
-                evidence = self.prepared['evidence']
-                if evidence['tree'] != tree:
-                    return report | dict(status='invalid_evidence')
                 report.update(changed=list(p.edits(self.prepared['data'])), tree=tree)
-                if not p.publication_evidence(evidence['runs'], tree, self.prepared['paths']):
+                if not self._orbita_admission(claim):
                     return report | dict(status='full_checks_required')
             source = None if orbita else p.snapshot(self.directory)
             report['profile_digest'] = sha256(repr(p).encode()).hexdigest()

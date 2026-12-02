@@ -96,18 +96,26 @@ class TwoFilePublicationTests(unittest.TestCase):
                 publisher.prepare = Mock(return_value=head)
                 publisher.commit = Mock(return_value=dict(sha=head, tree=dict(sha=tree), parents=[dict(sha=profile.revision)]))
                 publisher.drafts = lambda repo, branch: list(prs)
-                publisher.create_ref = Mock(side_effect=lambda repo, branch, sha: refs.update({branch: sha}))
+                class Interrupted(BaseException):
+                    pass
+                def create_ref(repo, branch, sha):
+                    refs[branch] = sha
+                    raise Interrupted()
+                publisher.create_ref = Mock(side_effect=create_ref)
                 def create_pr(repo, branch, base, number, body):
                     prs.append(dict(repo=repo, base_repo=repo, branch=branch, base=base, head=head,
                                     number=12, draft=True, state='open', body=body))
                 publisher.create_draft = Mock(side_effect=create_pr)
                 def resume():
                     return draft.with_candidate(base, files, modes, engineering, full_run=full)
+                with self.assertRaises(Interrupted):
+                    resume()(claim, {}, Mock())
                 for _ in range(2):
-                    self.assertEqual(resume()(claim, {}, Mock())['status'], 'draft')
+                    restored = draft.with_candidate(base, files, modes, engineering)
+                    self.assertEqual(restored(claim, {}, Mock())['status'], 'draft')
                 publisher.create_ref.assert_called_once()
                 publisher.create_draft.assert_called_once()
-                self.assertEqual(resume().recovery_artifacts(claim)[0], {p: files[p] for p in PATHS})
+                self.assertEqual(restored.recovery_artifacts(claim)[0], {p: files[p] for p in PATHS})
                 with closing(sqlite3.connect(draft.journal)) as db, db:
                     db.execute('UPDATE proof SET evidence=?', (json.dumps(dict(tree=tree)),))
                 self.assertEqual(resume()(claim, {}, Mock())['status'], 'invalid_evidence')
