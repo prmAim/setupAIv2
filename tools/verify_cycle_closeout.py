@@ -48,6 +48,11 @@ class IssueRemote:
             row = db.execute('SELECT payload FROM receipts WHERE operation=?', (operation,)).fetchone()
         return json.loads(row[0]) if row else None
 
+    def report_comments(self, goal):
+        with closing(sqlite3.connect(self.path)) as db:
+            return [dict(id=i, user=dict(id=123), body=b)
+                    for i, b in db.execute('SELECT rowid, body FROM comments')]
+
     def apply(self, kind, operation, binding, expected, payload):
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute('BEGIN IMMEDIATE')
@@ -55,10 +60,7 @@ class IssueRemote:
             if any(issue[key] != value for key, value in expected.items()):
                 raise ValueError('fixture conditional conflict')
             db.execute('INSERT INTO requests VALUES (?)', (kind,))
-            if kind == 'criteria':
-                marked = set(issue['checked']) | set(payload['mark_checked'])
-                issue['checked'] = [c for c in issue['criteria'] if c in marked]
-            elif kind == 'comment':
+            if kind == 'comment':
                 db.execute('INSERT INTO comments VALUES (?)', (payload['body'],))
             elif kind == 'close':
                 issue.update(state='closed', state_reason='completed')
@@ -97,27 +99,27 @@ def worker(root, crash, verify):
 
     result = finish_cycle(recovery, 'run', EXPECTED, Merged(), lambda _: True, [], budget=1, now=10,
         ci=MainCI(GOAL['repository'], {10: '.github/workflows/ci.yml'}, request),
-        closeout=IssueCloseout(GOAL, EVIDENCE, remote, lambda: True))
+        closeout=IssueCloseout(GOAL, EVIDENCE, remote, lambda: True, owner=123))
     require(result['next_action'] == 'closeout_confirmed', 'closeout not confirmed')
     require(result['closeout']['readback']['body'] == 'Preserve owner text', 'owner text changed')
     if not verify:
         require(crash == 'readback', 'effect crash not reached')
         os._exit(86)
-    require(remote.counts() == dict(requests=3, effects=3, comments=1), 'duplicate remote effects')
+    require(remote.counts() == dict(requests=2, effects=2, comments=1), 'duplicate remote effects')
     require(recovery.progress('run') == result, 'readback not saved')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path)
-    parser.add_argument('--crash', choices=['criteria', 'comment', 'close', 'readback'])
+    parser.add_argument('--crash', choices=['comment', 'close', 'readback'])
     parser.add_argument('--verify', action='store_true')
     args = parser.parse_args()
     if args.root:
         worker(args.root, args.crash, args.verify)
         return
     with tempfile.TemporaryDirectory(prefix='closeout-') as folder:
-        for crash in ('criteria', 'comment', 'close', 'readback'):
+        for crash in ('comment', 'close', 'readback'):
             root = Path(folder) / crash
             root.mkdir()
             for verify, expected in [(False, 86 if crash == 'readback' else 85), (True, 0)]:
@@ -125,8 +127,8 @@ def main():
                     '--root', str(root), '--crash', crash] + (['--verify'] if verify else [])
                 result = subprocess.run(command, capture_output=True, text=True, timeout=30)
                 require(result.returncode == expected, f'{crash}/{verify}: {result.stderr[-3000:]}')
-    print(json.dumps(dict(status='passed', processes=8, scenarios=4,
-                         requests_per_scenario=3, effects_per_scenario=3, comments_per_scenario=1, live_calls=0)))
+    print(json.dumps(dict(status='passed', processes=6, scenarios=3,
+                         requests_per_scenario=2, effects_per_scenario=2, comments_per_scenario=1, live_calls=0)))
 
 
 if __name__ == '__main__':

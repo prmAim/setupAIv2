@@ -89,6 +89,25 @@ def resume_or_claim(name, run_id, *, expected_number=None, **options):
     return run_profile(name, run_id, resume=resume, include_receipt=True, **options)
 
 
+class ForeignComment(Diagnostic):
+    def __init__(self, comment_id):
+        super().__init__('foreign_issue_comment')
+        self.comment_id = comment_id
+
+
+def check_discussion(rows, owner, claim_id):
+    after_claim = False
+    for row in rows:
+        if after_claim:
+            actor = row.get('user')
+            actor_id = actor.get('id') if isinstance(actor, dict) else None
+            if type(actor_id) is not int or actor_id <= 0:
+                raise Diagnostic('unknown comment author')
+            if actor_id != owner:
+                raise ForeignComment(row['id'])
+        after_claim |= row['id'] == claim_id
+
+
 def verify_owned_claim(claim, github):
     """Read-only lifecycle proof under the caller's execution lock.
 
@@ -112,6 +131,8 @@ def verify_owned_claim(claim, github):
                 or issue['state'] not in ('open', 'closed')):
             raise Diagnostic('incomplete or unstable ownership evidence')
         rows = _stable_comments(github, ['--method', 'GET', path], issue, path + '/comments?per_page=100')
+        # The confirmed claim is the durable boundary in chronological issue comments.
+        check_discussion(rows, owner, known)
         return verify_claim([row for row in rows if '<!-- setupai:claim' in row['body'].lower()])
 
     return verify(read, f'<!-- setupai:claim v1 {repo}#{number} {run} {owner} -->', owner, known)
@@ -168,16 +189,28 @@ def run_profile(name, run_id, *, resume, profile, github, post, approved_repo, o
                 issue = github(get_issue)
                 if type(issue['number']) is not int or issue['number'] != number:
                     raise Diagnostic('issue identity changed')
+                discussion_checked = False
                 def stable_comments(adapter, path):
+                    nonlocal discussion_checked
                     rows = _stable_comments(adapter, get_issue, issue, path)
+                    if include_receipt and 'verify_claim' in kwargs:
+                        matches = [r['id'] for r in rows if r.get('body') == marker(run_id, owner)
+                                   and r.get('user', {}).get('id') == owner]
+                        if known_id or len(matches) == 1:
+                            check_discussion(rows, owner, known_id or matches[0])
+                        discussion_checked = True
                     if selected and selected['status'] == 'check_race':
                         after = selected['after']
                         if (any(issue.get(k) != v for k, v in after.items()) or not rows
                                 or rows[-1]['id'] != winner_id or selected['observed'] not in (rows, rows[:-1])):
                             raise Diagnostic('unexplained change during selection')
                     return rows
-                return eligible(github, approved_repo, issue, profile['trusted_user_ids'],
-                                read_comments=stable_comments, **kwargs)
+                admitted = eligible(github, approved_repo, issue, profile['trusted_user_ids'],
+                                    read_comments=stable_comments, **kwargs)
+                if include_receipt and 'verify_claim' in kwargs and not discussion_checked:
+                    # Eligibility can return on changed labels or state before reading any comments.
+                    stable_comments(github, get_issue[-1] + '/comments?per_page=100')
+                return admitted
 
             def marker(run, actor):
                 return f'<!-- setupai:claim v1 {approved_repo}#{number} {run} {actor} -->'
@@ -211,6 +244,9 @@ def run_profile(name, run_id, *, resume, profile, github, post, approved_repo, o
         result = dict(status='verified_only' if resume else 'claimed', repo=approved_repo, number=number,
                       run_id=run_id, owner=owner)
         return result | (dict(claim_id=comment_id) if include_receipt else {})
+    except ForeignComment as error:
+        return dict(status='foreign_comment', repo=approved_repo, number=number,
+                    comment_id=error.comment_id)
     except Diagnostic as error:
         return dict(status='diagnostic', phase=phase, reason=str(error))
     except (ImportError, OSError, ValueError, AttributeError, TypeError, KeyError,

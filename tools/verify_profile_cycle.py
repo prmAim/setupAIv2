@@ -93,7 +93,7 @@ CHECKPOINTS = {
 }
 SCENARIOS = ('admission', 'claim', 'claim_checkpoint', 'plan', 'red', 'implementation',
              'green', 'review', 'pr_description', 'prepare', 'ref', 'pr', 'publication', 'merge',
-             'main_ci', 'criteria', 'comment', 'close', 'readback', 'assignment', 'dispatch',
+             'main_ci', 'comment', 'close', 'readback', 'assignment', 'dispatch',
              'complete', 'native_complete', 'claim_intent', 'plan_intent', 'implementation_effect')
 UNKNOWN = dict(claim_intent='claim_unconfirmed', plan_intent='phase_unconfirmed',
                implementation_effect='phase_unconfirmed')
@@ -197,7 +197,7 @@ def worker(root, crash, expected_stop=None):
         return
     require(result['cycle']['next_action'] == ('dispatched' if remote.followup else 'no_work'),
             str(result['cycle'].get('stop_reason')))
-    expected = dict.fromkeys(('claim', 'prepare', 'ref', 'pr', 'merge', 'criteria', 'comment', 'close'), 1)
+    expected = dict.fromkeys(('claim', 'prepare', 'ref', 'pr', 'merge', 'comment', 'close'), 1)
     if remote.followup:
         expected['dispatch'] = 1
     require(counts['effects'] == expected and all(counts['requests'][kind] == count

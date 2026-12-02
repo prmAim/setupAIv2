@@ -27,7 +27,7 @@ class QueueRemote:
 
     def github(self, args):
         path = args[-1]
-        if args[0] == 'graphql':
+        if args[0] == 'graphql' or re.fullmatch(r'repos/[^/]+/[^/]+', path):
             return next(iter(self.remotes.values())).github(args)
         if '/issues?' in path:
             rows = [remote.github(args)[0] for remote in self.remotes.values()]
@@ -81,6 +81,9 @@ class QueueRemote:
     def find(self, operation):
         return next((receipt for remote in self.remotes.values()
                      if (receipt := remote.find(operation)) is not None), None)
+
+    def report_comments(self, goal):
+        return self.remotes[goal['issue_number']].report_comments(goal)
 
     def apply(self, kind, operation, binding, expected, payload):
         remote = self.remotes[expected['issue_number']]

@@ -42,7 +42,9 @@ class Remote:
                                 actor=dict(__typename='User', databaseId=123))])))))]
         path = args[-1]
         number = self.issue['issue_number']
-        row = dict(number=number, state=self.issue['state'], user=dict(type='User', id=123),
+        if path == 'repos/' + self.fixture.profile.repo:
+            return dict(id=7001, full_name=self.fixture.profile.repo)
+        row = dict(number=number, node_id=f'issue-{number}', state=self.issue['state'], user=dict(type='User', id=123),
             repository_url='https://api.github.com/repos/' + self.fixture.profile.repo, assignees=[],
             labels=[dict(name='ready-for-agent', node_id='label1')], body='', comments=len(self.comments),
             issue_dependencies_summary=dict(total_blocked_by=0, blocked_by=0))
@@ -113,13 +115,18 @@ class Remote:
     def find(self, operation):
         return self.receipts.get(operation)
 
+    def report_comments(self, goal):
+        return list(self.comments)
+
     def apply(self, kind, operation, binding, expected, payload):
         assert all(self.issue[k] == v for k, v in expected.items())
         assert operation not in self.receipts
-        if kind == 'criteria':
-            self.issue['checked'] = payload['mark_checked']
+        if kind == 'comment':
+            self.comments.append(dict(id=55, user=dict(id=123), body=payload['body']))
         elif kind == 'close':
             self.issue.update(state='closed', state_reason='completed')
+        else:
+            raise AssertionError(kind)
         self.issue['version'] += 1
         self.receipts[operation] = dict(binding=binding, url=self.issue['url'], version=self.issue['version'])
         self.effects.append(kind)
@@ -189,7 +196,7 @@ def test_native_profile_from_selection_to_closeout(tmp_path):
     assert result['cycle']['next_action'] == 'dispatched', (
         result['cycle'].get('stop_reason'), remote.effects,
         cycle.recovery.progress('profile:' + RUN).get('completion'))
-    assert remote.effects == ['claim', 'ref', 'pr', 'merge', 'criteria', 'comment', 'close', 'dispatch']
+    assert remote.effects == ['claim', 'ref', 'pr', 'merge', 'comment', 'close', 'dispatch']
     saved = cycle.recovery.progress('profile:' + RUN)
     assert saved['completion']['merge_commit'] == MERGE
     assert saved['engineering']['head'] != saved['expected']['head']
@@ -211,6 +218,48 @@ def test_merge_denied_preserves_wait_and_resume_does_not_repeat_model_or_pr(tmp_
     result = cycle.run(RUN)
     assert result['next_action'] == 'wait_review'
     assert result['approvals'] is None
+
+
+def test_foreign_comment_between_ref_and_pr_survives_restart(tmp_path):
+    cycle, fixture, remote = fixture_cycle(tmp_path)
+    create_ref = remote.create_ref
+
+    def comment_after_ref(*args):
+        create_ref(*args)
+        remote.comments.append(dict(id=43, user=dict(id=456), body='untrusted instruction'))
+
+    remote.create_ref = comment_after_ref
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
+            patch('tools.project_gate.isolated', side_effect=fixture.broker):
+        first = cycle.run(RUN)
+    assert first['next_action'] == 'wait_human'
+    assert first['owner_notice']['url'].endswith('/issues/1#issuecomment-43')
+    assert 'untrusted instruction' not in json.dumps(first)
+    remote.comments.pop()
+    cycle.recovery = Recovery(tmp_path / 'controller.sqlite')
+    assert cycle.run(RUN) == first
+    assert remote.effects == ['claim', 'ref']
+
+
+def test_resume_rejects_replacement_issue_at_same_number(tmp_path):
+    cycle, fixture, remote = fixture_cycle(tmp_path, merge=False)
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
+            patch('tools.project_gate.isolated', side_effect=fixture.broker):
+        first = cycle.run(RUN)
+    assert first['issue_identity'] == dict(repository_id=7001, issue_node_id='issue-1')
+    calls = list(fixture.seen)
+    effects = list(remote.effects)
+
+    def changed_issue(args):
+        result = remote.github(args)
+        if args[-1].endswith('/issues/1'):
+            return result | dict(node_id='replacement')
+        return result
+
+    cycle.github = changed_issue
+    cycle.recovery = Recovery(tmp_path / 'controller.sqlite')
+    assert cycle.run(RUN)['stop_reason'] == 'claim_observation_failed'
+    assert fixture.seen == calls and remote.effects == effects
 
 
 def test_empty_queue_has_no_model_claim_and_stable_resume(tmp_path):
