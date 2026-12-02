@@ -189,21 +189,28 @@ def run_profile(name, run_id, *, resume, profile, github, post, approved_repo, o
                 issue = github(get_issue)
                 if type(issue['number']) is not int or issue['number'] != number:
                     raise Diagnostic('issue identity changed')
+                discussion_checked = False
                 def stable_comments(adapter, path):
+                    nonlocal discussion_checked
                     rows = _stable_comments(adapter, get_issue, issue, path)
                     if include_receipt and 'verify_claim' in kwargs:
                         matches = [r['id'] for r in rows if r.get('body') == marker(run_id, owner)
                                    and r.get('user', {}).get('id') == owner]
                         if known_id or len(matches) == 1:
                             check_discussion(rows, owner, known_id or matches[0])
+                        discussion_checked = True
                     if selected and selected['status'] == 'check_race':
                         after = selected['after']
                         if (any(issue.get(k) != v for k, v in after.items()) or not rows
                                 or rows[-1]['id'] != winner_id or selected['observed'] not in (rows, rows[:-1])):
                             raise Diagnostic('unexplained change during selection')
                     return rows
-                return eligible(github, approved_repo, issue, profile['trusted_user_ids'],
-                                read_comments=stable_comments, **kwargs)
+                admitted = eligible(github, approved_repo, issue, profile['trusted_user_ids'],
+                                    read_comments=stable_comments, **kwargs)
+                if include_receipt and 'verify_claim' in kwargs and not discussion_checked:
+                    # Eligibility can return on changed labels or state before reading any comments.
+                    stable_comments(github, get_issue[-1] + '/comments?per_page=100')
+                return admitted
 
             def marker(run, actor):
                 return f'<!-- setupai:claim v1 {approved_repo}#{number} {run} {actor} -->'

@@ -60,8 +60,11 @@ class IssueCloseout:
         progress['closeout'] = state
         save(next_action='write_closeout', stop_reason=None)
 
+        def reports():
+            return [r for r in self.remote.report_comments(self.goal) if marker in r['body']]
+
         def check_report():
-            matches = [r for r in self.remote.report_comments(self.goal) if marker in r['body']]
+            matches = reports()
             if len(matches) != 1:
                 raise CloseoutConflict('report_unconfirmed')
             row = matches[0]
@@ -70,6 +73,14 @@ class IssueCloseout:
                     or row['body'] != summary or state.get('comment_id', row['id']) != row['id']):
                 raise CloseoutConflict('report_unconfirmed')
             state['comment_id'] = row['id']
+
+        def find_receipt(kind, operation, binding):
+            receipt = self.remote.find(operation)
+            if (receipt is None and kind == 'comment' and recovery.effect_reserved(operation, binding)
+                    and reports()):
+                check_report()
+                return dict(binding=binding, comment_id=state['comment_id'])
+            return receipt
 
         def observe():
             current = self.remote.read(self.goal)
@@ -96,7 +107,7 @@ class IssueCloseout:
                 current = observe()
                 operation = run + ':closeout:' + kind
                 binding = fingerprint([self.binding, kind, payload, sha])
-                receipt = self.remote.find(operation)
+                receipt = find_receipt(kind, operation, binding)
                 if receipt is None:
                     if not self.authorize():
                         return stop('closeout_read_only')
@@ -104,6 +115,8 @@ class IssueCloseout:
                         return stop('conditional_write_unavailable')
                     if current['state'] != 'open':
                         return stop('issue_state_changed')
+                    if kind == 'comment' and reports():
+                        return stop('closeout_unconfirmed')
                     if kind == 'close':
                         check_report()
                     if not recovery.reserve_effect(operation, binding):
@@ -114,7 +127,7 @@ class IssueCloseout:
                         self.remote.apply(kind, operation, binding, guard, payload)
                     except (ConnectionError, TimeoutError):
                         pass
-                    receipt = self.remote.find(operation)
+                    receipt = find_receipt(kind, operation, binding)
                 if not isinstance(receipt, dict) or receipt.get('binding') != binding:
                     return stop('closeout_unconfirmed')
                 check_report()
@@ -128,6 +141,7 @@ class IssueCloseout:
             state['complete'] = not remaining
             if not self.authorize():
                 return stop('closeout_read_only')
+            check_report()
             return save(next_action='closeout_confirmed', stop_reason=None)
         except PermissionError:
             return stop('closeout_read_only')

@@ -117,6 +117,11 @@ class Recovery:
                 and modes == payload['modes']
                 and {k: sha256(v).hexdigest() for k, v in files.items()} == payload['manifest'])
 
+    def effect_reserved(self, operation, binding):
+        with closing(sqlite3.connect(self.path)) as db:
+            return db.execute('SELECT 1 FROM effect WHERE operation=? AND binding=?',
+                              (operation, binding)).fetchone() is not None
+
     def reserve_effect(self, operation, binding):
         """Commit intent before I/O; an uncertain intent is never automatically retried."""
         with closing(sqlite3.connect(self.path)) as db, db:

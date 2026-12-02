@@ -20,6 +20,26 @@ USER = {'type': 'User', 'id': 123}
 
 
 class DiscussionTests(unittest.TestCase):
+    def test_resume_returns_foreign_comment_even_after_ready_label_is_removed(self):
+        from contextlib import nullcontext
+        from tools.claim_issue import run_profile
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            remote = Remote(root)
+            state = root / 'claims'
+            state.mkdir()
+            (state / f'19.{RUN}.123.42').touch()
+            claim = remote.post('owner/project', 19, f'<!-- setupai:claim v1 owner/project#19 {RUN} 123 -->')
+            with (root / 'posts').open('a') as stream:
+                print(json.dumps(claim | dict(id=43, user={'id': 789}, body='foreign')), file=stream)
+            remote.issue['labels'] = []
+            with patch('tools.claim_issue.locked', return_value=nullcontext()), patch.object(remote, 'post') as post:
+                result = run_profile('example', RUN, resume=True, profile=PROFILE, github=remote.read,
+                                     post=post, approved_repo='owner/project', owner=123, state=state,
+                                     include_receipt=True)
+            self.assertEqual(result, dict(status='foreign_comment', repo='owner/project', number=19, comment_id=43))
+            post.assert_not_called()
+
     def test_foreign_author_after_claim_blocks_even_with_copied_marker(self):
         from tools.claim_issue import ForeignComment, verify_owned_claim
         with tempfile.TemporaryDirectory() as folder:

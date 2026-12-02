@@ -63,6 +63,16 @@ def complete(path, issue_remote, evidence=None, authorize=lambda: True, **option
 
 
 class CloseoutTests(unittest.TestCase):
+    def test_existing_report_without_receipt_prevents_duplicate_post(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            remote = IssueRemote()
+            path = Path(tmp) / 'state.sqlite'
+            prepared = complete(path, remote, authorize=lambda: False)
+            remote.comments.append(prepared['closeout']['prepared']['summary'])
+            result = complete(path, remote)
+            self.assertEqual(remote.requests, [])
+            self.assertEqual(result['stop_reason'], 'closeout_unconfirmed')
+
     def test_old_checkpoint_requires_review_without_writes(self):
         for completed in (False, True):
             with self.subTest(completed=completed), tempfile.TemporaryDirectory() as tmp:
@@ -121,6 +131,8 @@ class CloseoutTests(unittest.TestCase):
 
     def test_unknown_effect_never_blindly_retries(self):
         class Unknown(IssueRemote):
+            def report_comments(self, goal):
+                return []
             def find(self, operation):
                 return None
             def apply(self, *args):
@@ -134,6 +146,20 @@ class CloseoutTests(unittest.TestCase):
                 self.assertEqual(result['stop_reason'], 'closeout_unconfirmed')
             self.assertEqual(remote.requests, ['comment'])
             self.assertEqual(remote.effects, ['comment'])
+
+    def test_visible_report_reconciles_lost_response_with_saved_intent(self):
+        class Lost(IssueRemote):
+            def apply(self, kind, operation, *args):
+                super().apply(kind, operation, *args)
+                if kind == 'comment':
+                    self.receipts.pop(operation)
+                    raise TimeoutError()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'state.sqlite'
+            remote = Lost()
+            for _ in range(2):
+                self.assertEqual(complete(path, remote)['next_action'], 'closeout_confirmed')
+            self.assertEqual(remote.requests, ['comment', 'close'])
 
     def test_read_only_and_missing_concurrency_guard_preserve_prepared_summary(self):
         for allowed, guarded, reason in [(False, True, 'closeout_read_only'),
