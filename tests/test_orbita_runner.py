@@ -6,6 +6,15 @@ from tools.verify_orbita_postgres import check_it_coverage
 
 
 class RunnerTests(unittest.TestCase):
+    def test_ci_watcher_tree_admits_only_full_it_commands(self):
+        from tools.orbita_runner import CAPITAL_COMMANDS, COMMANDS, reviewed_it_run
+
+        tree = '6ffc0803ef6c850cb04cdfd6d8c43af99f629ec8'
+        self.assertTrue(reviewed_it_run(tree, COMMANDS))
+        self.assertFalse(reviewed_it_run(tree, CAPITAL_COMMANDS))
+        self.assertFalse(reviewed_it_run(tree, COMMANDS[:-1]))
+        self.assertFalse(reviewed_it_run(tree[:-1] + '0', COMMANDS))
+
     def test_successful_neighbour_does_not_cover_missing_postgres_it(self):
         files = ['backend/src/test/java/ru/orbita/ReadIT.java',
                  'backend/src/test/java/ru/orbita/RestoreIT.java']
