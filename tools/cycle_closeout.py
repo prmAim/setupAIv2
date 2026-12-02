@@ -20,6 +20,7 @@ class IssueCloseout:
         """Caller holds claim lock; authorize rechecks current ownership/policy."""
         expected = progress['binding']['expected']
         state = progress.get('closeout', {})
+        journaled = getattr(self.remote, 'journaled_writes', False) is True
 
         def save(**updates):
             progress.update(updates)
@@ -28,10 +29,19 @@ class IssueCloseout:
         def stop(reason):
             return save(next_action='stop', stop_reason=reason)
 
+        def conflict(reason):
+            if journaled:
+                state['conflict'] = reason
+            return stop(reason)
+
+        if state.get('conflict'):
+            return stop(state['conflict'])
         if (expected['repository'] != self.goal.get('repository')
                 or expected.get('issue_number') != self.goal.get('issue_number')
                 or expected['goal'] != fingerprint(self.goal)
                 or state.get('binding', self.binding) != self.binding):
+            return stop('closeout_binding_changed')
+        if state and state.get('journaled_writes', False) != journaled:
             return stop('closeout_binding_changed')
         criteria = self.goal.get('criteria')
         sha = progress['merge_commit']
@@ -58,6 +68,8 @@ class IssueCloseout:
         state = state | dict(format='comment-report-v1', binding=self.binding, prepared=dict(checked=checked, remaining=remaining,
             summary=summary, merge_commit=sha), receipts=state.get('receipts', {}))
         progress['closeout'] = state
+        if journaled:
+            state['journaled_writes'] = True
         save(next_action='write_closeout', stop_reason=None)
 
         def reports():
@@ -76,6 +88,8 @@ class IssueCloseout:
 
         def find_receipt(kind, operation, binding):
             receipt = self.remote.find(operation)
+            if journaled and receipt is not None and not recovery.effect_reserved(operation, binding):
+                raise CloseoutConflict('closeout_unconfirmed')
             if (receipt is None and kind == 'comment' and recovery.effect_reserved(operation, binding)
                     and reports()):
                 check_report()
@@ -92,6 +106,13 @@ class IssueCloseout:
                 raise CloseoutConflict('main_changed')
             if current['revision'] != self.goal['revision'] or current['criteria'] != criteria:
                 raise CloseoutConflict('criteria_changed')
+            if journaled:
+                if not isinstance(current.get('body'), str):
+                    raise CloseoutConflict('issue_body_unavailable')
+                body_digest = fingerprint(current['body'])
+                if 'initial_checked' in state and state.get('body_digest') != body_digest:
+                    raise CloseoutConflict('issue_body_changed')
+                state['body_digest'] = body_digest
             if 'initial_checked' not in state:
                 state['initial_checked'] = list(current['checked'])
                 save()
@@ -111,22 +132,32 @@ class IssueCloseout:
                 if receipt is None:
                     if not self.authorize():
                         return stop('closeout_read_only')
-                    if getattr(self.remote, 'conditional_writes', False) is not True:
+                    if not journaled and getattr(self.remote, 'conditional_writes', False) is not True:
                         return stop('conditional_write_unavailable')
                     if current['state'] != 'open':
-                        return stop('issue_state_changed')
+                        return conflict('issue_state_changed')
+                    guard = {k: current[k] for k in ('repository', 'issue_number', 'version',
+                             'main_sha', 'revision', 'state')}
+                    if journaled:
+                        if observe() != current:
+                            return conflict('closeout_conflict')
                     if kind == 'comment' and reports():
                         return stop('closeout_unconfirmed')
                     if kind == 'close':
                         check_report()
                     if not recovery.reserve_effect(operation, binding):
                         return stop('closeout_unconfirmed')
-                    guard = {k: current[k] for k in ('repository', 'issue_number', 'version',
-                             'main_sha', 'revision', 'state')}
                     try:
                         self.remote.apply(kind, operation, binding, guard, payload)
                     except (ConnectionError, TimeoutError):
                         pass
+                    if journaled:
+                        if not self.authorize():
+                            return stop('closeout_read_only')
+                        after = observe()
+                        if (kind == 'comment' and after['state'] != 'open'
+                                or kind == 'close' and (after['state'], after['state_reason']) != ('closed', 'completed')):
+                            return conflict('closeout_readback_changed')
                     receipt = find_receipt(kind, operation, binding)
                 if not isinstance(receipt, dict) or receipt.get('binding') != binding:
                     return stop('closeout_unconfirmed')
@@ -136,7 +167,7 @@ class IssueCloseout:
             current = observe()
             if (current['state'] != ('open' if remaining else 'closed')
                     or not remaining and current['state_reason'] != 'completed'):
-                return stop('closeout_readback_changed')
+                return conflict('closeout_readback_changed')
             state['readback'] = current
             state['complete'] = not remaining
             if not self.authorize():
@@ -148,6 +179,6 @@ class IssueCloseout:
         except (ConnectionError, TimeoutError):
             return stop('closeout_observation_failed')
         except CloseoutConflict as error:
-            return stop(str(error))
+            return conflict(str(error))
         except (ValueError, KeyError, TypeError):
             return stop('closeout_conflict')
