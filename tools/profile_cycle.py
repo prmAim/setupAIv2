@@ -7,7 +7,12 @@ from hashlib import sha256
 from pathlib import Path
 
 from tools.cycle_recovery import canonical, fingerprint, finish_cycle, review_ready
+from tools.project_gate import tree_id
 from tools.select_issue import Diagnostic, select
+
+
+class CandidateTreeChanged(ValueError):
+    pass
 
 
 class ProfileCycle:
@@ -98,6 +103,15 @@ class ProfileCycle:
             if type(self.policy.get('budget')) is not int or self.policy['budget'] <= 0:
                 return save(next_action='stop', stop_reason='budget_exhausted')
             project.role.validate(project.tools)
+            baseline = dict(project.baseline)
+            modes = getattr(project, 'file_modes', None)
+            if modes is not None:
+                if not isinstance(modes, dict) or modes.keys() != baseline.keys():
+                    return save(next_action='stop', stop_reason='baseline_tree_changed')
+                modes = modes.copy()
+            if (any(type(data) is not bytes for data in baseline.values())
+                    or tree_id(baseline, modes) != project.draft.profile.project_tree):
+                return save(next_action='stop', stop_reason='baseline_tree_changed')
             stage = 'claim'
             if 'claim' not in state:
                 if not project.authorize('claim', None):
@@ -155,7 +169,7 @@ class ProfileCycle:
             save(goal=goal)
             authorize('engineering')
             project.role.validate(project.tools)
-            self.recovery.save(run, goal, project.baseline, {}, 'engineering')
+            self.recovery.save(run, goal, baseline, {}, 'engineering', modes=modes)
             workspace = getattr(project, 'workspace', None)
             if workspace is not None and not Path(workspace).exists():
                 checkpoint = self.recovery.progress('engineering:' + run) or {}
@@ -170,8 +184,12 @@ class ProfileCycle:
 
                 def snapshot():
                     observed = project.snapshot()
+                    files = dict(project.files())
+                    if ((modes is not None and files.keys() != modes.keys())
+                            or tree_id(files, modes) != observed['tree']):
+                        raise CandidateTreeChanged
                     self.recovery.save(run + ':candidate:' + observed['tree'], goal,
-                        project.files(), {}, 'engineering')
+                        files, {}, 'engineering', modes=modes)
                     return observed
 
                 from langchain_core.tools import StructuredTool
@@ -212,8 +230,8 @@ class ProfileCycle:
                     if project.snapshot() != {k: engineering[k] for k in ('head', 'tree')}:
                         raise PermissionError('candidate_changed')
                     return authorize('publish')
-                files = project.files()
-                if not self.recovery.validate(run + ':candidate:' + engineering['tree'], goal, files):
+                files = dict(project.files())
+                if not self.recovery.validate(run + ':candidate:' + engineering['tree'], goal, files, modes=modes):
                     return save(next_action='stop', stop_reason='candidate_changed', approvals=None)
                 draft = replace(project.draft, prepared=dict(data=files[project.draft.profile.source],
                     evidence=engineering['checks'][-1]['evidence'], tree=engineering['tree'],
@@ -264,6 +282,8 @@ class ProfileCycle:
                 budget=self.policy['budget'], ci=project.ci, closeout=Closeout(), next_work=next_work)
             return save(completion=completion, next_action=completion['next_action'],
                         stop_reason=completion.get('stop_reason'))
+        except CandidateTreeChanged:
+            return save(next_action='stop', stop_reason='candidate_changed', failure_stage=stage, approvals=None)
         except PermissionError:
             return save(next_action='stop', stop_reason='authorization_revoked', failure_stage=stage)
         except Diagnostic:

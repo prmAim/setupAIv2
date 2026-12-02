@@ -328,6 +328,72 @@ def test_missing_policy_does_not_claim_or_pin_invalid_configuration(tmp_path):
     assert cycle.run(RUN)['next_action'] == 'no_work'
 
 
+def executable_project(tmp_path):
+    from dataclasses import replace
+    from tools.project_gate import tree_id
+    cycle, fixture, remote = fixture_cycle(tmp_path)
+    project = cycle.project
+    project.workspace = tmp_path / 'work'
+    project.baseline = fixture.baseline | {'backend/mvnw': b'wrapper'}
+    project.file_modes = {name: '100644' for name in project.baseline} | {'backend/mvnw': '100755'}
+    profile = replace(project.draft.profile, project_tree=tree_id(project.baseline, project.file_modes))
+    project.draft = replace(project.draft, profile=profile)
+    original_files = project.files
+    project.files = lambda: original_files() | {'backend/mvnw': b'wrapper'}
+    project.snapshot = lambda: fixture.snapshot() | {'tree': tree_id(project.files(), project.file_modes)}
+    return cycle, fixture, remote
+
+
+def test_resume_restores_executable_from_pinned_baseline(tmp_path):
+    cycle, fixture, remote = executable_project(tmp_path)
+    project = cycle.project
+    project.requirements = {'scope': 'Confirm pilot scope'}
+    modes = project.file_modes
+    project.file_modes = None
+    assert cycle.run(RUN)['stop_reason'] == 'baseline_tree_changed'
+    assert not remote.effects and not fixture.seen
+    project.file_modes = modes
+    assert cycle.run(RUN)['next_action'] == 'wait_human'
+    shutil.rmtree(project.workspace)
+    cycle.recovery = Recovery(tmp_path / 'controller.sqlite')
+    assert cycle.run(RUN)['next_action'] == 'wait_human'
+    wrapper = project.workspace / 'backend/mvnw'
+    assert wrapper.read_bytes() == b'wrapper' and wrapper.stat().st_mode & 0o111
+    assert remote.effects == ['claim'] and not fixture.seen
+
+
+def test_edited_candidate_recovers_bytes_and_mode_after_interrupted_check(tmp_path):
+    import pytest
+    class Crash(BaseException):
+        pass
+
+    cycle, fixture, remote = executable_project(tmp_path)
+    project = cycle.project
+    def interrupted_check():
+        if b'a + b' in project.files()['solution.py']:
+            raise Crash()
+        return fixture.check()
+
+    project.check = interrupted_check
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
+            patch('tools.project_gate.isolated', side_effect=fixture.broker), pytest.raises(Crash):
+        cycle.run(RUN)
+    shutil.rmtree(project.workspace)
+    cycle.recovery = Recovery(tmp_path / 'controller.sqlite')
+    assert cycle.run(RUN)['stop_reason'] == 'phase_unconfirmed'
+    assert b'a + b' in (project.workspace / 'solution.py').read_bytes()
+    wrapper = project.workspace / 'backend/mvnw'
+    assert wrapper.read_bytes() == b'wrapper' and wrapper.stat().st_mode & 0o111
+    assert remote.effects == ['claim']
+
+
+def test_snapshot_disagreement_stops_before_model_or_publication(tmp_path):
+    cycle, fixture, remote = executable_project(tmp_path)
+    cycle.project.snapshot = fixture.snapshot
+    assert cycle.run(RUN)['stop_reason'] == 'candidate_changed'
+    assert remote.effects == ['claim'] and not fixture.seen
+
+
 def test_resume_restores_confirmed_candidate_without_old_workspace(tmp_path):
     cycle, fixture, remote = fixture_cycle(tmp_path, merge=False)
     cycle.project.workspace = tmp_path / 'work'
