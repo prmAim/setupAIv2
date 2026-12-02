@@ -31,16 +31,16 @@ class IssueRemote:
     def find(self, operation):
         return copy.deepcopy(self.receipts.get(operation))
 
+    def report_comments(self, goal):
+        return [dict(id=i, user=dict(id=123), body=body) for i, body in enumerate(self.comments, 1)]
+
     def apply(self, kind, operation, binding, expected, payload):
         self.requests.append(kind)
         if any(self.issue[key] != value for key, value in expected.items()):
             raise ValueError('fixture conditional write conflict')
         if operation in self.receipts:
             raise AssertionError('duplicate write')
-        if kind == 'criteria':
-            marked = set(self.issue['checked']) | set(payload['mark_checked'])
-            self.issue['checked'] = [c for c in self.issue['criteria'] if c in marked]
-        elif kind == 'comment':
+        if kind == 'comment':
             self.comments.append(payload['body'])
         elif kind == 'close':
             self.issue.update(state='closed', state_reason='completed')
@@ -53,7 +53,7 @@ class IssueRemote:
 
 def complete(path, issue_remote, evidence=None, authorize=lambda: True, **options):
     from tools.cycle_closeout import IssueCloseout
-    closeout = IssueCloseout(GOAL, EVIDENCE if evidence is None else evidence, issue_remote, authorize)
+    closeout = IssueCloseout(GOAL, EVIDENCE if evidence is None else evidence, issue_remote, authorize, owner=123)
     merge = MergeRemote()
     merge.merged = True
     merge.observe = lambda expected: EXPECTED | dict(merged=True, merge_commit=MERGE_SHA)
@@ -63,6 +63,29 @@ def complete(path, issue_remote, evidence=None, authorize=lambda: True, **option
 
 
 class CloseoutTests(unittest.TestCase):
+    def test_old_checkpoint_requires_review_without_writes(self):
+        for completed in (False, True):
+            with self.subTest(completed=completed), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / 'state.sqlite'
+                remote = IssueRemote()
+                progress = complete(path, remote)
+                progress['closeout'] = dict(binding=fingerprint([GOAL, EVIDENCE]), complete=completed)
+                Recovery(path).progress('run', progress)
+                remote.requests.clear()
+                self.assertEqual(complete(path, remote)['stop_reason'], 'closeout_binding_changed')
+                self.assertEqual(remote.requests, [])
+
+    def test_receipt_without_visible_report_never_closes(self):
+        class Remote(IssueRemote):
+            def apply(self, *args):
+                super().apply(*args)
+                self.comments.clear()
+        with tempfile.TemporaryDirectory() as tmp:
+            remote = Remote()
+            result = complete(Path(tmp) / 'state.sqlite', remote)
+            self.assertEqual(result['stop_reason'], 'report_unconfirmed')
+            self.assertEqual(remote.requests, ['comment'])
+
     def test_owner_edits_checklist_before_close_prevents_close(self):
         class Race(IssueRemote):
             def apply(self, kind, *args):

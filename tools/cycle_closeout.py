@@ -9,10 +9,11 @@ class CloseoutConflict(ValueError):
 
 
 class IssueCloseout:
-    def __init__(self, goal, evidence, remote, authorize):
+    def __init__(self, goal, evidence, remote, authorize, *, owner):
         self.goal = json.loads(canonical(goal))
         self.evidence = json.loads(canonical(evidence))
         self.remote, self.authorize = remote, authorize
+        self.owner = owner
         self.binding = fingerprint(['comment-report-v1', goal, evidence])
 
     def finish(self, recovery, run, progress):
@@ -48,8 +49,9 @@ class IssueCloseout:
                 return stop('criteria_evidence_incomplete')
         checked = [c for c in criteria if self.evidence[c]['met']]
         remaining = {c: self.evidence[c]['remainder'] for c in criteria if c not in checked}
+        marker = f"<!-- setupai:report {fingerprint([run, self.binding, sha])} -->"
         summary = '\n'.join([f"[PR #{expected['pr']}](https://github.com/{expected['repository']}/pull/{expected['pr']}); merge {sha}",
-            f"<!-- setupai:report {fingerprint([run, self.binding, sha])} -->",
+            marker,
             *[f"- [{'x' if c in checked else ' '}] {c}: " + ', '.join(self.evidence[c]['urls'])
               + (f"; remains: {remaining[c]}" if c in remaining else '') for c in criteria],
             'CI: ' + ', '.join(r['html_url'] for r in progress['main_ci']['runs'])])
@@ -57,6 +59,17 @@ class IssueCloseout:
             summary=summary, merge_commit=sha), receipts=state.get('receipts', {}))
         progress['closeout'] = state
         save(next_action='write_closeout', stop_reason=None)
+
+        def check_report():
+            matches = [r for r in self.remote.report_comments(self.goal) if marker in r['body']]
+            if len(matches) != 1:
+                raise CloseoutConflict('report_unconfirmed')
+            row = matches[0]
+            if (type(row['id']) is not int or row['id'] <= 0
+                    or type(row['user']['id']) is not int or row['user']['id'] != self.owner
+                    or row['body'] != summary or state.get('comment_id', row['id']) != row['id']):
+                raise CloseoutConflict('report_unconfirmed')
+            state['comment_id'] = row['id']
 
         def observe():
             current = self.remote.read(self.goal)
@@ -91,6 +104,8 @@ class IssueCloseout:
                         return stop('conditional_write_unavailable')
                     if current['state'] != 'open':
                         return stop('issue_state_changed')
+                    if kind == 'close':
+                        check_report()
                     if not recovery.reserve_effect(operation, binding):
                         return stop('closeout_unconfirmed')
                     guard = {k: current[k] for k in ('repository', 'issue_number', 'version',
@@ -102,6 +117,7 @@ class IssueCloseout:
                     receipt = self.remote.find(operation)
                 if not isinstance(receipt, dict) or receipt.get('binding') != binding:
                     return stop('closeout_unconfirmed')
+                check_report()
                 state['receipts'][kind] = receipt
                 save()
             current = observe()

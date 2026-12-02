@@ -83,7 +83,7 @@ def worker(root, phase):
         return dict(total_count=1, workflow_runs=[row]) if '?' in path else row
 
     ci = MainCI('fixture/orbita', {10: '.github/workflows/ci.yml'}, request)
-    closeout = IssueCloseout(GOAL, EVIDENCE, IssueRemote(root / 'issue.sqlite'), lambda: True)
+    closeout = IssueCloseout(GOAL, EVIDENCE, IssueRemote(root / 'issue.sqlite'), lambda: True, owner=123)
     next_work = NextWork(lambda: dict(status='selected', repo='fixture/orbita', number=2),
                          receiver, lambda: True)
     result = finish_cycle(recovery, 'run', EXPECTED, remote, lambda _: True, [CANDIDATE],

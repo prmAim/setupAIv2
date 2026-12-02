@@ -42,6 +42,11 @@ class ProfileCycle:
             state.update(changes)
             return self.recovery.progress(key, state)
 
+        def wait_for_owner(repo, number, comment_id):
+            return save(next_action='wait_human', stop_reason='foreign_issue_comment',
+                        approvals=None, owner_notice=dict(comment_id=comment_id,
+                        url=f'https://github.com/{repo}/issues/{number}#issuecomment-{comment_id}'))
+
         if self.project.candidate_runner is not True:
             return save(next_action='stop', stop_reason='candidate_runner_unavailable')
         from tools.claim_issue import ForeignComment, resume_or_claim, verify_owned_claim
@@ -100,6 +105,8 @@ class ProfileCycle:
                     expected_number=task['issue_number'] if task else None)
                 if claim['status'] == 'no_work':
                     return save(next_action='no_work', stop_reason='queue_empty')
+                if claim['status'] == 'foreign_comment':
+                    return wait_for_owner(claim['repo'], claim['number'], claim['comment_id'])
                 if claim['status'] not in ('claimed', 'verified_only'):
                     reason = 'next_task_changed' if claim.get('reason') == 'next_task_changed' else 'claim_unconfirmed'
                     return save(next_action='stop', stop_reason=reason, claim_result=claim)
@@ -113,11 +120,7 @@ class ProfileCycle:
                 try:
                     verify_owned_claim(claim, self.github)
                 except ForeignComment as error:
-                    notice = dict(comment_id=error.comment_id, url=(
-                        f"https://github.com/{claim['repo']}/issues/{claim['number']}"
-                        f"#issuecomment-{error.comment_id}"))
-                    save(next_action='wait_human', stop_reason='foreign_issue_comment',
-                         owner_notice=notice, approvals=None)
+                    wait_for_owner(claim['repo'], claim['number'], error.comment_id)
                     raise PermissionError('owner_decision_required') from None
                 if (self.policy != binding['policy'] or self.profile != binding['profile']
                         or self.revision != binding['revision']
@@ -128,6 +131,10 @@ class ProfileCycle:
                 return True
 
             stage = 'engineering'
+            try:
+                verify_owned_claim(claim, self.github)
+            except ForeignComment as error:
+                return wait_for_owner(claim['repo'], claim['number'], error.comment_id)
             goal = json.loads(canonical(project.goal(claim)))
             if (goal['repository'] != claim['repo'] or goal['issue_number'] != claim['number']
                     or state.get('goal', goal) != goal):
@@ -231,7 +238,9 @@ class ProfileCycle:
             class Closeout:
                 def finish(self, recovery, identity, progress):
                     closeout = IssueCloseout(goal, project.evidence(progress['merge_commit']),
-                        project.issue_remote, lambda: authorize('closeout'))
+                        project.issue_remote, lambda: authorize('closeout') and
+                        project.ci.observe(progress['merge_commit'], expected['base']) == progress['main_ci'],
+                        owner=controller.owner)
                     return closeout.finish(recovery, identity, progress)
 
             next_work = NextWork(lambda: select([controller.name], {controller.name: controller.profile},

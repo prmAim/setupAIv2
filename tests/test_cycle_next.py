@@ -109,7 +109,7 @@ class NextWorkTests(unittest.TestCase):
                     outcomes.append(finish_cycle(Recovery(path), task['run_id'], expected, Merged(), lambda _: True, [],
                         budget=1, now=10, ci=MainCI('fixture/orbita', {10: '.github/workflows/ci.yml'},
                             Transport([workflow(head_sha='f' * 40)])),
-                        closeout=IssueCloseout(goal, evidence, second, lambda: True),
+                        closeout=IssueCloseout(goal, evidence, second, lambda: True, owner=123),
                         next_work=NextWork(selector, self, lambda: True)))
             receiver = Executor()
             work = NextWork(selector, receiver, lambda: True)

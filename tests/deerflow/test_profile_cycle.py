@@ -113,13 +113,18 @@ class Remote:
     def find(self, operation):
         return self.receipts.get(operation)
 
+    def report_comments(self, goal):
+        return list(self.comments)
+
     def apply(self, kind, operation, binding, expected, payload):
         assert all(self.issue[k] == v for k, v in expected.items())
         assert operation not in self.receipts
-        if kind == 'criteria':
-            self.issue['checked'] = payload['mark_checked']
+        if kind == 'comment':
+            self.comments.append(dict(id=55, user=dict(id=123), body=payload['body']))
         elif kind == 'close':
             self.issue.update(state='closed', state_reason='completed')
+        else:
+            raise AssertionError(kind)
         self.issue['version'] += 1
         self.receipts[operation] = dict(binding=binding, url=self.issue['url'], version=self.issue['version'])
         self.effects.append(kind)

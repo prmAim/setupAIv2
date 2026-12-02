@@ -82,6 +82,9 @@ class QueueRemote:
         return next((receipt for remote in self.remotes.values()
                      if (receipt := remote.find(operation)) is not None), None)
 
+    def report_comments(self, goal):
+        return self.remotes[goal['issue_number']].report_comments(goal)
+
     def apply(self, kind, operation, binding, expected, payload):
         remote = self.remotes[expected['issue_number']]
         remote.issue['main_sha'] = self.current_main()
