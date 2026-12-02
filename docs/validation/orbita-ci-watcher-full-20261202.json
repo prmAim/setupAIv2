@@ -1,0 +1,831 @@
+{
+  "base_commit": "59d4190d342a4d72dd58bb6f491ca248ffdf3ff0",
+  "base_tree": "050488877f665c69f6f7203ca1ab82fb2c72047d",
+  "paths_sha256": {
+    "tools/watch_ci.py": "c2a26eee2664e4a679f518d114c8ff90a7285bbcc81696ed0a17bf26bc8a6610",
+    "tests/test_verification_tools.py": "ee3e6b16309188d34bed6770f958e7c86f55fa1c3e698bc62e5312aa9b8d7cda"
+  },
+  "evidence": {
+    "regression": {
+      "stages": [
+        {
+          "command": [
+            "python3",
+            "-B",
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            "tests",
+            "-p",
+            "test_verification_tools.py"
+          ],
+          "directory": ".",
+          "exit": 0,
+          "diagnostic": "",
+          "test_reports": [],
+          "missing_classes": []
+        }
+      ],
+      "tracked_inputs_unchanged": true,
+      "status": "passed",
+      "tree": "6ffc0803ef6c850cb04cdfd6d8c43af99f629ec8",
+      "image": "sha256:4b2db988d264fe94d812ab5ecc67e49b66b382fc7a3266dbc05aa606e5738fb3",
+      "container": "c5d5acbfc581e77fb5d526a85568436c087a3e477cb6c922531296df3c49f9bb",
+      "network": "none",
+      "live_acceptance": false
+    },
+    "build": {
+      "stages": [
+        {
+          "command": [
+            "python3",
+            "-B",
+            "tools/check_demo_schema.py"
+          ],
+          "directory": ".",
+          "exit": 0,
+          "diagnostic": "",
+          "test_reports": [],
+          "missing_classes": []
+        },
+        {
+          "command": [
+            "python3",
+            "-B",
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            "tests",
+            "-p",
+            "test_dev_checks.py"
+          ],
+          "directory": ".",
+          "exit": 0,
+          "diagnostic": "",
+          "test_reports": [],
+          "missing_classes": []
+        },
+        {
+          "command": [
+            "npm",
+            "ci",
+            "--offline",
+            "--ignore-scripts"
+          ],
+          "directory": "frontend",
+          "exit": 0,
+          "diagnostic": "",
+          "test_reports": [],
+          "missing_classes": []
+        },
+        {
+          "command": [
+            "npm",
+            "run",
+            "typecheck"
+          ],
+          "directory": "frontend",
+          "exit": 0,
+          "diagnostic": "",
+          "test_reports": [],
+          "missing_classes": []
+        },
+        {
+          "command": [
+            "npm",
+            "run",
+            "build"
+          ],
+          "directory": "frontend",
+          "exit": 0,
+          "diagnostic": "",
+          "test_reports": [],
+          "missing_classes": []
+        },
+        {
+          "command": [
+            "sh",
+            "mvnw",
+            "--offline",
+            "--batch-mode",
+            "--no-transfer-progress",
+            "-Dmaven.repo.local=/tmp/.m2/repository",
+            "-Duser.home=/tmp",
+            "-Dtest=ArchitectureTest,ArchitectureGuardTest,RepositoryBoundaryTest,DomainRulesBoundaryTest,HttpDtoContractTest",
+            "spotless:check",
+            "test"
+          ],
+          "directory": "backend",
+          "exit": 0,
+          "diagnostic": "",
+          "test_reports": [
+            {
+              "name": "TEST-ru.orbita.account.RepositoryBoundaryTest.xml",
+              "kind": "surefire-reports",
+              "tests": 45,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.architecture.ArchitectureGuardTest.xml",
+              "kind": "surefire-reports",
+              "tests": 21,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.architecture.ArchitectureTest.xml",
+              "kind": "surefire-reports",
+              "tests": 1,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.DomainRulesBoundaryTest.xml",
+              "kind": "surefire-reports",
+              "tests": 8,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.web.HttpDtoContractTest.xml",
+              "kind": "surefire-reports",
+              "tests": 20,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            }
+          ],
+          "missing_classes": []
+        }
+      ],
+      "tracked_inputs_unchanged": true,
+      "status": "passed",
+      "tree": "6ffc0803ef6c850cb04cdfd6d8c43af99f629ec8",
+      "image": "sha256:4b2db988d264fe94d812ab5ecc67e49b66b382fc7a3266dbc05aa606e5738fb3",
+      "container": "cc9dd28903d9da36c8c011af88b1b1c284044fc96d1344d4c813fc05c376a6c7",
+      "network": "none",
+      "live_acceptance": false
+    },
+    "full": {
+      "stages": [
+        {
+          "command": [
+            "python3",
+            "-B",
+            "tools/check_demo_schema.py"
+          ],
+          "directory": ".",
+          "exit": 0,
+          "diagnostic": "",
+          "test_reports": [],
+          "missing_classes": []
+        },
+        {
+          "command": [
+            "python3",
+            "-B",
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            "tests",
+            "-p",
+            "test_dev_checks.py"
+          ],
+          "directory": ".",
+          "exit": 0,
+          "diagnostic": "",
+          "test_reports": [],
+          "missing_classes": []
+        },
+        {
+          "command": [
+            "npm",
+            "ci",
+            "--offline",
+            "--ignore-scripts"
+          ],
+          "directory": "frontend",
+          "exit": 0,
+          "diagnostic": "",
+          "test_reports": [],
+          "missing_classes": []
+        },
+        {
+          "command": [
+            "npm",
+            "run",
+            "typecheck"
+          ],
+          "directory": "frontend",
+          "exit": 0,
+          "diagnostic": "",
+          "test_reports": [],
+          "missing_classes": []
+        },
+        {
+          "command": [
+            "npm",
+            "run",
+            "build"
+          ],
+          "directory": "frontend",
+          "exit": 0,
+          "diagnostic": "",
+          "test_reports": [],
+          "missing_classes": []
+        },
+        {
+          "command": [
+            "sh",
+            "mvnw",
+            "--offline",
+            "--batch-mode",
+            "--no-transfer-progress",
+            "-Dmaven.repo.local=/tmp/.m2/repository",
+            "-Duser.home=/tmp",
+            "-Dtest=ArchitectureTest,ArchitectureGuardTest,RepositoryBoundaryTest,DomainRulesBoundaryTest,HttpDtoContractTest",
+            "spotless:check",
+            "test"
+          ],
+          "directory": "backend",
+          "exit": 0,
+          "diagnostic": "",
+          "test_reports": [
+            {
+              "name": "TEST-ru.orbita.account.RepositoryBoundaryTest.xml",
+              "kind": "surefire-reports",
+              "tests": 45,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.architecture.ArchitectureGuardTest.xml",
+              "kind": "surefire-reports",
+              "tests": 21,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.architecture.ArchitectureTest.xml",
+              "kind": "surefire-reports",
+              "tests": 1,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.DomainRulesBoundaryTest.xml",
+              "kind": "surefire-reports",
+              "tests": 8,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.web.HttpDtoContractTest.xml",
+              "kind": "surefire-reports",
+              "tests": 20,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            }
+          ],
+          "missing_classes": []
+        },
+        {
+          "command": [
+            "sh",
+            "mvnw",
+            "--offline",
+            "--batch-mode",
+            "--no-transfer-progress",
+            "-Dmaven.repo.local=/tmp/.m2/repository",
+            "-Duser.home=/tmp",
+            "spotless:check",
+            "verify"
+          ],
+          "directory": "backend",
+          "exit": 0,
+          "diagnostic": "",
+          "test_reports": [
+            {
+              "name": "TEST-ru.orbita.account.RepositoryBoundaryTest.xml",
+              "kind": "surefire-reports",
+              "tests": 45,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.architecture.ArchitectureGuardTest.xml",
+              "kind": "surefire-reports",
+              "tests": 21,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.architecture.ArchitectureTest.xml",
+              "kind": "surefire-reports",
+              "tests": 1,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.broker.AccountReadTest.xml",
+              "kind": "surefire-reports",
+              "tests": 9,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.broker.BrokerQualificationBindingTest.xml",
+              "kind": "surefire-reports",
+              "tests": 21,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.broker.BuyResourceRejectionClassifierTest.xml",
+              "kind": "surefire-reports",
+              "tests": 67,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.broker.BuyResourceRejectionTlsTest.xml",
+              "kind": "surefire-reports",
+              "tests": 4,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.broker.MirrorOrderFeedTlsTest.xml",
+              "kind": "surefire-reports",
+              "tests": 5,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.broker.OrderSdkEvidenceTest.xml",
+              "kind": "surefire-reports",
+              "tests": 4,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.broker.OrderSdkTlsTest.xml",
+              "kind": "surefire-reports",
+              "tests": 23,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.broker.TInvestBrokerGatewayTest.xml",
+              "kind": "surefire-reports",
+              "tests": 34,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.broker.WholeChainBrokerSimulatorTest.xml",
+              "kind": "surefire-reports",
+              "tests": 5,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.notifications.HttpTelegramTransportTest.xml",
+              "kind": "surefire-reports",
+              "tests": 2,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.control.AlgorithmVersionTest.xml",
+              "kind": "surefire-reports",
+              "tests": 55,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.control.CapitalEvidenceRulesTest.xml",
+              "kind": "surefire-reports",
+              "tests": 3,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.control.ControlDomainTest.xml",
+              "kind": "surefire-reports",
+              "tests": 2,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.AliasDomainTest.xml",
+              "kind": "surefire-reports",
+              "tests": 1,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.CopyCalculationTest.xml",
+              "kind": "surefire-reports",
+              "tests": 5,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.CopyDomainTest.xml",
+              "kind": "surefire-reports",
+              "tests": 3,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.DomainRulesBoundaryTest.xml",
+              "kind": "surefire-reports",
+              "tests": 8,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.ExtractedRulesTest.xml",
+              "kind": "surefire-reports",
+              "tests": 14,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.OrderEvidenceFixturesTest.xml",
+              "kind": "surefire-reports",
+              "tests": 3,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.OrderExecutionRulesTest.xml",
+              "kind": "surefire-reports",
+              "tests": 5,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.PositionRecoveryTest.xml",
+              "kind": "surefire-reports",
+              "tests": 6,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.SourceDomainTest.xml",
+              "kind": "surefire-reports",
+              "tests": 3,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.TradePolicyTest.xml",
+              "kind": "surefire-reports",
+              "tests": 2,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.operations.MigrationJournalFingerprintTest.xml",
+              "kind": "surefire-reports",
+              "tests": 1,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.runtime.ApplicationInitializationTest.xml",
+              "kind": "surefire-reports",
+              "tests": 1,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.time.QualifiedClockEvidenceFileTest.xml",
+              "kind": "surefire-reports",
+              "tests": 6,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.valuation.QualifiedRateFileProviderTest.xml",
+              "kind": "surefire-reports",
+              "tests": 14,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.valuation.RubValuationTest.xml",
+              "kind": "surefire-reports",
+              "tests": 8,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.web.HttpDtoContractTest.xml",
+              "kind": "surefire-reports",
+              "tests": 20,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.account.RepositoryTransactionsIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 6,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.broker.AccountReadIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 13,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.broker.BrokerConnectivityIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 17,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.broker.InterfaceDemoIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 4,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.broker.InterfaceDemoLedgerIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 11,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.control.ControlRepositoryTransactionsIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 7,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.AbandonedCapitalIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 4,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.CopyLifecycleIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 91,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.AccountLocalReadIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 10,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.AliasDomainIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 4,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.BuyResourceRejectionWholeChainIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 9,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.CapitalTimingIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 24,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.CommitRecoveryIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 15,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.CopyDomainIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 4,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.CurrencyPairCopyIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 2,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.FillShadowDomainIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 3,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.ForeignPermitIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 3,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.JournalDomainIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 3,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.MigrationVerificationIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 3,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.OrderEvidenceIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 41,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.OrderEvidenceRestartIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 12,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.ReceiptDomainIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 4,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.SourceDomainIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 4,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.copy.SourceTimestampRestartIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 1,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.operations.BackupLifecycleIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 1,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.operations.InitializationHttpIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 1,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.operations.NotificationDeliveryIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 24,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.operations.OwnerAccessIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 11,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.operations.RestoreStateIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 2,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            },
+            {
+              "name": "TEST-ru.orbita.operations.RestoredInitializationIT.xml",
+              "kind": "failsafe-reports",
+              "tests": 1,
+              "failures": 0,
+              "errors": 0,
+              "skipped": 0
+            }
+          ],
+          "missing_classes": []
+        }
+      ],
+      "tracked_inputs_unchanged": true,
+      "status": "passed",
+      "tree": "6ffc0803ef6c850cb04cdfd6d8c43af99f629ec8",
+      "image": "sha256:4b2db988d264fe94d812ab5ecc67e49b66b382fc7a3266dbc05aa606e5738fb3",
+      "container": "bdebc7f01a84398ac3ddded53d5df6525a20627956d0832a212aab7a6ee1e380",
+      "network": "orbita-it-5070d09617b14baaa7ec8f034fc4cb12",
+      "live_acceptance": false,
+      "missing_it_classes": []
+    }
+  }
+}

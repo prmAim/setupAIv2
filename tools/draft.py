@@ -1,6 +1,6 @@
-'''Single-source draft workflow. All adapter objects are installed by the operator.'''
+'''Journaled draft publication. All adapter objects are installed by the operator.'''
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from contextlib import closing
 from hashlib import sha256
 import json
@@ -8,6 +8,11 @@ import os
 import re
 import stat
 import sqlite3
+
+
+from tools.cycle_recovery import canonical
+from tools.draft_orbita import OrbitaProfile
+from tools.project_gate import tree_id
 
 
 LIMIT = 65536
@@ -78,6 +83,30 @@ class Draft:
     journal: object
     prepared: object = None  # Trusted engineering result: data/evidence/tree/body.
 
+    def with_candidate(self, baseline, files, modes, engineering, *, full_run=None):
+        tree = engineering['tree']
+        runner = engineering['checks'][-1]['evidence']
+        prepared = dict(tree=tree, body=engineering['pr_body'], evidence=runner)
+        if isinstance(self.profile, OrbitaProfile):
+            if full_run is not None:
+                if 'full' in runner and canonical(runner['full']) != canonical(full_run):
+                    raise ValueError('conflicting Orbita integration evidence')
+                runner = runner | dict(full=full_run)
+            data = self.profile.pack(baseline, files, modes, tree)
+            # Check the actual publisher payload, including the Git modes, before any remote action.
+            payload = self.publisher.orbita_tree_payload(data)
+            entries = payload['tree']
+            edits = self.profile.edits(data)
+            if (payload['base_tree'] != self.profile.project_tree or len(entries) != len(edits)
+                    or {row['path'] for row in entries} != edits.keys()
+                    or any(row['type'] != 'blob' or row['mode'] != modes[row['path']] for row in entries)
+                    or tree_id(baseline | {r['path']: r['content'].encode('utf-8') for r in entries}, modes) != tree):
+                raise ValueError('publisher tree differs from runner')
+            prepared.update(data=data, evidence=dict(tree=tree, runs=runner), paths=tuple(baseline))
+        else:
+            prepared['data'] = files[self.profile.source]
+        return replace(self, prepared=prepared)
+
     def recovery_artifacts(self, claim):
         """Read the already journaled candidate and tested evidence for recovery."""
         with closing(sqlite3.connect(self.journal)) as db:
@@ -86,7 +115,13 @@ class Draft:
         if (not candidate or not proof or candidate[0] != self.binding(claim)
                 or proof[0] != candidate[0] or sha256(candidate[1]).hexdigest() != proof[1]):
             raise ValueError('unverified recovery artifacts')
-        return {self.profile.source: candidate[1]}, json.loads(proof[3])
+        evidence = json.loads(proof[3])
+        if isinstance(self.profile, OrbitaProfile):
+            if candidate[1] != self.prepared['data'] or canonical(evidence) != canonical(self.prepared['evidence']):
+                raise ValueError('Orbita candidate or evidence changed')
+        edits = (self.profile.edits(candidate[1]) if isinstance(self.profile, OrbitaProfile)
+                 else {self.profile.source: candidate[1]})
+        return edits, evidence
 
     def binding(self, claim):
         identity = (self.profile, claim['repo'], claim['number'], claim['owner'], claim['claim_id'])
@@ -94,6 +129,35 @@ class Draft:
             identity += (sha256(self.prepared['data']).hexdigest(), self.prepared['tree'],
                          json.dumps(self.prepared['evidence'], sort_keys=True), self.prepared['body'])
         return sha256(repr(identity).encode()).hexdigest()
+
+    def _orbita_admission(self, claim):
+        """Bind the late IT receipt before any effect and restore it on restart."""
+        evidence = self.prepared['evidence']
+        tree, runs = self.prepared['tree'], evidence['runs']
+        if evidence['tree'] != tree:
+            raise ValueError('Orbita evidence tree changed')
+        if 'full' not in runs:
+            if self.journal.is_file():
+                with closing(sqlite3.connect(self.journal)) as db:
+                    exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='orbita_full'").fetchone()
+                    row = db.execute('SELECT binding,receipt FROM orbita_full WHERE run=?',
+                                     (claim['run_id'],)).fetchone() if exists else None
+                if row:
+                    runs = runs | dict(full=json.loads(row[1]))
+                    self.prepared = self.prepared | dict(evidence=evidence | dict(runs=runs))
+                    if self.binding(claim) != row[0]:
+                        raise ValueError('Orbita admission changed')
+        if not self.profile.publication_evidence(runs, tree, self.prepared['paths']):
+            return False
+        binding = self.binding(claim)
+        receipt = json.dumps(runs['full'], sort_keys=True)
+        with closing(sqlite3.connect(self.journal)) as db, db:
+            db.execute('CREATE TABLE IF NOT EXISTS orbita_full (run TEXT PRIMARY KEY, binding TEXT, receipt TEXT)')
+            db.execute('INSERT OR IGNORE INTO orbita_full VALUES (?,?,?)', (claim['run_id'], binding, receipt))
+            if db.execute('SELECT binding,receipt FROM orbita_full WHERE run=?',
+                          (claim['run_id'],)).fetchone() != (binding, receipt):
+                raise ValueError('Orbita admission changed')
+        return True
 
     def own_ref(self, claim):
         if not self.journal.is_file():
@@ -106,15 +170,47 @@ class Draft:
         if row and re.fullmatch('[a-f0-9]{40}', row[0]):
             return claim['repo'], 'setupai/{number}-{run_id}'.format(**claim), row[0]
 
+    @staticmethod
+    def _single_source_evidence(p, evidence, digest, report, proof):
+        fields = {'commands', 'edit_sha256', 'tree', 'baseline', 'protected', 'inspected_image',
+                  'image', 'status', 'container', 'exit', 'duration_ms'}
+        if not isinstance(evidence, dict) or set(evidence) != fields:
+            return report
+        if (evidence['image'] != p.image or evidence['inspected_image'] != p.image
+                or evidence['baseline'] != p.project_tree or evidence['protected'] != dict(p.protected)
+                or evidence['commands'] != list(map(list, p.commands)) or evidence['edit_sha256'] != digest
+                or evidence['tree'] == p.project_tree or not re.fullmatch('[a-f0-9]{40}', evidence['tree'])):
+            return report
+        if (not re.fullmatch('[a-f0-9]{64}', evidence.get('container', ''))
+                or type(evidence.get('exit')) is not int or type(evidence.get('duration_ms')) is not int
+                or evidence['duration_ms'] < 0):
+            return report
+        report.update({k: evidence[k] for k in ('container', 'exit', 'duration_ms')},
+                      changed=[p.source], edit_sha256=digest, gate=p.commands)
+        if not proof and evidence.get('status') == 'failed':
+            return report | dict(status='test_failed')
+        if evidence.get('status') != 'passed' or evidence['exit'] != 0:
+            return report
+        return None
+
     def __call__(self, claim, task, recheck):
         p, remote = self.profile, self.publisher
         report = dict(**claim, base=p.revision, image=p.image, head=None, status='not_run')
         unconfirmed = False
-        if p.repo != claim['repo'] or not p.commands or not p.protected:
+        orbita = isinstance(p, OrbitaProfile)
+        if p.repo != claim['repo'] or (not orbita and (not p.commands or not p.protected)):
             return report
         stage = 'snapshot'
         try:
-            source = p.snapshot(self.directory)
+            if orbita and self.prepared is None:
+                return report
+            if orbita:
+                stage = 'evidence'
+                tree = self.prepared['tree']
+                report.update(changed=list(p.edits(self.prepared['data'])), tree=tree)
+                if not self._orbita_admission(claim):
+                    return report | dict(status='full_checks_required')
+            source = None if orbita else p.snapshot(self.directory)
             report['profile_digest'] = sha256(repr(p).encode()).hexdigest()
             binding = self.binding(claim)
             stage = 'candidate'
@@ -125,13 +221,15 @@ class Draft:
                     if row[0] != binding:
                         return report | dict(status='profile_changed')
                     data = row[1]
+                elif orbita:
+                    data = self.prepared['data']
                 else:
                     edit = ({p.source: self.prepared['data']} if self.prepared is not None
                             else self.propose({p.source: source}, task))
                     if type(edit) is not dict or set(edit) != {p.source}:
                         return report | dict(status='invalid_edit')
                     data = edit[p.source]
-                if type(data) is not bytes or not 0 < len(data) <= LIMIT or data == source:
+                if not orbita and (type(data) is not bytes or not 0 < len(data) <= LIMIT or data == source):
                     return report | dict(status='invalid_edit')
                 if not row:
                     db.execute('INSERT INTO candidate VALUES (?,?,?)', (claim['run_id'], binding, data))
@@ -149,28 +247,14 @@ class Draft:
             evidence = (json.loads(proof[3]) if proof else self.prepared['evidence']
                         if self.prepared is not None else self.gate(p, data))
             if self.prepared is not None and (evidence['tree'] != self.prepared['tree']
+                    or orbita and canonical(evidence) != canonical(self.prepared['evidence'])
                     or data != self.prepared['data'] or not isinstance(self.prepared['body'], str)
                     or not self.prepared['body'].strip()):
                 return report | dict(status='invalid_evidence')
-            fields = {'commands', 'edit_sha256', 'tree', 'baseline', 'protected', 'inspected_image',
-                      'image', 'status', 'container', 'exit', 'duration_ms'}
-            if not isinstance(evidence, dict) or set(evidence) != fields:
-                return report
-            if (evidence['image'] != p.image or evidence['inspected_image'] != p.image
-                    or evidence['baseline'] != p.project_tree or evidence['protected'] != dict(p.protected)
-                    or evidence['commands'] != list(map(list, p.commands)) or evidence['edit_sha256'] != digest
-                    or evidence['tree'] == p.project_tree or not re.fullmatch('[a-f0-9]{40}', evidence['tree'])):
-                return report
-            if (not re.fullmatch('[a-f0-9]{64}', evidence.get('container', ''))
-                    or type(evidence.get('exit')) is not int or type(evidence.get('duration_ms')) is not int
-                    or evidence['duration_ms'] < 0):
-                return report
-            report.update({k: evidence[k] for k in ('container', 'exit', 'duration_ms')},
-                          changed=[p.source], edit_sha256=digest, gate=p.commands or 'exact_stdout')
-            if not proof and evidence.get('status') == 'failed':
-                return report | dict(status='test_failed')
-            if evidence.get('status') != 'passed' or evidence['exit'] != 0:
-                return report
+            if not orbita:
+                invalid = self._single_source_evidence(p, evidence, digest, report, proof)
+                if invalid is not None:
+                    return invalid
             report['status'] = 'not_run'
             stage = 'prepare'
             branch = 'setupai/{number}-{run_id}'.format(**claim)
