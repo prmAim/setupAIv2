@@ -42,7 +42,15 @@ jobs:
       - name: Fetch pinned public build inputs
         run: |
           BASE=$(python3 -c 'import json; print(json.load(open("infra/deerflow/images.json"))["backend"])')
-          docker pull "$BASE"
+          for attempt in 1 2 3 4; do
+            if docker pull "$BASE"; then
+              break
+            fi
+            if [ "$attempt" -eq 4 ]; then
+              exit 1
+            fi
+            sleep "$((15 * attempt))"
+          done
           docker pull --platform linux/amd64 python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89
           curl --fail --location --proto '=https' --tlsv1.2 --output /tmp/codex.tar.gz https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-x86_64-unknown-linux-musl.tar.gz
       - name: Build with verified checksums and network disabled
