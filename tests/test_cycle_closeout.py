@@ -248,6 +248,23 @@ class CloseoutTests(unittest.TestCase):
                 self.assertEqual(complete(path, remote)['next_action'], 'stop')
             self.assertEqual(remote.requests, ['comment', 'close'])
 
+    def test_ambiguous_report_after_lost_response_blocks_close_across_restart(self):
+        class Ambiguous(JournaledRemote):
+            def apply(self, kind, operation, binding, expected, payload):
+                super().apply(kind, operation, binding, expected, payload)
+                self.comments.append(payload['body'])
+                del self.receipts[operation]
+                raise TimeoutError()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'state.sqlite'
+            remote = Ambiguous()
+            self.assertEqual(complete(path, remote)['stop_reason'], 'report_unconfirmed')
+            remote.comments.pop()
+            self.assertEqual(complete(path, remote)['stop_reason'], 'report_unconfirmed')
+            self.assertEqual(remote.requests, ['comment'])
+            self.assertEqual(remote.issue['state'], 'open')
+
     def test_visible_report_reconciles_lost_response_with_saved_intent(self):
         class Lost(IssueRemote):
             def apply(self, kind, operation, *args):
