@@ -57,6 +57,16 @@ class ProfileCycle:
 
         project = self.project
         stage = 'admission'
+        def identity(repo, number):
+            repository = self.github(['--method', 'GET', f'repos/{repo}'])
+            issue = self.github(['--method', 'GET', f'repos/{repo}/issues/{number}'])
+            if (repository['full_name'] != repo or type(repository['id']) is not int
+                    or repository['id'] <= 0 or issue['number'] != number or 'pull_request' in issue
+                    or issue['repository_url'] != f'https://api.github.com/repos/{repo}'
+                    or not isinstance(issue['node_id'], str) or not issue['node_id']):
+                raise Diagnostic('invalid repository or issue identity')
+            return dict(repository_id=repository['id'], issue_node_id=issue['node_id'])
+
         try:
             if task is not None and (not isinstance(task, dict) or task.get('run_id') != run
                     or task.get('repository') != self.profile['repo'] or task.get('ready') is not True
@@ -98,6 +108,7 @@ class ProfileCycle:
                             or task is not None and args[:2] != (task['repository'], task['issue_number'])
                             or not project.authorize('claim', None)):
                         raise PermissionError('claim_not_authorized')
+                    save(issue_identity=identity(args[0], args[1]))
                     return self.post(*args)
                 claim = resume_or_claim(self.name, run, profile=self.profile,
                     github=self.github, post=post, approved_repo=self.profile['repo'],
@@ -114,14 +125,19 @@ class ProfileCycle:
                 save(claim=claim)
             claim = state['claim']
 
-            def authorize(phase):
+            def verify_discussion():
                 if 'owner_notice' in state:
                     raise PermissionError('owner_decision_required')
+                if state.get('issue_identity') != identity(claim['repo'], claim['number']):
+                    raise Diagnostic('issue identity changed or missing')
                 try:
                     verify_owned_claim(claim, self.github)
                 except ForeignComment as error:
                     wait_for_owner(claim['repo'], claim['number'], error.comment_id)
                     raise PermissionError('owner_decision_required') from None
+
+            def authorize(phase):
+                verify_discussion()
                 if (self.policy != binding['policy'] or self.profile != binding['profile']
                         or self.revision != binding['revision']
                         or (getattr(project, 'requirements', None) or {}) != binding['requirements']
@@ -131,10 +147,7 @@ class ProfileCycle:
                 return True
 
             stage = 'engineering'
-            try:
-                verify_owned_claim(claim, self.github)
-            except ForeignComment as error:
-                return wait_for_owner(claim['repo'], claim['number'], error.comment_id)
+            verify_discussion()
             goal = json.loads(canonical(project.goal(claim)))
             if (goal['repository'] != claim['repo'] or goal['issue_number'] != claim['number']
                     or state.get('goal', goal) != goal):

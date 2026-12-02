@@ -27,7 +27,7 @@ class QueueRemote:
 
     def github(self, args):
         path = args[-1]
-        if args[0] == 'graphql':
+        if args[0] == 'graphql' or re.fullmatch(r'repos/[^/]+/[^/]+', path):
             return next(iter(self.remotes.values())).github(args)
         if '/issues?' in path:
             rows = [remote.github(args)[0] for remote in self.remotes.values()]
