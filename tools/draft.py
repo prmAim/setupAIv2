@@ -10,6 +10,7 @@ import stat
 import sqlite3
 
 
+from tools.cycle_recovery import canonical
 from tools.draft_orbita import OrbitaProfile
 from tools.project_gate import tree_id
 
@@ -88,7 +89,7 @@ class Draft:
         prepared = dict(tree=tree, body=engineering['pr_body'], evidence=runner)
         if isinstance(self.profile, OrbitaProfile):
             if full_run is not None:
-                if 'full' in runner and runner['full'] != full_run:
+                if 'full' in runner and canonical(runner['full']) != canonical(full_run):
                     raise ValueError('conflicting Orbita integration evidence')
                 runner = runner | dict(full=full_run)
             data = self.profile.pack(baseline, files, modes, tree)
@@ -116,7 +117,7 @@ class Draft:
             raise ValueError('unverified recovery artifacts')
         evidence = json.loads(proof[3])
         if isinstance(self.profile, OrbitaProfile):
-            if candidate[1] != self.prepared['data'] or evidence != self.prepared['evidence']:
+            if candidate[1] != self.prepared['data'] or canonical(evidence) != canonical(self.prepared['evidence']):
                 raise ValueError('Orbita candidate or evidence changed')
         edits = (self.profile.edits(candidate[1]) if isinstance(self.profile, OrbitaProfile)
                  else {self.profile.source: candidate[1]})
@@ -246,7 +247,7 @@ class Draft:
             evidence = (json.loads(proof[3]) if proof else self.prepared['evidence']
                         if self.prepared is not None else self.gate(p, data))
             if self.prepared is not None and (evidence['tree'] != self.prepared['tree']
-                    or orbita and evidence != self.prepared['evidence']
+                    or orbita and canonical(evidence) != canonical(self.prepared['evidence'])
                     or data != self.prepared['data'] or not isinstance(self.prepared['body'], str)
                     or not self.prepared['body'].strip()):
                 return report | dict(status='invalid_evidence')

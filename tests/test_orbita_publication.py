@@ -116,8 +116,10 @@ class TwoFilePublicationTests(unittest.TestCase):
                 publisher.create_ref.assert_called_once()
                 publisher.create_draft.assert_called_once()
                 self.assertEqual(restored.recovery_artifacts(claim)[0], {p: files[p] for p in PATHS})
+                corrupted = json.loads(json.dumps(restored.prepared['evidence']))
+                corrupted['runs']['full']['stages'][-1]['exit'] = False
                 with closing(sqlite3.connect(draft.journal)) as db, db:
-                    db.execute('UPDATE proof SET evidence=?', (json.dumps(dict(tree=tree)),))
+                    db.execute('UPDATE proof SET evidence=?', (json.dumps(corrupted),))
                 self.assertEqual(resume()(claim, {}, Mock())['status'], 'invalid_evidence')
                 with self.assertRaisesRegex(ValueError, 'evidence changed'):
                     resume().recovery_artifacts(claim)
