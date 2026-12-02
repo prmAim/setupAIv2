@@ -2,7 +2,6 @@
 import json
 import re
 import tempfile
-from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 
@@ -233,9 +232,7 @@ class ProfileCycle:
                 files = dict(project.files())
                 if not self.recovery.validate(run + ':candidate:' + engineering['tree'], goal, files, modes=modes):
                     return save(next_action='stop', stop_reason='candidate_changed', approvals=None)
-                draft = replace(project.draft, prepared=dict(data=files[project.draft.profile.source],
-                    evidence=engineering['checks'][-1]['evidence'], tree=engineering['tree'],
-                    body=engineering['pr_body']))
+                draft = project.draft.with_candidate(baseline, files, modes, engineering)
                 cycle = dict(run_id=run, repository=claim['repo'], issue_number=claim['number'],
                              goal_digest=fingerprint(goal))
                 result = publish_cycle(cycle, self.recovery, draft, claim, goal, publication_authorize)

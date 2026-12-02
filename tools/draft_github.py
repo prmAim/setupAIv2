@@ -9,6 +9,7 @@ import tempfile
 from urllib.parse import urlencode
 
 from .draft import AdapterFailure
+from .draft_orbita import OrbitaProfile
 
 
 class GitHubDrafts:
@@ -59,27 +60,31 @@ class GitHubDrafts:
             raise ValueError('outside commit scope')
         return self._request('git/commits/' + sha)
 
+    def orbita_tree_payload(self, data):
+        if not isinstance(self.profile, OrbitaProfile):
+            raise ValueError('unapproved publication profile')
+        edits = self.profile.edits(data)
+        return dict(base_tree=self.profile.project_tree, tree=[
+            dict(path=path, mode='100644', type='blob', content=value.decode('utf-8'))
+            for path, value in edits.items()])
+
     def prepare(self, claim, p, data, *, tested_tree):
         if p != self.profile or claim['repo'] != p.repo:
             raise ValueError('unapproved profile')
-        original = p.snapshot(self.directory)
         parent = self.commit(p.repo, p.revision)
         if parent['sha'] != p.revision:
             raise ValueError('base changed')
         tree = parent['tree']['sha']
-        if not p.protected or p.project_tree != tree:
+        if p.project_tree != tree:
             raise ValueError('tested project is not the complete base tree')
         if not re.fullmatch('[0-9a-f]{40}', tree):
             raise ValueError('invalid tree')
-        listing = self._request('git/trees/' + tree)
-        rows = [e for e in listing['tree'] if e['path'] == p.source]
-        if (listing['truncated'] is not False or listing['sha'] != tree or len(rows) != 1
-                or rows[0]['type'] != 'blob' or rows[0]['mode'] != '100644'
-                or rows[0]['sha'] != sha1(b'blob %d\0' % len(original) + original).hexdigest()):
-            raise ValueError('source is not the approved base blob')
-        new = self._request('git/trees', dict(base_tree=tree, tree=[dict(path=p.source, mode='100644',
-                                 type='blob', content=data.decode('utf-8'))]))['sha']
-        if not re.fullmatch('[a-f0-9]{40}', new) or (p.project_tree and new != tested_tree):
+        if isinstance(p, OrbitaProfile):
+            payload = self.orbita_tree_payload(data)
+        else:
+            payload = self._single_source_tree(p, data, tree)
+        new = self._request('git/trees', payload)['sha']
+        if new != tested_tree or not re.fullmatch('[a-f0-9]{40}', new):
             raise ValueError('unknown tree')
         actor = dict(name='SetupAI', email='setupai@users.noreply.github.com', date=parent['committer']['date'])
         commit = self._request('git/commits', dict(message='Draft run ' + claim['run_id'], parents=[p.revision],
@@ -87,6 +92,18 @@ class GitHubDrafts:
         if commit['tree']['sha'] != new or [r['sha'] for r in commit['parents']] != [p.revision]:
             raise ValueError('unexpected commit')
         return commit['sha']
+
+    def _single_source_tree(self, p, data, tree):
+        if not p.protected:
+            raise ValueError('missing protected inputs')
+        original = p.snapshot(self.directory)
+        listing = self._request('git/trees/' + tree)
+        rows = [e for e in listing['tree'] if e['path'] == p.source]
+        if (listing['truncated'] is not False or listing['sha'] != tree or len(rows) != 1
+                or rows[0]['type'] != 'blob' or rows[0]['mode'] != '100644'
+                or rows[0]['sha'] != sha1(b'blob %d\0' % len(original) + original).hexdigest()):
+            raise ValueError('source is not the approved base blob')
+        return dict(base_tree=tree, tree=[dict(path=p.source, mode='100644', type='blob', content=data.decode('utf-8'))])
 
     def create_ref(self, repo, branch, sha):
         self._scope(repo, branch)
