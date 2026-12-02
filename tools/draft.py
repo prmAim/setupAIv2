@@ -82,11 +82,15 @@ class Draft:
     journal: object
     prepared: object = None  # Trusted engineering result: data/evidence/tree/body.
 
-    def with_candidate(self, baseline, files, modes, engineering):
+    def with_candidate(self, baseline, files, modes, engineering, *, full_run=None):
         tree = engineering['tree']
         runner = engineering['checks'][-1]['evidence']
         prepared = dict(tree=tree, body=engineering['pr_body'], evidence=runner)
         if isinstance(self.profile, OrbitaProfile):
+            if full_run is not None:
+                if 'full' in runner and runner['full'] != full_run:
+                    raise ValueError('conflicting Orbita integration evidence')
+                runner = runner | dict(full=full_run)
             data = self.profile.pack(baseline, files, modes, tree)
             # Check the actual publisher payload, including the Git modes, before any remote action.
             payload = self.publisher.orbita_tree_payload(data)
@@ -110,9 +114,13 @@ class Draft:
         if (not candidate or not proof or candidate[0] != self.binding(claim)
                 or proof[0] != candidate[0] or sha256(candidate[1]).hexdigest() != proof[1]):
             raise ValueError('unverified recovery artifacts')
+        evidence = json.loads(proof[3])
+        if isinstance(self.profile, OrbitaProfile):
+            if candidate[1] != self.prepared['data'] or evidence != self.prepared['evidence']:
+                raise ValueError('Orbita candidate or evidence changed')
         edits = (self.profile.edits(candidate[1]) if isinstance(self.profile, OrbitaProfile)
                  else {self.profile.source: candidate[1]})
-        return edits, json.loads(proof[3])
+        return edits, evidence
 
     def binding(self, claim):
         identity = (self.profile, claim['repo'], claim['number'], claim['owner'], claim['claim_id'])
@@ -148,7 +156,7 @@ class Draft:
                 or evidence['duration_ms'] < 0):
             return report
         report.update({k: evidence[k] for k in ('container', 'exit', 'duration_ms')},
-                      changed=[p.source], edit_sha256=digest, gate=p.commands or 'exact_stdout')
+                      changed=[p.source], edit_sha256=digest, gate=p.commands)
         if not proof and evidence.get('status') == 'failed':
             return report | dict(status='test_failed')
         if evidence.get('status') != 'passed' or evidence['exit'] != 0:
@@ -188,7 +196,6 @@ class Draft:
                     data = row[1]
                 elif orbita:
                     data = self.prepared['data']
-                    p.edits(data)
                 else:
                     edit = ({p.source: self.prepared['data']} if self.prepared is not None
                             else self.propose({p.source: source}, task))
@@ -213,6 +220,7 @@ class Draft:
             evidence = (json.loads(proof[3]) if proof else self.prepared['evidence']
                         if self.prepared is not None else self.gate(p, data))
             if self.prepared is not None and (evidence['tree'] != self.prepared['tree']
+                    or orbita and evidence != self.prepared['evidence']
                     or data != self.prepared['data'] or not isinstance(self.prepared['body'], str)
                     or not self.prepared['body'].strip()):
                 return report | dict(status='invalid_evidence')

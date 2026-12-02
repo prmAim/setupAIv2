@@ -105,6 +105,30 @@ print(json.dumps(dict(stages=results,tracked_inputs_unchanged=unchanged,status='
 '''
 
 
+def verify_stage(stage, directory, command):
+    reports = stage['test_reports']
+    if (stage['directory'] != directory or stage['command'] != list(command)
+            or type(stage['exit']) is not int or stage['exit'] != 0 or stage['missing_classes'] != []):
+        raise ValueError('gate stage mismatch')
+    if directory != 'backend':
+        return
+    if (not isinstance(reports, list) or any(not isinstance(r, dict)
+            or not isinstance(r.get('name'), str) for r in reports)):
+        raise ValueError('invalid Maven test reports')
+    families = {'surefire-reports', 'failsafe-reports'} if command[-1] == 'verify' else {'surefire-reports'}
+    if {r['kind'] for r in reports} != families:
+        raise ValueError('missing Maven reports')
+    for record in reports:
+        if (not all(type(record[k]) is int for k in ('tests', 'errors', 'failures', 'skipped'))
+                or record['tests'] <= 0 or any(record[k] for k in ('errors', 'failures', 'skipped'))):
+            raise ValueError('Maven tests did not pass')
+    classes = {r['name'].removeprefix('TEST-').removesuffix('.xml').rsplit('.', 1)[-1]
+               for r in reports if r['kind'] == 'surefire-reports'}
+    for arg in command:
+        if arg.startswith('-Dtest=') and not set(arg[7:].split(',')) <= classes:
+            raise ValueError('missing required architecture tests')
+
+
 def export_tree(repository, revision):
     def git(*args):
         return subprocess.run(['git', '-C', str(repository), *args], capture_output=True,

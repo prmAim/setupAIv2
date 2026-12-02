@@ -4,7 +4,7 @@ import json
 import re
 
 from tools.cycle_recovery import validate_files
-from tools.orbita_runner import COMMANDS, IT_RUNNER_IMAGE, reviewed_it_run
+from tools.orbita_runner import COMMANDS, IT_RUNNER_IMAGE, reviewed_it_run, verify_stage
 from tools.project_gate import tree_id
 
 PATHS = ('tools/watch_ci.py', 'tests/test_verification_tools.py')
@@ -55,9 +55,7 @@ class OrbitaProfile:
                 or not isinstance(stages, list) or len(stages) != len(commands)):
             raise ValueError('invalid Orbita runner evidence')
         for stage, (directory, argv) in zip(stages, commands):
-            if (stage['directory'] != directory or stage['command'] != list(argv)
-                    or type(stage['exit']) is not int or stage['exit'] != 0):
-                raise ValueError('Orbita runner command mismatch')
+            verify_stage(stage, directory, argv)
 
     def publication_evidence(self, evidence, tree, files):
         self.check_run(evidence['regression'], REGRESSION, tree)

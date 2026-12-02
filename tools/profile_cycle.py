@@ -232,7 +232,8 @@ class ProfileCycle:
                 files = dict(project.files())
                 if not self.recovery.validate(run + ':candidate:' + engineering['tree'], goal, files, modes=modes):
                     return save(next_action='stop', stop_reason='candidate_changed', approvals=None)
-                draft = project.draft.with_candidate(baseline, files, modes, engineering)
+                draft = project.draft.with_candidate(baseline, files, modes, engineering,
+                    full_run=getattr(project, 'full_runner_evidence', None))
                 cycle = dict(run_id=run, repository=claim['repo'], issue_number=claim['number'],
                              goal_digest=fingerprint(goal))
                 result = publish_cycle(cycle, self.recovery, draft, claim, goal, publication_authorize)

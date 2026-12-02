@@ -43,19 +43,25 @@ class TwoFilePublicationTests(unittest.TestCase):
     def test_runner_proof_gates_publication_before_any_remote_request(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory
-        from unittest.mock import Mock
+        from unittest.mock import Mock, patch
+        import sqlite3
+        from contextlib import closing
         from tools.draft import Draft
         from tools.draft_orbita import OrbitaProfile, PATHS, REGRESSION
         from tools.orbita_runner import COMMANDS
-        base = dict.fromkeys(PATHS, b'old')
-        files = dict.fromkeys(PATHS, b'new')
-        modes = dict.fromkeys(PATHS, '100644')
+        base = dict.fromkeys(PATHS, b'old') | {'backend/src/test/java/p/PilotIT.java': b'class PilotIT {}'}
+        files = base | dict.fromkeys(PATHS, b'new')
+        modes = dict.fromkeys(base, '100644')
         tree = tree_id(files, modes)
         profile = OrbitaProfile('a' * 40, tree_id(base, modes))
         def evidence(commands):
             return dict(status='passed', tree=tree, image=profile.image, container='f' * 64,
                         tracked_inputs_unchanged=True, network='none',
-                        stages=[dict(directory=d, command=list(argv), exit=0) for d, argv in commands])
+                        stages=[dict(directory=d, command=list(argv), exit=0, missing_classes=[],
+                            test_reports=[dict(kind='surefire-reports', name='TEST-'+name+'.xml', tests=1,
+                                               failures=0, errors=0, skipped=0)
+                                          for arg in argv if arg.startswith('-Dtest=') for name in arg[7:].split(',')])
+                                for d, argv in commands])
         with TemporaryDirectory() as tmp:
             publisher = GitHubDrafts(profile, None, None)
             publisher._request = Mock(side_effect=AssertionError('unexpected GitHub call'))
@@ -70,3 +76,40 @@ class TwoFilePublicationTests(unittest.TestCase):
             self.assertNotEqual(invoke()['status'], 'full_checks_required')
             self.assertFalse(draft.journal.exists())
             publisher._request.assert_not_called()
+
+            runs['regression']['tree'] = tree
+            full = evidence(COMMANDS)
+            full['network'] = 'orbita-it-' + 'a' * 32
+            full['stages'][-1]['test_reports'] = [
+                dict(kind='surefire-reports', name='TEST-p.Unit.xml', tests=1, failures=0, errors=0, skipped=0),
+                dict(kind='failsafe-reports', name='TEST-p.PilotIT.xml', tests=1, failures=0, errors=0, skipped=0)]
+            # The allowlist is synthetic for this positive publication fixture only.
+            with patch('tools.draft_orbita.reviewed_it_run', return_value=True):
+                full['stages'][-1]['test_reports'][1]['failures'] = 1
+                prepared = draft.with_candidate(base, files, modes, engineering, full_run=full)
+                self.assertEqual(prepared(claim, {}, Mock())['status'], 'validation_failed')
+                publisher._request.assert_not_called()
+                full['stages'][-1]['test_reports'][1]['failures'] = 0
+                head = '2' * 40
+                refs, prs = {}, []
+                publisher.ref = lambda repo, branch: profile.revision if branch == 'main' else refs.get(branch)
+                publisher.prepare = Mock(return_value=head)
+                publisher.commit = Mock(return_value=dict(sha=head, tree=dict(sha=tree), parents=[dict(sha=profile.revision)]))
+                publisher.drafts = lambda repo, branch: list(prs)
+                publisher.create_ref = Mock(side_effect=lambda repo, branch, sha: refs.update({branch: sha}))
+                def create_pr(repo, branch, base, number, body):
+                    prs.append(dict(repo=repo, base_repo=repo, branch=branch, base=base, head=head,
+                                    number=12, draft=True, state='open', body=body))
+                publisher.create_draft = Mock(side_effect=create_pr)
+                def resume():
+                    return draft.with_candidate(base, files, modes, engineering, full_run=full)
+                for _ in range(2):
+                    self.assertEqual(resume()(claim, {}, Mock())['status'], 'draft')
+                publisher.create_ref.assert_called_once()
+                publisher.create_draft.assert_called_once()
+                self.assertEqual(resume().recovery_artifacts(claim)[0], {p: files[p] for p in PATHS})
+                with closing(sqlite3.connect(draft.journal)) as db, db:
+                    db.execute('UPDATE proof SET evidence=?', (json.dumps(dict(tree=tree)),))
+                self.assertEqual(resume()(claim, {}, Mock())['status'], 'invalid_evidence')
+                with self.assertRaisesRegex(ValueError, 'evidence changed'):
+                    resume().recovery_artifacts(claim)

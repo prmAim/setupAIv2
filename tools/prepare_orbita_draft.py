@@ -7,31 +7,10 @@ from pathlib import Path
 import subprocess
 
 from tools.draft import verify_prepared_commit
-from tools.orbita_runner import COMMANDS, IT_BASELINE_TREE, IT_RUNNER_IMAGE, REVIEWED_IT_TREES
+from tools.orbita_runner import COMMANDS, IT_BASELINE_TREE, IT_RUNNER_IMAGE, REVIEWED_IT_TREES, verify_stage
 from tools.verify_orbita_postgres import check_it_coverage
 
 REVIEWED_BASE = '81414767b80be77444675872aba1c34892d69b93'
-
-
-def verify_stage(stage, directory, command):
-    reports = stage['test_reports']
-    if (stage['directory'] != directory or stage['command'] != list(command)
-            or type(stage['exit']) is not int or stage['exit'] != 0 or stage['missing_classes'] != []):
-        raise ValueError('gate stage mismatch')
-    if directory != 'backend':
-        return
-    families = {'surefire-reports', 'failsafe-reports'} if command[-1] == 'verify' else {'surefire-reports'}
-    if {r['kind'] for r in reports} != families:
-        raise ValueError('missing Maven reports')
-    for record in reports:
-        if (not all(type(record[k]) is int for k in ('tests', 'errors', 'failures', 'skipped'))
-                or record['tests'] <= 0 or any(record[k] for k in ('errors', 'failures', 'skipped'))):
-            raise ValueError('Maven tests did not pass')
-    classes = {r['name'].removeprefix('TEST-').removesuffix('.xml').rsplit('.', 1)[-1]
-               for r in reports if r['kind'] == 'surefire-reports'}
-    for arg in command:
-        if arg.startswith('-Dtest=') and not set(arg[7:].split(',')) <= classes:
-            raise ValueError('missing required architecture tests')
 
 
 def prepare(repository, base, evidence_bytes):
