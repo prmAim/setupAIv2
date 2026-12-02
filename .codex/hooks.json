@@ -1,0 +1,41 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "command": "C:\\Git\\setupAIv2\\.venv\\Scripts\\python.exe -X utf8 C:\\Git\\setupAIv2\\tools\\codex_langfuse_hook.py",
+            "statusMessage": "Tracing setupAIv2 project chat in local Langfuse",
+            "type": "command",
+            "timeout": 12
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "command": "C:\\Git\\setupAIv2\\.venv\\Scripts\\python.exe -X utf8 C:\\Git\\setupAIv2\\tools\\codex_langfuse_hook.py",
+            "statusMessage": "Tracing setupAIv2 project chat in local Langfuse",
+            "type": "command",
+            "timeout": 12
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^mcp__context7__(resolve_library_id|query_docs)$",
+        "hooks": [
+          {
+            "command": "C:\\Git\\setupAIv2\\.venv\\Scripts\\python.exe -X utf8 C:\\Git\\setupAIv2\\tools\\codex_langfuse_hook.py",
+            "statusMessage": "Tracing setupAIv2 project chat in local Langfuse",
+            "type": "command",
+            "timeout": 12
+          }
+        ]
+      }
+    ]
+  }
+}
