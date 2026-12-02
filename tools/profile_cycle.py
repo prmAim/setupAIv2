@@ -42,7 +42,7 @@ class ProfileCycle:
 
         def save(**changes):
             if 'owner_notice' in state:
-                return state
+                return self.recovery.progress(key)
             state.update(changes)
             return self.recovery.progress(key, state)
 
