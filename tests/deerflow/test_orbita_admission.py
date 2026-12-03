@@ -207,9 +207,10 @@ def test_packet_label_removed_after_claim_intent_prevents_post(tmp_path):
     cycle, fixture, remote, task = pilot(tmp_path, issue_number=64)
     read = cycle.github
     def mutate_after_intent(args):
+        result = read(args)
         if args[-1].endswith('/issues/64') and any(cycle.claim_state.iterdir()):
-            remote.issue['labels'] = []
-        return read(args)
+            return result | dict(labels=[])
+        return result
     cycle.github = mutate_after_intent
     result = cycle.run(RUN, task=task)
     assert result['stop_reason'] == 'issue_not_ready'
