@@ -15,6 +15,7 @@ import threading
 import uuid
 
 from tools.cycle_recovery import validate_files
+from tools.orbita_pilot_worker import broker_command
 from tools.project_gate import tree_id
 
 IT_BASELINE_TREE = 'd0173d848ac41fd4967e4f9b44c9377498f5ec59'
@@ -176,8 +177,8 @@ def run(files, modes, image, *, docker='docker', commands=COMMANDS, it_network=N
 
         def control(*args, cleanup=False, **kwargs):
             limit = kwargs.pop('timeout', 30)
-            return subprocess.run([*prefix, *args], env=env, capture_output=True, check=True,
-                                  timeout=limit if cleanup else timeout(limit), **kwargs).stdout
+            return broker_command([*prefix, *args], env=env, capture_output=True,
+                                  deadline=deadline, timeout=limit, cleanup=cleanup, **kwargs).stdout
         try:
             network = 'none'
             engine_env = []
@@ -217,7 +218,13 @@ def run(files, modes, image, *, docker='docker', commands=COMMANDS, it_network=N
                 reader = threading.Thread(target=exchange, daemon=True)
                 reader.start()
                 try:
-                    reader.join(timeout(1200))
+                    if deadline is None:
+                        reader.join(1200)
+                    else:
+                        import time
+                        end = time.monotonic() + 1200
+                        while reader.is_alive() and time.monotonic() < end:
+                            reader.join(deadline.timeout(min(1, end - time.monotonic())))
                     if reader.is_alive() or not chunks or len(chunks[0]) > 65536:
                         raise ValueError('runner timeout or output limit')
                     process.wait(timeout=timeout(5))

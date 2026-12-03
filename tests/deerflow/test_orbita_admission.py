@@ -238,6 +238,19 @@ def test_single_issue_pilot(tmp_path, merge):
           patch.object(project.draft.publisher, '_request', side_effect=git_request),
           patch('tools.cycle_closeout_https._request', side_effect=https)):
         remote.followup = True
+        if merge:
+            # GitHub accepted the merge; the process died before reading/persisting its SHA.
+            class Interrupted(BaseException):
+                pass
+            def interrupted(expected):
+                remote.merged = True
+                remote.effects.append('merge')
+                raise Interrupted
+            with patch.object(remote, 'merge', side_effect=interrupted), pytest.raises(Interrupted):
+                cycle.run(RUN, task=task)
+            assert cycle.recovery.progress('orbita-window:' + RUN + ':ci')['active'] == 'main'
+            from dataclasses import replace
+            cycle.project = replace(project, review=Mock(side_effect=AssertionError('PR already merged')))
         result = cycle.run(RUN, task=task)
         assert result['next_action'] == ('closeout_confirmed' if merge else 'wait_merge'), result.get('completion', result['stop_reason'])
         assert remote.effects == ['claim', 'ref', 'pr'] + (['merge', 'comment', 'close'] if merge else [])

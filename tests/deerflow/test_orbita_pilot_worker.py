@@ -109,14 +109,33 @@ def test_runner_rejects_foreign_clock_before_docker_and_cleans_after_timeout(tmp
     def docker(args, **kwargs):
         if 'create' in args:
             operations.append('create')
-            assert 0 < kwargs['timeout'] <= 2
+            assert 0 < kwargs['deadline'].timeout(kwargs['timeout']) <= 2
             tick[0] = deadline.expires
             return subprocess.CompletedProcess(args, 0, stdout=b'a' * 64)
+        if not kwargs['cleanup']:
+            kwargs['deadline'].timeout(30)
         assert 'rm' in args
         operations.append('cleanup')
-        assert kwargs['timeout'] == 30
+        assert kwargs['timeout'] == 30 and kwargs['cleanup']
         return subprocess.CompletedProcess(args, 0, stdout=b'')
-    with patch('tools.orbita_runner.subprocess.run', side_effect=docker):
+    with patch('tools.orbita_runner.broker_command', side_effect=docker):
         with pytest.raises(worker.PilotStop, match='pilot_deadline_exceeded'):
             run({'file': b'content'}, {'file': '100644'}, 'sha256:' + 'a' * 64, deadline=deadline)
     assert operations == ['create', 'cleanup']
+
+
+def test_sleep_during_broker_command_kills_cli_on_next_poll(monkeypatch):
+    tick = [100]
+    monkeypatch.setattr(worker, '_now', lambda: tick[0])
+    deadline = worker.RunnerDeadline(worker._clock_id(), 110)
+    with patch.object(subprocess, 'Popen') as launch:
+        child = launch.return_value.__enter__.return_value
+        child.poll.return_value = None
+        def suspended(timeout):
+            assert 0 < timeout <= 1
+            tick[0] += 60
+            raise subprocess.TimeoutExpired('docker', timeout)
+        child.communicate.side_effect = suspended
+        with pytest.raises(worker.PilotStop, match='pilot_deadline_exceeded'):
+            worker.broker_command(['docker'], timeout=180, deadline=deadline)
+        child.kill.assert_called_once()

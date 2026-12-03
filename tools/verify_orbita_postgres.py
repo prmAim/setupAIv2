@@ -14,6 +14,7 @@ from pathlib import Path
 
 from tools.orbita_runner import CAPITAL_COMMANDS, COMMANDS, CURRENCY_COMMANDS, ORDERING_COMMANDS, IT_RUNNER_IMAGE, reviewed_it_run, run
 from tools.project_gate import tree_id
+from tools.orbita_pilot_worker import broker_command
 
 ENGINE = 'sha256:3ef33f2e220b79ed3ef3b99d81746f06f306cd6340e2cb7331d17ae996e74cb6'
 IMAGES = ['postgres:17.11', 'postgres:17.11-alpine', 'testcontainers/ryuk:0.14.0']
@@ -43,7 +44,7 @@ def verify(bundle, *, capital_only=False, ordering_only=False, currency_only=Fal
         return deadline.timeout(seconds) if deadline is not None else seconds
 
     def docker(*args, cleanup=False, **kwargs):
-        return subprocess.run(['docker', *args], check=True, timeout=180 if cleanup else timeout(180), **kwargs)
+        return broker_command(['docker', *args], deadline=deadline, cleanup=cleanup, timeout=180, **kwargs)
     with tempfile.TemporaryDirectory() as tmp:
         archive = str(Path(tmp) / 'images.tar')
         docker('image', 'save', '-o', archive, *IMAGES)
@@ -55,8 +56,8 @@ def verify(bundle, *, capital_only=False, ordering_only=False, currency_only=Fal
                        ENGINE, 'dockerd', '--host=unix:///var/run/docker.sock',
                        '--host=tcp://0.0.0.0:2375', '--tls=false')
                 for _ in range(30):
-                    if subprocess.run(['docker', 'exec', name, 'docker', 'info'],
-                                      capture_output=True, timeout=timeout(10)).returncode == 0:
+                    if broker_command(['docker', 'exec', name, 'docker', 'info'], deadline=deadline,
+                                      capture_output=True, check=False, timeout=10).returncode == 0:
                         break
                     time.sleep(timeout(1))
                 else:

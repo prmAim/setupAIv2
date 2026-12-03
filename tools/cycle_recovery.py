@@ -189,6 +189,8 @@ def reconcile_merge(recovery, operation, expected, remote, recheck):
         return 'merge_unconfirmed'
     if status:
         return status
+    if recovery.effect_reserved(operation, fingerprint(expected)):
+        return 'merge_unconfirmed'
     if not recheck(expected):
         return 'approval_revoked'
     if not recovery.reserve_effect(operation, fingerprint(expected)):

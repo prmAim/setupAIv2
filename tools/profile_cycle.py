@@ -302,7 +302,8 @@ class ProfileCycle:
 
             stage = 'review'
             merged = self.recovery.progress(run + ':merge')
-            if merged is None:
+            pending_merge = self.recovery.effect_reserved(run + ':merge', fingerprint(expected))
+            if merged is None and not pending_merge:
                 authorize('review')
                 observation = review()
                 save(approvals=observation)
@@ -316,9 +317,18 @@ class ProfileCycle:
                 if (bound != expected or self.policy.get('merge') is not True
                         or not review_ready(expected, review(), self.policy['required_checks'])):
                     return False
-                if window:
-                    window.begin_ci('main')
                 return True
+
+            merge_remote = project.remote
+            if window:
+                class TimedMerge:
+                    def observe(self, bound):
+                        return project.remote.observe(bound)
+
+                    def merge(self, bound):
+                        window.begin_ci('main')
+                        return project.remote.merge(bound)
+                merge_remote = TimedMerge()
 
             # Criteria evidence is evaluated only after exact-main-SHA CI.
             controller = self
@@ -353,7 +363,7 @@ class ProfileCycle:
                 controller.github), project.receiver, lambda: authorize('next'),
                 allow_partial=self.policy.get('allow_partial', False))
             stage = 'completion'
-            completion = finish_cycle(self.recovery, run, expected, project.remote, merge_authorize, [],
+            completion = finish_cycle(self.recovery, run, expected, merge_remote, merge_authorize, [],
                 budget=self.policy['budget'], ci=ci, closeout=Closeout(), next_work=next_work)
             return save(completion=completion, next_action=completion['next_action'],
                         stop_reason=completion.get('stop_reason'))

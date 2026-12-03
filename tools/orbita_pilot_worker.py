@@ -49,6 +49,34 @@ class RunnerDeadline:
         return min(maximum, left)
 
 
+def broker_command(args, *, deadline, timeout, cleanup=False, check=True, capture_output=False, **kwargs):
+    """Recheck BOOTTIME after wake; cleanup retains its own independent timeout."""
+    if cleanup or deadline is None:
+        return subprocess.run(args, timeout=timeout, check=check, capture_output=capture_output, **kwargs)
+    limit = _now() + deadline.timeout(timeout)
+    if capture_output:
+        kwargs.update(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    with subprocess.Popen(args, **kwargs) as process:
+        try:
+            while True:
+                left = deadline.timeout(limit - _now())
+                if left <= 0:
+                    raise subprocess.TimeoutExpired(args, timeout)
+                try:
+                    stdout, stderr = process.communicate(timeout=min(1, left))
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+            result = subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
+            if check:
+                result.check_returncode()
+            deadline.timeout(timeout)
+            return result
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
 class PilotWindow:
     def __init__(self, recovery, run):
         if not re.fullmatch('[a-f0-9]{32}', run):
@@ -98,6 +126,9 @@ class PilotWindow:
         self.remaining()
         key = self.key + ':ci'
         state = self.recovery.progress(key) or dict(used=0, since=None, targets={})
+        if state.get('active') not in (None, stage):
+            raise PilotStop('pilot_ci_stage_changed')
+        state['active'] = stage
         if target is not None:
             if state['targets'].get(stage, target) != target:
                 raise PilotStop('pilot_ci_target_changed')
@@ -116,7 +147,7 @@ class PilotWindow:
             if used >= CI_SECONDS:
                 raise PilotStop('ci_deadline_exceeded')
             self.remaining()
-            self.recovery.progress(self.key + ':ci', state | dict(used=used, since=None))
+            self.recovery.progress(self.key + ':ci', state | dict(used=used, since=None, active=None))
         self.remaining()
         return result
 
