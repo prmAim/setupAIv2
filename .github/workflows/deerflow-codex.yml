@@ -27,6 +27,8 @@ on:
       - 'tools/orbita_pr_gate.py'
       - 'tools/orbita_pilot_worker.py'
       - 'tools/orbita_runner.py'
+      - 'tools/verify_orbita_deadline.py'
+      - 'tests/test_verify_orbita_deadline.py'
       - 'tools/build_orbita_runner.py'
       - 'infra/runner/**'
       - '.github/workflows/deerflow-codex.yml'
@@ -70,6 +72,8 @@ jobs:
             --mount "type=bind,source=$PWD/tests/deerflow,target=/tests,readonly" \
             --entrypoint /app/backend/.venv/bin/python "$IMAGE" \
             -B -m pytest /tests -q -p no:cacheprovider
+      - name: Verify Linux worker deadline and Orbita runner cleanup
+        run: python3 -m tools.verify_orbita_deadline
       - name: Check profile with isolated host-brokered runner
         run: python3 -m tools.verify_profile_runner
       - name: Check process restart and publication without external network
