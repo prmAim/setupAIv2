@@ -24,6 +24,8 @@ on:
       - 'tools/project_gate.py'
       - 'tools/docker_gate.py'
       - 'tools/orbita_project.py'
+      - 'tools/orbita_profile_check.py'
+      - 'tools/verify_orbita_profile_check.py'
       - 'tools/orbita_pr_gate.py'
       - 'tools/orbita_pilot_worker.py'
       - 'tools/orbita_runner.py'

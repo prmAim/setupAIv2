@@ -9,6 +9,7 @@ from tools.cycle_ci import MainCI
 from tools.cycle_closeout_https import closeout_factory, verify_token_owner
 from tools.deerflow_platform import codex_model_config
 from tools.cycle_recovery import canonical, fingerprint, validate_files
+from tools.orbita_profile_check import OrbitaCheck
 from tools.orbita_pr_gate import CHECKS, PublishedOrbitaPR
 from tools.orbita_pilot_worker import CI_SECONDS, MAX_REPAIRS, RUN_SECONDS
 from tools.draft import Draft
@@ -67,6 +68,7 @@ class OrbitaProject:
             raise ValueError('invalid Codex provider configuration')
         return fingerprint(dict(provider=approved, selection=selection, policy=policy, owner=owner, revision=revision,
             **(dict(published_review="deerflow-exact-head-v1") if self.published_pr else {}),
+            **(dict(runner_check='orbita64-broker-v1') if isinstance(self.check, OrbitaCheck) else {}),
             limits=[MAX_REPAIRS, RUN_SECONDS, CI_SECONDS], repo=profile.repo, base=profile.base, tree=profile.project_tree, image=profile.image,
             paths=PATHS, issue_snapshot=self.issue_snapshot, goal=self.target, identity=self.identity,
             workflows=self.ci.workflows if self.ci else None,
@@ -123,7 +125,7 @@ class OrbitaProject:
 
 
 def assemble_orbita(*, profile, selection, policy, owner, goal, identity, issue_body, checked,
-                    token, journal, baseline, file_modes, role, tools, files, snapshot, check,
+                    token, journal, baseline, file_modes, role, tools, files, snapshot, check=None, check_broker=None,
                     review, remote, workflows, ci_request, evidence, permission, workspace=None, full_runner_evidence=None):
     """Trusted inputs only. Permission queries with claim=None check grants, never take a claim."""
     try:
@@ -135,6 +137,10 @@ def assemble_orbita(*, profile, selection, policy, owner, goal, identity, issue_
                 or len(set(goal['criteria'])) != len(goal['criteria'])
                 or not set(checked) <= set(goal['criteria']) or len(set(checked)) != len(checked)):
             raise ValueError('invalid Orbita approval')
+        if check_broker is not None:
+            if check is not None or goal['issue_number'] != 64 or not callable(check_broker):
+                raise ValueError('ambiguous Orbita check')
+            check = OrbitaCheck(profile, baseline, file_modes, files, snapshot, check_broker)
         goal, identity = json.loads(canonical([goal, identity]))
         publisher = GitHubDrafts(profile, None, token)
         draft = Draft(profile, None, None, None, publisher, journal)
