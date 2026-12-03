@@ -47,9 +47,17 @@ def removed_runner(events, name, present, cleanup_delay, cleanup_start):
 
 
 def it_cleanup(docker, deadline):
-    cleanup_start = None
+    cleanup = []
+    execute = postgres.broker_command
+
+    def observe_cleanup(argv, **kwargs):
+        if kwargs.get('cleanup') and argv[1:3] == ['rm', '-fv']:
+            cleanup.append((argv[-1], time.clock_gettime(time.CLOCK_BOOTTIME) - deadline.expires))
+        return execute(argv, **kwargs)
+
+    sleeper = None
     try:
-        with postgres.it_engine(deadline) as name:
+        with patch.object(postgres, 'broker_command', observe_cleanup), postgres.it_engine(deadline) as name:
             engine, = json.loads(docker('container', 'inspect', name))
             network, = json.loads(docker('network', 'inspect', name))
             cid, nid = engine['Id'], network['Id']
@@ -60,24 +68,31 @@ def it_cleanup(docker, deadline):
                     or set(engine['NetworkSettings']['Networks']) != {name} or engine['HostConfig']['PortBindings']
                     or any(mount['Type'] != 'volume' for mount in engine['Mounts'])):
                 raise ValueError('unexpected IT engine or network')
-            # Use a fixed in-engine command. No candidate files or PostgreSQL image archive enter the daemon.
-            try:
-                postgres.docker_command(deadline, 'exec', name, 'sleep', '90')
-            except pilot.PilotStop:
-                cleanup_start = time.clock_gettime(time.CLOCK_BOOTTIME) - deadline.expires
-                raise
+            # Confirm the exact sleeper while the real broker still admits work.
+            marker = '/tmp/setupai-deadline.pid'
+            postgres.docker_command(deadline, 'exec', '-d', name, 'sh', '-ec',
+                                    'echo $$ > "$1"; exec sleep 90', 'start', marker)
+            probe = postgres.docker_command(deadline, 'exec', name, 'sh', '-ec',
+                'until pid=$(cat "$1" 2>/dev/null) && [ "$(cat /proc/$pid/comm)" = sleep ]; '
+                'do sleep 0.1; done; echo "$pid"', 'confirm', marker, capture_output=True)
+            sleeper = probe.stdout.decode('ascii').strip()
+            if not re.fullmatch('[1-9][0-9]*', sleeper):
+                raise ValueError('IT workload PID unconfirmed')
+            postgres.docker_command(deadline, 'exec', name, 'sh', '-ec',
+                                    'while kill -0 "$1" 2>/dev/null; do sleep 1; done', 'wait', sleeper)
     except pilot.PilotStop as exc:
-        if str(exc) != 'pilot_deadline_exceeded' or cleanup_start is None:
+        if str(exc) != 'pilot_deadline_exceeded' or sleeper is None:
             raise
     else:
         raise RuntimeError('IT operation returned without expiry')
     cleanup_delay = time.clock_gettime(time.CLOCK_BOOTTIME) - deadline.expires
-    if not 0 <= cleanup_start <= 7 or not cleanup_start <= cleanup_delay <= 35:
+    (removed_name, cleanup_start), = cleanup
+    if removed_name != name or not 0 <= cleanup_start <= 7 or not cleanup_start <= cleanup_delay <= 35:
         raise ValueError('IT cleanup outside the probe time limits')
     if (docker('ps', '--all', '--quiet', '--no-trunc', '--filter', 'id=' + cid)
             or docker('network', 'ls', '--quiet', '--no-trunc', '--filter', 'id=' + nid)):
         raise ValueError('IT engine or private network remains after cleanup')
-    return dict(engine=cid, network=nid, name=name, internal=True, engine_present=False, network_present=False,
+    return dict(engine=cid, network=nid, name=name, sleeper_pid=int(sleeper), internal=True, engine_present=False, network_present=False,
                 cleanup_start_seconds=cleanup_start, cleanup_delay_seconds=cleanup_delay)
 
 
