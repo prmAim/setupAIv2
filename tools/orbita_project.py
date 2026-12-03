@@ -1,4 +1,5 @@
 """Operator composition for a single Orbita Issue, inert until ProfileCycle.run."""
+import inspect
 import json
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -8,6 +9,7 @@ from tools.cycle_ci import MainCI
 from tools.cycle_closeout_https import closeout_factory, verify_token_owner
 from tools.deerflow_platform import codex_model_config
 from tools.cycle_recovery import canonical, fingerprint, validate_files
+from tools.orbita_pilot_worker import CI_SECONDS, MAX_REPAIRS, RUN_SECONDS
 from tools.draft import Draft
 from tools.draft_github import GitHubDrafts
 from tools.draft_orbita import OrbitaProfile, PATHS
@@ -62,7 +64,7 @@ class OrbitaProject:
                 or self.role.app_config.llm_call.retry_max_attempts != 1):
             raise ValueError('invalid Codex provider configuration')
         return fingerprint(dict(provider=approved, selection=selection, policy=policy, owner=owner, revision=revision,
-            repo=profile.repo, base=profile.base, tree=profile.project_tree, image=profile.image,
+            limits=[MAX_REPAIRS, RUN_SECONDS, CI_SECONDS], repo=profile.repo, base=profile.base, tree=profile.project_tree, image=profile.image,
             paths=PATHS, issue_snapshot=self.issue_snapshot, goal=self.target, identity=self.identity,
             workflows=self.ci.workflows if self.ci else None,
             skills=self.role.profile_digest,
@@ -98,6 +100,10 @@ class OrbitaProject:
             phases.extend(('merge', 'closeout'))
             required.extend((getattr(self.remote, 'observe', None), getattr(self.remote, 'merge', None),
                              self.ci.request, self.evidence, self.issue_remote_for_claim))
+        try:
+            inspect.signature(self.check).bind(deadline=None)
+        except (TypeError, ValueError):
+            return 'orbita_dependency_missing'
         if not all(map(callable, required)):
             return 'orbita_dependency_missing'
         if not all(self.authorize(phase, claim) for phase in phases):

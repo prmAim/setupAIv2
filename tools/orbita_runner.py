@@ -15,6 +15,7 @@ import threading
 import uuid
 
 from tools.cycle_recovery import validate_files
+from tools.orbita_pilot_worker import broker_command
 from tools.project_gate import tree_id
 
 IT_BASELINE_TREE = 'd0173d848ac41fd4967e4f9b44c9377498f5ec59'
@@ -157,7 +158,7 @@ def export_tree(repository, revision):
     return files, modes, tree
 
 
-def run(files, modes, image, *, docker='docker', commands=COMMANDS, it_network=None):
+def run(files, modes, image, *, docker='docker', commands=COMMANDS, it_network=None, deadline=None):
     validate_files(files)
     if not re.fullmatch('sha256:[a-f0-9]{64}', image) or set(modes) != set(files):
         raise ValueError('pinned image and complete modes required')
@@ -171,9 +172,13 @@ def run(files, modes, image, *, docker='docker', commands=COMMANDS, it_network=N
         env = {'SystemRoot': os.environ['SystemRoot']} if os.name == 'nt' else {}
         host = 'npipe:////./pipe/docker_engine' if os.name == 'nt' else 'unix:///var/run/docker.sock'
         prefix = [docker, '--host', host, '--config', config]
-        def control(*args, **kwargs):
-            return subprocess.run([*prefix, *args], env=env, capture_output=True, check=True,
-                                  timeout=kwargs.pop('timeout', 30), **kwargs).stdout
+        def timeout(seconds):
+            return deadline.timeout(seconds) if deadline is not None else seconds
+
+        def control(*args, cleanup=False, **kwargs):
+            limit = kwargs.pop('timeout', 30)
+            return broker_command([*prefix, *args], env=env, capture_output=True,
+                                  deadline=deadline, timeout=limit, cleanup=cleanup, **kwargs).stdout
         try:
             network = 'none'
             engine_env = []
@@ -199,6 +204,7 @@ def run(files, modes, image, *, docker='docker', commands=COMMANDS, it_network=N
                     or spec['Config']['User'] != '1000:1000' or host_config['CapAdd']
                     or host_config['Devices'] or 'ALL' not in host_config['CapDrop']):
                 raise ValueError('container isolation mismatch')
+            timeout(1200)
             with subprocess.Popen([*prefix, 'start', '-ai', cid], env=env, stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
                 chunks = []
@@ -212,10 +218,16 @@ def run(files, modes, image, *, docker='docker', commands=COMMANDS, it_network=N
                 reader = threading.Thread(target=exchange, daemon=True)
                 reader.start()
                 try:
-                    reader.join(1200)
+                    if deadline is None:
+                        reader.join(1200)
+                    else:
+                        import time
+                        end = time.monotonic() + 1200
+                        while reader.is_alive() and time.monotonic() < end:
+                            reader.join(deadline.timeout(min(1, end - time.monotonic())))
                     if reader.is_alive() or not chunks or len(chunks[0]) > 65536:
                         raise ValueError('runner timeout or output limit')
-                    process.wait(timeout=5)
+                    process.wait(timeout=timeout(5))
                     if process.returncode:
                         raise ValueError('runner infrastructure failure')
                     raw = chunks[0]
@@ -230,7 +242,7 @@ def run(files, modes, image, *, docker='docker', commands=COMMANDS, it_network=N
             return result | dict(tree=tree, image=image, container=cid,
                                  network=network, live_acceptance=False)
         finally:
-            control('rm', '-f', name)
+            control('rm', '-f', name, cleanup=True)
 
 
 def main():

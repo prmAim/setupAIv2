@@ -60,6 +60,12 @@ class Recovery:
             db.execute('CREATE TABLE IF NOT EXISTS assigned (identity TEXT PRIMARY KEY, run TEXT UNIQUE)')
             db.execute('CREATE TABLE IF NOT EXISTS progress (run TEXT PRIMARY KEY, payload TEXT NOT NULL)')
 
+    def initial_progress(self, run, initial):
+        """Start a durable interval once, even when supervisors start concurrently."""
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute('INSERT OR IGNORE INTO progress VALUES (?,?)', (run, canonical(initial)))
+            return json.loads(db.execute('SELECT payload FROM progress WHERE run=?', (run,)).fetchone()[0])
+
     def progress(self, run, update=None):
         with closing(sqlite3.connect(self.path)) as db, db:
             if update is not None:
@@ -183,6 +189,8 @@ def reconcile_merge(recovery, operation, expected, remote, recheck):
         return 'merge_unconfirmed'
     if status:
         return status
+    if recovery.effect_reserved(operation, fingerprint(expected)):
+        return 'merge_unconfirmed'
     if not recheck(expected):
         return 'approval_revoked'
     if not recovery.reserve_effect(operation, fingerprint(expected)):

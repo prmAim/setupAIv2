@@ -5,7 +5,8 @@ import tempfile
 from pathlib import Path
 
 from tools.deerflow_skills import bundle_digest
-from tools.cycle_recovery import canonical, fingerprint, finish_cycle, review_ready
+from tools.cycle_recovery import canonical, fingerprint, finish_cycle, review_ready, checks_ready
+from tools.orbita_pilot_worker import MAX_REPAIRS, PilotWindow, PilotStop
 from tools.project_gate import tree_id
 from tools.select_issue import Diagnostic, select
 
@@ -64,6 +65,7 @@ class ProfileCycle:
 
         project = self.project
         pilot = isinstance(project, OrbitaProject)
+        window = None
         stage = 'admission'
 
         def identity(repo, number):
@@ -89,6 +91,8 @@ class ProfileCycle:
                     and ref['object']['type'] == 'commit' and ref['object']['sha'] == self.revision)
 
         try:
+            if pilot:
+                window = PilotWindow.for_controller(self.recovery, run)
             if task is not None and (not isinstance(task, dict) or task.get('run_id') != run
                     or task.get('repository') != self.profile['repo'] or task.get('ready') is not True
                     or type(task.get('issue_number')) is not int or task['issue_number'] <= 0):
@@ -156,6 +160,8 @@ class ProfileCycle:
                     if pilot and (not pilot_target_matches(observed) or project.admit(self, task, None)):
                         raise PermissionError('orbita_scope_changed')
                     save(issue_identity=observed)
+                    if window:
+                        window.remaining()
                     return self.post(*args)
                 claim = resume_or_claim(self.name, run, profile=self.profile,
                     github=self.github, post=post, approved_repo=self.profile['repo'],
@@ -194,6 +200,8 @@ class ProfileCycle:
                         or 'goal' in state and project.goal(claim) != state['goal']
                         or not project.authorize(phase, claim)):
                     raise PermissionError('authorization_revoked')
+                if window:
+                    window.remaining()
                 return True
 
             stage = 'engineering'
@@ -239,7 +247,7 @@ class ProfileCycle:
 
                 def check():
                     authorize('engineering')
-                    return project.check()
+                    return project.check(deadline=window.runner_deadline()) if window else project.check()
 
                 class Role:
                     def __getattr__(self, name):
@@ -251,7 +259,7 @@ class ProfileCycle:
 
                 engineering = resume_engineering(self.recovery, run, Role(), goal,
                     tools, snapshot, check, profile_revision=self.revision,
-                    requirements=getattr(project, 'requirements', None))
+                    requirements=getattr(project, 'requirements', None), max_repairs=MAX_REPAIRS if pilot else 3)
                 checkpoint = self.recovery.progress('engineering:' + run)
                 save(engineering=engineering, engineering_checkpoint=checkpoint,
                      counters={name: record['status'] for name, record in checkpoint['records'].items()})
@@ -265,7 +273,10 @@ class ProfileCycle:
                 def publication_authorize(*args):
                     if project.snapshot() != {k: engineering[k] for k in ('head', 'tree')}:
                         raise PermissionError('candidate_changed')
-                    return authorize('publish')
+                    authorize('publish')
+                    if window and args and args[0] is not None:
+                        window.begin_ci('pr', args[0][2])
+                    return True
                 files = dict(project.files())
                 if not self.recovery.validate(run + ':candidate:' + engineering['tree'], goal, files, modes=modes):
                     return save(next_action='stop', stop_reason='candidate_changed', approvals=None)
@@ -283,11 +294,18 @@ class ProfileCycle:
                 pr=int(report['pr'].rsplit('/', 1)[1]), head=report['head'], base=self.profile['base'],
                 goal=fingerprint(goal), tree=engineering['tree'])
             save(expected=expected)
+            def review():
+                if not window:
+                    return project.review(expected)
+                return window.observe('pr', expected['head'], lambda: project.review(expected),
+                    lambda row: checks_ready(expected['head'], row.get('checks', []), self.policy['required_checks']))
+
             stage = 'review'
             merged = self.recovery.progress(run + ':merge')
-            if merged is None:
+            pending_merge = self.recovery.effect_reserved(run + ':merge', fingerprint(expected))
+            if merged is None and not pending_merge:
                 authorize('review')
-                observation = project.review(expected)
+                observation = review()
                 save(approvals=observation)
                 if not review_ready(expected, observation, self.policy['required_checks']):
                     return save(next_action='wait_review', stop_reason='review_not_ready', approvals=None)
@@ -296,8 +314,21 @@ class ProfileCycle:
 
             def merge_authorize(bound):
                 authorize('merge')
-                return (bound == expected and self.policy.get('merge') is True
-                        and review_ready(expected, project.review(expected), self.policy['required_checks']))
+                if (bound != expected or self.policy.get('merge') is not True
+                        or not review_ready(expected, review(), self.policy['required_checks'])):
+                    return False
+                return True
+
+            merge_remote = project.remote
+            if window:
+                class TimedMerge:
+                    def observe(self, bound):
+                        return project.remote.observe(bound)
+
+                    def merge(self, bound):
+                        window.begin_ci('main')
+                        return project.remote.merge(bound)
+                merge_remote = TimedMerge()
 
             # Criteria evidence is evaluated only after exact-main-SHA CI.
             controller = self
@@ -310,7 +341,7 @@ class ProfileCycle:
                               if factory is not None else project.issue_remote)
                     closeout = IssueCloseout(goal, project.evidence(progress['merge_commit']),
                         remote, lambda: authorize('closeout') and
-                        project.ci.observe(progress['merge_commit'], expected['base']) == progress['main_ci'],
+                        ci.observe(progress['merge_commit'], expected['base']) == progress['main_ci'],
                         owner=controller.owner)
                     try:
                         return closeout.finish(recovery, identity, progress)
@@ -318,14 +349,26 @@ class ProfileCycle:
                         wait_for_owner(claim['repo'], claim['number'], error.comment_id)
                         raise PermissionError('owner_decision_required') from None
 
+            ci = project.ci
+            if window and ci is not None:
+                class TimedCI:
+                    binding = project.ci.binding
+                    repository = project.ci.repository
+
+                    def observe(self, sha, base):
+                        return window.observe('main', [sha, base], lambda: project.ci.observe(sha, base),
+                            lambda row: row['status'] == 'success')
+                ci = TimedCI()
             next_work = None if pilot else NextWork(lambda: select([controller.name], {controller.name: controller.profile},
                 controller.github), project.receiver, lambda: authorize('next'),
                 allow_partial=self.policy.get('allow_partial', False))
             stage = 'completion'
-            completion = finish_cycle(self.recovery, run, expected, project.remote, merge_authorize, [],
-                budget=self.policy['budget'], ci=project.ci, closeout=Closeout(), next_work=next_work)
+            completion = finish_cycle(self.recovery, run, expected, merge_remote, merge_authorize, [],
+                budget=self.policy['budget'], ci=ci, closeout=Closeout(), next_work=next_work)
             return save(completion=completion, next_action=completion['next_action'],
                         stop_reason=completion.get('stop_reason'))
+        except PilotStop as error:
+            return save(next_action='stop', stop_reason=str(error), failure_stage=stage, approvals=None)
         except CandidateTreeChanged:
             return save(next_action='stop', stop_reason='candidate_changed', failure_stage=stage, approvals=None)
         except PermissionError:
