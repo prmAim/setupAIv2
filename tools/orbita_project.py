@@ -16,6 +16,8 @@ from tools.draft import Draft
 from tools.draft_github import GitHubDrafts
 from tools.draft_orbita import OrbitaProfile, PATHS
 
+PILOT_CODEX_USE = 'tools.orbita_operator_model:PilotCodexChatModel'
+
 
 @dataclass(frozen=True)
 class UnavailableOrbitaProject:
@@ -63,6 +65,8 @@ class OrbitaProject:
             raise ValueError('one Codex model required')
         model = models[0]
         approved = codex_model_config(model.model)
+        if isinstance(self.check, OrbitaCheck) and model.use == PILOT_CODEX_USE:
+            approved['use'] = PILOT_CODEX_USE
         if (model.model_dump(exclude_unset=True) != approved
                 or self.role.app_config.llm_call.retry_max_attempts != 1):
             raise ValueError('invalid Codex provider configuration')
@@ -126,7 +130,8 @@ class OrbitaProject:
 
 def assemble_orbita(*, profile, selection, policy, owner, goal, identity, issue_body, checked,
                     token, journal, baseline, file_modes, role, tools, files, snapshot, check=None, check_broker=None,
-                    review, remote, workflows, ci_request, evidence, permission, workspace=None, full_runner_evidence=None):
+                    review, remote, workflows, ci_request, evidence, permission, workspace=None, full_runner_evidence=None,
+                    github_request=None):
     """Trusted inputs only. Permission queries with claim=None check grants, never take a claim."""
     try:
         if (not isinstance(profile, OrbitaProfile) or selection['repo'] != profile.repo
@@ -143,17 +148,17 @@ def assemble_orbita(*, profile, selection, policy, owner, goal, identity, issue_
             inspect.signature(check_broker).bind(profile.project_tree, None, deadline=None)
             check = OrbitaCheck(profile, baseline, file_modes, files, snapshot, check_broker)
         goal, identity = json.loads(canonical([goal, identity]))
-        publisher = GitHubDrafts(profile, None, token)
+        publisher = GitHubDrafts(profile, None, token, request=github_request)
         draft = Draft(profile, None, None, None, publisher, journal)
         closeout = closeout_factory(goal, identity=identity, body=issue_body, checked=checked,
-                                    owner=owner, token=token)
+                                  owner=owner, token=token, transport=github_request)
         project = OrbitaProject(draft=draft, baseline=dict(baseline), file_modes=dict(file_modes),
             role=role, tools=tuple(tools), files=files, snapshot=snapshot, check=check, review=review,
             remote=remote, ci=MainCI(profile.repo, workflows, ci_request) if workflows else None,
             evidence=evidence, issue_remote_for_claim=closeout, permission=permission, target=goal,
             identity=identity, body_digest=fingerprint(issue_body), issue_snapshot=fingerprint([issue_body, checked]),
-            published_pr=PublishedOrbitaPR(token) if goal['issue_number'] == 64 else None,
-            approval='', verify_actor=lambda: verify_token_owner(token, owner),
+            published_pr=PublishedOrbitaPR(token, transport=github_request) if goal['issue_number'] == 64 else None,
+            approval='', verify_actor=lambda: verify_token_owner(token, owner, transport=github_request),
             workspace=workspace, full_runner_evidence=full_runner_evidence)
         return replace(project, approval=project.scope(selection, policy, owner, profile.revision))
     except (ValueError, KeyError, TypeError, OSError, AttributeError):

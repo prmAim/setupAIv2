@@ -56,14 +56,14 @@ def _request(token, method, path, payload=None):
         connection.close()
 
 
-def verify_token_owner(token, owner):
-    actor = _request(token, 'GET', 'user')
+def verify_token_owner(token, owner, *, transport=None):
+    actor = transport('GET', 'user') if transport else _request(token, 'GET', 'user')
     if (not isinstance(actor, dict) or actor.get('type') != 'User'
             or type(actor.get('id')) is not int or actor['id'] != owner):
         raise PermissionError('closeout credential owner mismatch')
 
 
-def closeout_factory(goal, *, identity, body, checked, owner, token):
+def closeout_factory(goal, *, identity, body, checked, owner, token, transport=None):
     """Build the profile hook for one pinned goal and shared-account owner."""
     repo, number = goal['repository'], goal['issue_number']
     if (not isinstance(repo, str) or not REPOSITORY.fullmatch(repo)
@@ -79,16 +79,17 @@ def closeout_factory(goal, *, identity, body, checked, owner, token):
     issue = f'repos/{repo}/issues/{number}'
     comments = issue + '/comments'
     pages = re.compile(re.escape(comments) + r'\?per_page=100&page=[1-9][0-9]*')
+    send = transport or (lambda method, path, payload=None: _request(token, method, path, payload))
 
     def request(method, path, payload=None):
         if method == 'GET' and payload is None and (
                 path in (issue, f'repos/{repo}/git/ref/heads/main') or pages.fullmatch(path)):
-            return _request(token, method, path)
+            return send(method, path)
         if (method == 'POST' and path == comments and isinstance(payload, dict)
                 and set(payload) == {'body'} and isinstance(payload['body'], str)):
-            return _request(token, method, path, payload)
+            return send(method, path, payload)
         if method == 'PATCH' and path == issue and payload == {'state': 'closed', 'state_reason': 'completed'}:
-            return _request(token, method, path, payload)
+            return send(method, path, payload)
         raise PermissionError('outside closeout scope')
 
     def for_claim(claim, current_goal, current_identity, recovery):
@@ -99,7 +100,7 @@ def closeout_factory(goal, *, identity, body, checked, owner, token):
         remote = GitHubIssueCloseout(current_goal, issue_node_id=current_identity['issue_node_id'],
                                      body=body, checked=checked, owner=owner, claim_id=claim['claim_id'],
                                      request=request, recovery=recovery)
-        verify_token_owner(token, owner)
+        verify_token_owner(token, owner, transport=transport)
         return remote
 
     return for_claim

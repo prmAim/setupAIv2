@@ -2,7 +2,7 @@ import unittest
 from copy import deepcopy
 
 from tools.orbita_pilot_worker import PilotStop
-from tools.orbita_pr_gate import required_ci, admission, approved_result
+from tools.orbita_pr_gate import required_ci, admission, approved_result, PublishedOrbitaPR
 
 
 class OrbitaGateTests(unittest.TestCase):
@@ -40,6 +40,19 @@ class OrbitaGateTests(unittest.TestCase):
         del pr['reviewDecision']
         with self.assertRaisesRegex(PilotStop, 'github_review_required'):
             admission(pr, 'ADMIN')
+
+    def test_worker_only_waits_for_bound_pending_checks(self):
+        remote = PublishedOrbitaPR('offline')
+        rows = self.rows()
+        remote.request = lambda *args: dict(total_count=len(rows), check_runs=rows)
+        rows[0].update(status='in_progress', conclusion=None)
+        self.assertFalse(remote.checks(dict(head=self.head)))
+        rows[0].update(status='completed', conclusion='failure')
+        with self.assertRaisesRegex(PilotStop, 'pr_ci_not_successful'):
+            remote.checks(dict(head=self.head))
+        rows.pop(0)
+        with self.assertRaisesRegex(PilotStop, 'pr_ci_unconfirmed'):
+            remote.checks(dict(head=self.head))
 
     def test_model_decision_requires_json_boolean(self):
         for value in ('1', '1.0', '"true"', 'false'):

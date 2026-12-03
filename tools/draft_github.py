@@ -12,14 +12,22 @@ from .draft import AdapterFailure
 from .draft_orbita import OrbitaProfile
 
 
+def draft_commit(revision, tree, run, date):
+    actor = dict(name='SetupAI', email='setupai@users.noreply.github.com', date=date)
+    return dict(message='Draft run ' + run, parents=[revision], tree=tree, author=actor, committer=actor)
+
+
 class GitHubDrafts:
-    def __init__(self, profile, directory, token):
+    def __init__(self, profile, directory, token, *, request=None):
         self.profile = profile
         self.directory = directory
         self._token = token
+        self._transport = request
 
     def _request(self, path, body=None):
         # Private transport: callers below supply fixed endpoint families, not issue text.
+        if self._transport is not None:
+            return self._transport('GET' if body is None else 'POST', f'repos/{self.profile.repo}/{path}', body)
         with tempfile.TemporaryDirectory() as config:
             args = ['/usr/bin/gh', 'api', '--hostname', 'github.com', '--method',
                     'GET' if body is None else 'POST', f'repos/{self.profile.repo}/{path}']
@@ -86,9 +94,7 @@ class GitHubDrafts:
         new = self._request('git/trees', payload)['sha']
         if new != tested_tree or not re.fullmatch('[a-f0-9]{40}', new):
             raise ValueError('unknown tree')
-        actor = dict(name='SetupAI', email='setupai@users.noreply.github.com', date=parent['committer']['date'])
-        commit = self._request('git/commits', dict(message='Draft run ' + claim['run_id'], parents=[p.revision],
-                                                    tree=new, author=actor, committer=actor))
+        commit = self._request('git/commits', draft_commit(p.revision, new, claim['run_id'], parent['committer']['date']))
         if commit['tree']['sha'] != new or [r['sha'] for r in commit['parents']] != [p.revision]:
             raise ValueError('unexpected commit')
         return commit['sha']

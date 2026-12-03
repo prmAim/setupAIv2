@@ -100,10 +100,11 @@ def pilot(root, *, merge=True, issue_number=1, **changes):
                          if f'"phase":"{p}"' in text)
             fixture.seen.append(phase)
             if phase == 'implement' and not any(m.type == 'tool' for m in messages):
-                reply = AIMessage(content='', tool_calls=[dict(name='write_candidate', args={}, id='edit')])
+                reply = AIMessage(content='', tool_calls=[dict(name='write_candidate',
+                    args=getattr(fixture, 'write_args', {}), id='edit')])
             else:
                 answer = {'plan': {'addition': ['regression']}} if phase == 'plan' else (
-                    dict(approved=True, head=snapshot()['head']) if phase.startswith('review') else dict(body=PR_BODY))
+                    dict(approved=True, head=fixture.snapshot()['head']) if phase.startswith('review') else dict(body=PR_BODY))
                 if phase == 'review-published':
                     assert all(path in text for path in PATHS)
                     answer = dict(approved=True, head=remote.head, findings=[])
@@ -209,8 +210,10 @@ def test_orbita64_broker_without_deadline_is_rejected_before_claim(tmp_path):
     assert remote.effects == [] and fixture.seen == []
 
 
-@pytest.mark.parametrize('merge,number,external', [(False, 1, False), (True, 1, False), (True, 64, False), (True, 64, True)])
-def test_single_issue_pilot(tmp_path, merge, number, external):
+@pytest.mark.parametrize('merge,number,external,operator', [
+    (False, 1, False, False), (True, 1, False, False), (True, 64, False, False),
+    (True, 64, True, False), (True, 64, False, True)])
+def test_single_issue_pilot(tmp_path, merge, number, external, operator, monkeypatch):
     cycle, fixture, remote, task = pilot(tmp_path, merge=merge, issue_number=number,
         permission=lambda phase, scope, claim: merge or phase not in ('merge', 'closeout'))
     project = cycle.project
@@ -296,10 +299,15 @@ def test_single_issue_pilot(tmp_path, merge, number, external):
                                            dict(sha=remote.head, merge_method='merge'))
         return remote.merge({})
 
+    if operator:
+        from operator_fixture import use_operator_command
+        use_operator_command(tmp_path, cycle, fixture, remote, tested, git_request, https, monkeypatch)
+
+    from tools.cycle_closeout_https import _request as dispatch
     with (patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model),
           patch('tools.orbita_runner.CI_WATCHER_TREE', tested),
           patch.object(project.draft.publisher, '_request', side_effect=git_request),
-          patch('tools.cycle_closeout_https._request', side_effect=https),
+          patch('tools.cycle_closeout_https._request', side_effect=dispatch if operator else https),
           patch('tools.orbita_pr_gate._request', side_effect=lambda token, *args: review_request(*args))):
         remote.followup = True
         if external:
@@ -330,7 +338,10 @@ def test_single_issue_pilot(tmp_path, merge, number, external):
         shutil.rmtree(project.workspace)
         resumed = cycle.run(RUN, task=task)
         assert resumed['next_action'] == result['next_action']
-        assert project.files() == candidate
+        if operator:
+            assert cycle.recovery.progress('operator-edits:'+RUN) == dict.fromkeys(PATHS, 'new')
+        else:
+            assert project.files() == candidate
         assert (fixture.seen, remote.effects) == before
         if merge:
             completion = result['completion']

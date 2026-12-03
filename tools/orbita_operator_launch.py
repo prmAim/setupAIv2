@@ -1,0 +1,117 @@
+"""Linux host launcher. The Docker endpoint stays with the broker."""
+from contextlib import ExitStack
+import io
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+from tools.orbita_pilot_worker import PilotStop, RUN_SECONDS
+from tools.cycle_recovery import Recovery, fingerprint
+from tools.claim_issue import locked
+
+
+def reconcile_worker(docker, name, binding, image):
+    found = subprocess.check_output(docker + ['ps','-aq','--no-trunc','--filter',f'name=^/{name}$'],text=True).strip()
+    if not found:
+        return
+    if not re.fullmatch('[0-9a-f]{64}',found):
+        raise PilotStop('worker_identity_unconfirmed')
+    row, = json.loads(subprocess.check_output(docker + ['container','inspect',found]))
+    if (row['Id'] != found or row['Name'] != '/' + name or row['Image'] != image
+            or (row['Config']['Labels'] or {}).get('setupai.orbita.pilot') != binding):
+        raise PilotStop('worker_identity_unconfirmed')
+    if row['State']['Status'] not in ('created','exited') or row['State']['Running']:
+        raise PilotStop('prior_worker_active')
+    # A racing start must fail removal. Never force-remove an earlier worker.
+    subprocess.run(docker + ['rm', found], check=True, timeout=30, stdout=subprocess.DEVNULL)
+
+
+def launch(args, packet):
+    root, state = args.root.resolve(strict=True), args.state.resolve(strict=True)
+    if sys.platform != 'linux' or not state.is_dir() or args.github_token_file is None:
+        raise PilotStop('operator_host_unprepared')
+    with locked(state):
+        return launch_locked(args, packet, root, state)
+
+
+def launch_locked(args, packet, root, state):
+    repo = Path(__file__).resolve().parents[1]
+    if (set(p.name for p in root.iterdir()) != {'approval.json','snapshot.json','base.json','issue.md'}
+            or any(not p.is_file() or p.is_symlink() for p in root.iterdir())):
+        raise PilotStop('unexpected_operator_inputs')
+    secret = args.github_token_file.resolve(strict=True)
+    if (not secret.is_file() or secret.is_relative_to(state) or root.is_relative_to(state)
+            or state.is_relative_to(root) or secret.is_relative_to(root)):
+        raise PilotStop('operator_mounts_overlap')
+    revision = subprocess.check_output(['git','-C',repo,'rev-parse','HEAD'], text=True).strip()
+    if revision != packet['setupai_commit']:
+        raise PilotStop('operator_revision_changed')
+    archive = subprocess.check_output(['git','-C',repo,'archive',revision,'tools','infra/deerflow/engineering-skills'])
+    with tempfile.TemporaryDirectory(prefix='orbita-pilot-') as temp:
+        source = Path(temp)
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            if any(not (member.isfile() or member.isdir()) for member in tar.getmembers()):
+                raise PilotStop('unexpected_operator_source')
+            tar.extractall(source, filter='data')
+        docker = ['docker','--host','unix:///var/run/docker.sock','--config',temp]
+        image = packet['candidate_runtime_image']
+        # The Gateway has exclusive use of its own managed-login volume.
+        volume = 'setupai-orbita64-pilot-codex-auth'
+        for command, expected in [(['image','inspect','--format','{{.Id}}',image], image),
+                                  (['volume','inspect','--format','{{.Name}}',volume], volume)]:
+            if subprocess.check_output(docker + command, text=True).strip() != expected:
+                raise PilotStop('operator_dependency_changed')
+        def bind(path, target, writable=False):
+            if ',' in str(path):
+                raise PilotStop('invalid_mount_path')
+            return f'type=bind,source={path},target={target}' + ('' if writable else ',readonly')
+        python = '/app/backend/.venv/bin/python'
+        name = 'setupai-orbita-worker-' + args.run
+        binding = fingerprint([args.run, packet, str(root), str(state), str(secret)])
+        if Recovery(state/'window.sqlite').initial_progress('operator-launch:'+args.run,binding) != binding:
+            raise PilotStop('operator_launch_changed')
+        digest = fingerprint(packet)
+        reconcile_worker(docker, name, binding, image)
+        worker = ['create','-i','--name',name,'--label','setupai.orbita.pilot='+binding,
+            '--pull=never','--read-only','--cap-drop=ALL',
+            '--security-opt=no-new-privileges','--pids-limit=128','--memory=1g','--tmpfs=/tmp:rw,nosuid,nodev,size=256m',
+            '--env=SETUPAIV2_OPERATOR_PACKET='+digest,'--env=SETUPAIV2_OPERATOR_RUN='+args.run,
+            '--env=CODEX_HOME=/run/codex','--env=DEER_FLOW_HOME=/tmp/deerflow',
+            '--env=PYTHONPATH=/probe:/opt/setupaiv2-runtime',
+            '--mount',bind(source/'tools','/probe/tools'),'--mount',bind(source/'infra/deerflow/engineering-skills','/bundle'),
+            '--mount',bind(root,'/operator'),'--mount',bind(state,'/state',True),'--mount',bind(secret,'/run/secrets/orbita-github'),
+            '--mount',f'type=volume,source={volume},target=/run/codex','--entrypoint',python,image,
+            '-B','-m','tools.orbita_pilot_worker','/state/window.sqlite',args.run,
+            python,'-B','-m','tools.orbita_operator','worker','--run',args.run]
+        cid = subprocess.check_output(docker + worker, text=True).strip()
+        if not re.fullmatch('[0-9a-f]{64}',cid):
+            raise PilotStop('worker_identity_unconfirmed')
+        try:
+            with ExitStack() as stack:
+                reader, writer = os.pipe()
+                incoming = stack.enter_context(os.fdopen(reader,'rb'))
+                outgoing = stack.enter_context(os.fdopen(writer,'wb'))
+                broker = subprocess.Popen([sys.executable,'-E','-s','-B','-m','tools.orbita_operator','broker',
+                    '--root',root,'--run',args.run], cwd=source, stdin=incoming, stdout=subprocess.PIPE,
+                    env=os.environ | {'SETUPAIV2_OPERATOR_PACKET':digest})
+                incoming.close()
+                try:
+                    worker_status = subprocess.run(docker + ['start','-ai',cid],stdin=broker.stdout,stdout=outgoing,
+                                                   timeout=RUN_SECONDS + 60).returncode
+                    outgoing.close()
+                    broker_status = broker.wait(timeout=90)
+                    return worker_status or broker_status
+                finally:
+                    outgoing.close()
+                    broker.stdout.close()
+                    # SIGTERM unwinds the real runner/IT cleanup contexts in the broker.
+                    if broker.poll() is None:
+                        broker.terminate()
+                        broker.wait()
+        finally:
+            subprocess.run(docker + ['rm','-f',cid], stdout=subprocess.DEVNULL, check=True, timeout=30)
