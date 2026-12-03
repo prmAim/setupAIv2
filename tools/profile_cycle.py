@@ -151,6 +151,8 @@ class ProfileCycle:
                 if not project.authorize('claim', None):
                     return save(next_action='stop', stop_reason='claim_not_authorized')
                 save(claim_started=True, next_action='claim')
+                packet_issue = project.packet_issue if pilot else None
+
                 def post(*args):
                     if (self.policy != binding['policy'] or self.profile != binding['profile']
                             or task is not None and args[:2] != (task['repository'], task['issue_number'])
@@ -160,17 +162,22 @@ class ProfileCycle:
                     if pilot and (not pilot_target_matches(observed) or project.admit(self, task, None)):
                         raise PermissionError('orbita_scope_changed')
                     save(issue_identity=observed)
+                    if packet_issue is not None:
+                        packet_issue.read(self.github, self.profile, self.owner)
                     if window:
                         window.remaining()
                     return self.post(*args)
                 claim = resume_or_claim(self.name, run, profile=self.profile,
                     github=self.github, post=post, approved_repo=self.profile['repo'],
                     owner=self.owner, state=self.claim_state,
-                    expected_number=task['issue_number'] if task else None)
+                    expected_number=task['issue_number'] if task else None,
+                    packet_issue=packet_issue)
                 if claim['status'] == 'no_work':
                     return save(next_action='no_work', stop_reason='queue_empty')
                 if claim['status'] == 'foreign_comment':
                     return wait_for_owner(claim['repo'], claim['number'], claim['comment_id'])
+                if claim['status'] == 'packet_issue_rejected':
+                    return save(next_action='stop', stop_reason=claim['reason'], claim_result=claim)
                 if claim['status'] not in ('claimed', 'verified_only'):
                     reason = 'next_task_changed' if claim.get('reason') == 'next_task_changed' else 'claim_unconfirmed'
                     return save(next_action='stop', stop_reason=reason, claim_result=claim)

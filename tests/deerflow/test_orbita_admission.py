@@ -203,6 +203,20 @@ def test_revocation_after_claim_blocks_first_model(tmp_path):
     assert remote.effects == ['claim'] and fixture.seen == []
 
 
+def test_packet_label_removed_after_claim_intent_prevents_post(tmp_path):
+    cycle, fixture, remote, task = pilot(tmp_path, issue_number=64)
+    read = cycle.github
+    def mutate_after_intent(args):
+        result = read(args)
+        if args[-1].endswith('/issues/64') and any(cycle.claim_state.iterdir()):
+            return result | dict(labels=[])
+        return result
+    cycle.github = mutate_after_intent
+    result = cycle.run(RUN, task=task)
+    assert result['stop_reason'] == 'issue_not_ready'
+    assert remote.effects == fixture.seen == []
+
+
 def test_orbita64_broker_without_deadline_is_rejected_before_claim(tmp_path):
     cycle, fixture, remote, task = pilot(tmp_path, issue_number=64, check_broker=lambda tree, edits: {})
     result = cycle.run(RUN, task=task)

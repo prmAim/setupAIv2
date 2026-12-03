@@ -13,6 +13,7 @@ import sys
 import time
 
 from tools import cycle_closeout_https
+from tools.claim_issue import ForeignComment, PacketIssue
 from tools.cycle_recovery import Recovery, canonical, fingerprint
 from tools.deerflow_skills import bundle_digest
 from tools.draft_orbita import PATHS
@@ -27,6 +28,7 @@ from tools.project_gate import tree_id
 from tools.select_issue import Diagnostic, unique_object
 from tools.verify_orbita_profile_check import PROFILE, broker_request, load_bundle, message
 
+CRITERIA_DIGEST = '49b6bb05a184329532ee138c82ece54da90d4d6bf24d4a5a4f5dc74f8186b546'
 GITHUB_TOKEN_PATH = Path('/run/secrets/orbita-github')
 
 
@@ -40,22 +42,22 @@ def require_current(root, run, original):
     return True
 
 
-def granted_packet(root, run):
+def checked_packet(root, run, *, authorized):
     # These files belong to the operator, outside candidate and journal storage.
     try:
         grant = read_json(root / 'approval.json')
     except FileNotFoundError:
         raise PilotStop('orbita_permission_missing') from None
-    if (not isinstance(grant, dict) or grant.get('authorized') is not True or grant.get('run') != run
+    if (not isinstance(grant, dict) or grant.get('authorized') is not authorized or grant.get('run') != run
             or not re.fullmatch('[0-9a-f]{32}', run)):
         raise PilotStop('orbita_permission_missing')
     packet = read_json(root / 'snapshot.json')
-    if (grant != dict(authorized=True, run=run, packet=fingerprint(packet))
-            or packet['live_authorized'] is not True or packet['issue_claimed'] is not False
+    if (grant != dict(authorized=authorized, run=run, packet=fingerprint(packet))
+            or packet['live_authorized'] is not authorized or packet.get('selection_mode') != 'packet_issue' or packet['issue_claimed'] is not False
             or not re.fullmatch('[0-9a-f]{40}', packet['setupai_commit'])
             or not re.fullmatch('sha256:[0-9a-f]{64}', packet['candidate_runtime_image'])
             or packet['body_digest'] != '7efe9f46a543109aa083c28af0c324817afc7f94d34427a1f8f307b6882ec600'
-            or fingerprint(packet['criteria']) != '49b6bb05a184329532ee138c82ece54da90d4d6bf24d4a5a4f5dc74f8186b546'
+            or fingerprint(packet['criteria']) != CRITERIA_DIGEST
             or packet['branch_format'] != 'setupai/64-<run_id>'
             or packet['repository'] != PROFILE.repo or packet['issue_number'] != 64
             or packet['owner'] != 35400207 or packet['repository_id'] != 1450352775
@@ -69,6 +71,42 @@ def granted_packet(root, run):
             or packet['main_ci'] != {'411235444': '.github/workflows/ci.yml', '420351990': '.github/workflows/java.yml'}):
         raise PilotStop('orbita_scope_changed')
     return packet
+
+
+def granted_packet(root, run):
+    return checked_packet(root, run, authorized=True)
+
+
+def selection_profile(packet):
+    return dict(repo=packet['repository'], base='main', version=2, order='number_ascending',
+                trusted_user_ids=[packet['owner']], required_skills=[], required_mcp=[])
+
+
+def guarded_github(token, guard):
+    def request(method, path, payload=None):
+        guard()
+        return cycle_closeout_https._request(token, method, path, payload)
+    return request
+
+
+def preview_selection(root, run, token_path):
+    packet = checked_packet(root, run, authorized=False)
+    token = token_path.read_text().strip()
+    def guard():
+        if checked_packet(root, run, authorized=False) != packet:
+            raise PilotStop('orbita_scope_changed')
+    request = guarded_github(token, guard)
+    cycle_closeout_https.verify_token_owner(token, packet['owner'], transport=request)
+    source = OperatorGitHub(request, packet['owner'])
+    repo = request('GET', source.repo)
+    if repo['id'] != packet['repository_id'] or repo['full_name'] != packet['repository']:
+        raise PilotStop('packet_repository_changed')
+    number = packet['issue_number']
+    target = PacketIssue(number, packet['issue_node_id'], packet['body_digest'])
+    target.read(source.read, selection_profile(packet), packet['owner'])
+    guard()
+    return dict(status='selected', repository=packet['repository'], number=number,
+                issue_node_id=packet['issue_node_id'], packet=fingerprint(packet), authorized=False)
 
 
 class Candidate:
@@ -124,7 +162,7 @@ def run_worker(root, state, run, packet, exchange):
     if Path('/var/run/docker.sock').exists():
         raise PilotStop('worker_has_daemon_access')
     recovery = Recovery(state / 'window.sqlite')
-    PilotWindow.for_controller(recovery, run)
+    window = PilotWindow.for_controller(recovery, run)
     bundle = Path('/bundle')
     if bundle_digest(bundle) != packet['skills_bundle']:
         raise PilotStop('skill_admission_revoked')
@@ -140,9 +178,10 @@ def run_worker(root, state, run, packet, exchange):
     except (AuthStopped, OSError, TimeoutError):
         raise PilotStop('codex_auth_not_ready') from None
     token = GITHUB_TOKEN_PATH.read_text().strip()
-    def request(method, path, payload=None):
+    def guard():
         permission()
-        return cycle_closeout_https._request(token, method, path, payload)
+        window.remaining()
+    request = guarded_github(token, guard)
     source = OperatorGitHub(request, packet['owner'])
     parent = request('GET', source.repo + '/git/commits/' + PROFILE.revision)
     if parent['sha'] != PROFILE.revision or parent['tree']['sha'] != PROFILE.project_tree:
@@ -152,10 +191,9 @@ def run_worker(root, state, run, packet, exchange):
         skills=dict(path='/bundle/skills', container_path='/bundle/skills'),
         sandbox=dict(use='deerflow.sandbox.local:LocalSandboxProvider')))
     role = NativeEngineeringRole(bundle, bundle / 'profiles/activation.json', config)
-    selection = dict(repo=PROFILE.repo, base='main', version=2, order='number_ascending',
-                     trusted_user_ids=[packet['owner']], required_skills=[], required_mcp=[])
+    selection = selection_profile(packet)
     policy = dict(merge=True, budget=1, required_checks=list(CHECKS))
-    goal = dict(repository=PROFILE.repo, issue_number=64, revision=PROFILE.revision, goal='Correct Orbita CI watcher',
+    goal = dict(repository=PROFILE.repo, issue_number=packet['issue_number'], revision=PROFILE.revision, goal='Correct Orbita CI watcher',
         criteria=packet['criteria'], constraints=['Only edit the two approved paths. Checks: regression, build, full.'],
         decisions=[])
 
@@ -182,12 +220,11 @@ def run_worker(root, state, run, packet, exchange):
     cycle = ProfileCycle(recovery, 'orbita', selection, revision=PROFILE.revision, policy=policy,
         owner=packet['owner'], github=source.read, post=source.claim, claim_state=claims, execution_state=execution,
         project=project)
-    task = dict(ready=True, repository=PROFILE.repo, issue_number=64, run_id=run)
+    task = dict(ready=True, repository=packet['repository'], issue_number=packet['issue_number'], run_id=run)
     while True:
         result = cycle.run(run, task=task)
         if result['next_action'] not in ('wait_review', 'wait_main_ci'):
             break
-        window = PilotWindow.for_controller(recovery, run)
         permission()
         time.sleep(min(15, window.remaining()))
     return {k:result[k] for k in ('next_action','stop_reason','owner_notice') if k in result}
@@ -195,13 +232,17 @@ def run_worker(root, state, run, packet, exchange):
 
 def main(argv=None, *, protocol=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=('launch', 'worker', 'broker'))
+    parser.add_argument('mode', choices=('preflight', 'launch', 'worker', 'broker'))
     parser.add_argument('--root', type=Path, default=Path('/operator'))
     parser.add_argument('--state', type=Path, default=Path('/state'))
     parser.add_argument('--run', required=True)
     parser.add_argument('--github-token-file', type=Path)
     args = parser.parse_args(argv)
     try:
+        if args.mode == 'preflight':
+            result = preview_selection(args.root, args.run, args.github_token_file or GITHUB_TOKEN_PATH)
+            print(canonical(result), flush=True)
+            return 0
         packet = granted_packet(args.root, args.run)
         if args.mode == 'launch':
             from tools.orbita_operator_launch import launch
@@ -256,8 +297,11 @@ def main(argv=None, *, protocol=None):
                         raise
                     reply['stop_reason'] = str(exc)
                 print(canonical(reply), file=replies, flush=True)
+    except ForeignComment as exc:
+        print(canonical(dict(next_action='stop', stop_reason='foreign_issue_comment', comment_id=exc.comment_id)))
+        return 1
     except (PilotStop, Diagnostic, OSError, KeyError, ValueError, TypeError) as exc:
-        reason = str(exc) if isinstance(exc, PilotStop) else 'operator_input_or_transport_unconfirmed'
+        reason = str(exc) if isinstance(exc, (PilotStop, Diagnostic)) else 'operator_input_or_transport_unconfirmed'
         print(canonical(dict(next_action='stop', stop_reason=reason)), flush=True)
         return 1
 
