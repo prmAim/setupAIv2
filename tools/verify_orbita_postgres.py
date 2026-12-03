@@ -5,6 +5,7 @@ network has no egress and the host engine socket is never mounted.
 """
 import argparse
 import base64
+from contextlib import contextmanager
 import json
 import subprocess
 import tempfile
@@ -16,7 +17,7 @@ from tools.orbita_runner import CAPITAL_COMMANDS, COMMANDS, CURRENCY_COMMANDS, O
 from tools.project_gate import tree_id
 from tools.orbita_pilot_worker import broker_command
 
-ENGINE = 'sha256:3ef33f2e220b79ed3ef3b99d81746f06f306cd6340e2cb7331d17ae996e74cb6'
+ENGINE = 'docker@sha256:3ef33f2e220b79ed3ef3b99d81746f06f306cd6340e2cb7331d17ae996e74cb6'
 IMAGES = ['postgres:17.11', 'postgres:17.11-alpine', 'testcontainers/ryuk:0.14.0']
 
 
@@ -32,6 +33,35 @@ def check_it_coverage(result, files):
     return result
 
 
+def docker_command(deadline, *args, cleanup=False, timeout=180, **kwargs):
+    return broker_command(['docker', *args], deadline=deadline, cleanup=cleanup, timeout=timeout, **kwargs)
+
+
+@contextmanager
+def it_engine(deadline, *, command=docker_command):
+    """Own the disposable engine and internal network for one trusted broker operation."""
+    name = 'orbita-it-' + uuid.uuid4().hex
+    try:
+        command(deadline, 'network', 'create', '--internal', name)
+        try:
+            command(deadline, 'run', '-d', '--pull=never', '--privileged', '--network', name,
+                           '--name', name, '--network-alias', 'engine', '-e', 'DOCKER_TLS_CERTDIR=',
+                           ENGINE, 'dockerd', '--host=unix:///var/run/docker.sock',
+                           '--host=tcp://0.0.0.0:2375', '--tls=false')
+            for _ in range(30):
+                if command(deadline, 'exec', name, 'docker', 'info', timeout=10,
+                                  capture_output=True, check=False).returncode == 0:
+                    break
+                time.sleep(deadline.timeout(1) if deadline is not None else 1)
+            else:
+                raise RuntimeError('isolated Docker engine unavailable')
+            yield name
+        finally:
+            command(deadline, 'rm', '-fv', name, cleanup=True)
+    finally:
+        command(deadline, 'network', 'rm', name, cleanup=True)
+
+
 def verify(bundle, *, capital_only=False, ordering_only=False, currency_only=False, deadline=None):
     files = {k: base64.b64decode(v, validate=True) for k, v in bundle['files'].items()}
     commands = ORDERING_COMMANDS if ordering_only else CAPITAL_COMMANDS if capital_only else COMMANDS
@@ -39,38 +69,15 @@ def verify(bundle, *, capital_only=False, ordering_only=False, currency_only=Fal
         commands = CURRENCY_COMMANDS
     if not reviewed_it_run(tree_id(files, bundle['modes']), commands):
         raise ValueError('reviewed Orbita tree required')
-    name = 'orbita-it-' + uuid.uuid4().hex
-    def timeout(seconds):
-        return deadline.timeout(seconds) if deadline is not None else seconds
-
-    def docker(*args, cleanup=False, **kwargs):
-        return broker_command(['docker', *args], deadline=deadline, cleanup=cleanup, timeout=180, **kwargs)
     with tempfile.TemporaryDirectory() as tmp:
         archive = str(Path(tmp) / 'images.tar')
-        docker('image', 'save', '-o', archive, *IMAGES)
-        try:
-            docker('network', 'create', '--internal', name)
-            try:
-                docker('run', '-d', '--pull=never', '--privileged', '--network', name,
-                       '--name', name, '--network-alias', 'engine', '-e', 'DOCKER_TLS_CERTDIR=',
-                       ENGINE, 'dockerd', '--host=unix:///var/run/docker.sock',
-                       '--host=tcp://0.0.0.0:2375', '--tls=false')
-                for _ in range(30):
-                    if broker_command(['docker', 'exec', name, 'docker', 'info'], deadline=deadline,
-                                      capture_output=True, check=False, timeout=10).returncode == 0:
-                        break
-                    time.sleep(timeout(1))
-                else:
-                    raise RuntimeError('isolated Docker engine unavailable')
-                with open(archive, 'rb') as stream:
-                    docker('exec', '-i', name, 'docker', 'load', stdin=stream)
-                result = run(files, bundle['modes'], IT_RUNNER_IMAGE, it_network=name,
-                             commands=commands, deadline=deadline)
-                return check_it_coverage(result, files) if commands == COMMANDS else result
-            finally:
-                docker('rm', '-fv', name, cleanup=True)
-        finally:
-            docker('network', 'rm', name, cleanup=True)
+        docker_command(deadline, 'image', 'save', '-o', archive, *IMAGES)
+        with it_engine(deadline) as name:
+            with open(archive, 'rb') as stream:
+                docker_command(deadline, 'exec', '-i', name, 'docker', 'load', stdin=stream)
+            result = run(files, bundle['modes'], IT_RUNNER_IMAGE, it_network=name,
+                         commands=commands, deadline=deadline)
+            return check_it_coverage(result, files) if commands == COMMANDS else result
 
 
 if __name__ == '__main__':

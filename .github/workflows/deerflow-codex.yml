@@ -28,6 +28,8 @@ on:
       - 'tools/orbita_pilot_worker.py'
       - 'tools/orbita_runner.py'
       - 'tools/verify_orbita_deadline.py'
+      - 'tools/verify_orbita_postgres.py'
+      - 'tests/test_orbita_it_cleanup.py'
       - 'tests/test_verify_orbita_deadline.py'
       - 'tools/build_orbita_runner.py'
       - 'infra/runner/**'
@@ -57,6 +59,8 @@ jobs:
             sleep "$((15 * attempt))"
           done
           docker pull --platform linux/amd64 python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89
+          ENGINE=$(python3 -c 'from tools.verify_orbita_postgres import ENGINE; print(ENGINE)')
+          docker pull --platform linux/amd64 "$ENGINE"
           curl --fail --location --proto '=https' --tlsv1.2 --output /tmp/codex.tar.gz https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-x86_64-unknown-linux-musl.tar.gz
       - name: Build with verified checksums and network disabled
         run: python3 tools/build_deerflow_codex.py --codex-archive /tmp/codex.tar.gz
@@ -74,6 +78,8 @@ jobs:
             -B -m pytest /tests -q -p no:cacheprovider
       - name: Verify Linux worker deadline and Orbita runner cleanup
         run: python3 -m tools.verify_orbita_deadline
+      - name: Verify removal of the expired IT engine and internal network
+        run: python3 -m tools.verify_orbita_deadline --it-engine
       - name: Check profile with isolated host-brokered runner
         run: python3 -m tools.verify_profile_runner
       - name: Check process restart and publication without external network
