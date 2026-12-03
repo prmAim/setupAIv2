@@ -1,6 +1,7 @@
 """Linux host launcher. The Docker endpoint stays with the broker."""
 from contextlib import ExitStack
 import io
+import json
 import os
 from pathlib import Path
 import re
@@ -10,13 +11,36 @@ import tarfile
 import tempfile
 
 from tools.orbita_pilot_worker import PilotStop, RUN_SECONDS
+from tools.cycle_recovery import fingerprint
+from tools.claim_issue import locked
+
+
+def reconcile_worker(docker, name, binding, image):
+    found = subprocess.check_output(docker + ['ps','-aq','--no-trunc','--filter',f'name=^/{name}$'],text=True).strip()
+    if not found:
+        return
+    if not re.fullmatch('[0-9a-f]{64}',found):
+        raise PilotStop('worker_identity_unconfirmed')
+    row, = json.loads(subprocess.check_output(docker + ['container','inspect',found]))
+    if (row['Id'] != found or row['Name'] != '/' + name or row['Image'] != image
+            or (row['Config']['Labels'] or {}).get('setupai.orbita.pilot') != binding):
+        raise PilotStop('worker_identity_unconfirmed')
+    if row['State']['Status'] not in ('created','exited') or row['State']['Running']:
+        raise PilotStop('prior_worker_active')
+    # A racing start must fail removal. Never force-remove an earlier worker.
+    subprocess.run(docker + ['rm', found], check=True, timeout=30, stdout=subprocess.DEVNULL)
 
 
 def launch(args, packet):
     root, state = args.root.resolve(strict=True), args.state.resolve(strict=True)
-    repo = Path(__file__).resolve().parents[1]
     if sys.platform != 'linux' or not state.is_dir() or args.github_token_file is None:
         raise PilotStop('operator_host_unprepared')
+    with locked(state):
+        return launch_locked(args, packet, root, state)
+
+
+def launch_locked(args, packet, root, state):
+    repo = Path(__file__).resolve().parents[1]
     if (set(p.name for p in root.iterdir()) != {'approval.json','snapshot.json','base.json','issue.md'}
             or any(not p.is_file() or p.is_symlink() for p in root.iterdir())):
         raise PilotStop('unexpected_operator_inputs')
@@ -48,7 +72,10 @@ def launch(args, packet):
             return f'type=bind,source={path},target={target}' + ('' if writable else ',readonly')
         python = '/app/backend/.venv/bin/python'
         name = 'setupai-orbita-worker-' + args.run
-        worker = ['create','-i','--name',name,'--pull=never','--read-only','--cap-drop=ALL',
+        binding = fingerprint([args.run, packet, str(root), str(state), str(secret)])
+        reconcile_worker(docker, name, binding, image)
+        worker = ['create','-i','--name',name,'--label','setupai.orbita.pilot='+binding,
+            '--pull=never','--read-only','--cap-drop=ALL',
             '--security-opt=no-new-privileges','--pids-limit=128','--memory=1g','--tmpfs=/tmp:rw,nosuid,nodev,size=256m',
             '--env=CODEX_HOME=/run/codex','--env=DEER_FLOW_HOME=/tmp/deerflow','--env=PYTHONPATH=/probe:/opt/setupaiv2-runtime',
             '--mount',bind(source/'tools','/probe/tools'),'--mount',bind(source/'infra/deerflow/engineering-skills','/bundle'),

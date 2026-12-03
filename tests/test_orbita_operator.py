@@ -4,10 +4,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from tools.claim_issue import ForeignComment
 from tools.orbita_operator_github import OperatorGitHub
+from tools.orbita_operator import require_current
+from tools.orbita_operator_launch import reconcile_worker
+from tools.orbita_pilot_worker import PilotStop
 from tools.select_issue import Diagnostic
 
 
@@ -48,3 +51,25 @@ class OperatorCommandTests(unittest.TestCase):
         with self.assertRaises(Diagnostic):
             source.read(['--method','GET','repos/prmAim/other'])
         request.assert_not_called()
+
+    def test_replacement_grant_raises_before_request(self):
+        with patch('tools.orbita_operator.granted_packet',return_value={'new':'packet'}):
+            with self.assertRaisesRegex(PilotStop,'orbita_scope_changed'):
+                require_current(Path('unused'),'a'*32,{'original':'packet'})
+
+    def test_restart_removes_only_its_own_stopped_worker(self):
+        cid = 'e'*64
+        name = 'fixture'
+        for status, binding, expected in [('running','own','prior_worker_active'),
+                ('exited','another','worker_identity_unconfirmed'),('exited','own',None),('created','own',None)]:
+            row = dict(Id=cid,Name='/fixture',Image='image',Config=dict(Labels={'setupai.orbita.pilot':binding}),
+                       State=dict(Status=status,Running=status=='running'))
+            with self.subTest(status=status,binding=binding), patch('subprocess.check_output',
+                    side_effect=[cid,json.dumps([row])]), patch('subprocess.run') as remove:
+                if expected:
+                    with self.assertRaisesRegex(PilotStop,expected):
+                        reconcile_worker(['docker'],name,'own','image')
+                    remove.assert_not_called()
+                else:
+                    reconcile_worker(['docker'],name,'own','image')
+                    self.assertEqual(remove.call_args.args[0],['docker','rm',cid])

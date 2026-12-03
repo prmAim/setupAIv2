@@ -13,14 +13,12 @@ import time
 
 from tools import cycle_closeout_https
 from tools.cycle_recovery import Recovery, canonical, fingerprint
-from tools.deerflow_platform import codex_model_config
 from tools.deerflow_skills import bundle_digest
 from tools.draft_orbita import PATHS
 from tools.orbita_operator_github import OperatorGitHub
 from tools.orbita_pilot_worker import PilotStop, PilotWindow, RunnerDeadline, RUN_SECONDS
 from tools.orbita_pr_gate import CHECKS
 from tools.orbita_profile_check import broker_checks
-from tools.orbita_project import assemble_orbita
 from tools.orbita_runner import CI_WATCHER_TREE, COMMANDS
 from tools.profile_cycle import ProfileCycle
 from tools.project_gate import tree_id
@@ -32,6 +30,12 @@ GITHUB_TOKEN_PATH = Path('/run/secrets/orbita-github')
 
 def read_json(path):
     return json.loads(path.read_bytes(), object_pairs_hook=unique_object)
+
+
+def require_current(root, run, original):
+    if granted_packet(root, run) != original:
+        raise PilotStop('orbita_scope_changed')
+    return True
 
 
 def granted_packet(root, run):
@@ -109,6 +113,8 @@ class Candidate:
 def run_worker(root, state, run, packet, exchange):
     from deerflow.config.app_config import AppConfig
     from tools.deerflow_engineering import NativeEngineeringRole
+    from tools.deerflow_platform import codex_model_config
+    from tools.orbita_project import assemble_orbita
     if Path('/var/run/docker.sock').exists():
         raise PilotStop('worker_has_daemon_access')
     recovery = Recovery(state / 'window.sqlite')
@@ -121,7 +127,7 @@ def run_worker(root, state, run, packet, exchange):
     if fingerprint(body) != packet['body_digest']:
         raise PilotStop('orbita_identity_changed')
     def permission(*_):
-        return granted_packet(root, run) == packet
+        return require_current(root, run, packet)
     permission()
     token = GITHUB_TOKEN_PATH.read_text().strip()
     def request(method, path, payload=None):
