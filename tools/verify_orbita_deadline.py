@@ -12,7 +12,7 @@ from unittest.mock import patch
 import uuid
 
 from tools import orbita_pilot_worker as pilot
-from tools import orbita_runner
+from tools import orbita_runner, verify_orbita_postgres as postgres
 from tools.cycle_recovery import Recovery
 from tools.docker_gate import REFERENCE
 
@@ -46,7 +46,42 @@ def removed_runner(events, name, present, cleanup_delay, cleanup_start):
                 events=[row['Action'] for row in rows], present_after_cleanup=bool(present))
 
 
-def verify():
+def it_cleanup(docker, deadline):
+    cleanup_start = None
+    try:
+        with postgres.it_engine(deadline) as name:
+            engine, = json.loads(docker('container', 'inspect', name))
+            network, = json.loads(docker('network', 'inspect', name))
+            cid, nid = engine['Id'], network['Id']
+            if (not all(re.fullmatch('[0-9a-f]{64}', identity) for identity in (cid, nid))
+                    or not engine['State']['Running'] or engine['Name'] != '/' + name or network['Name'] != name
+                    or engine['Image'] != docker('image', 'inspect', '--format', '{{.Id}}', postgres.ENGINE)
+                    or network['Internal'] is not True or set(network['Containers']) != {cid}
+                    or set(engine['NetworkSettings']['Networks']) != {name} or engine['HostConfig']['PortBindings']
+                    or any(mount['Type'] != 'volume' for mount in engine['Mounts'])):
+                raise ValueError('unexpected IT engine or network')
+            # Use a fixed in-engine command. No candidate files or PostgreSQL image archive enter the daemon.
+            try:
+                postgres.docker_command(deadline, 'exec', name, 'sleep', '90')
+            except pilot.PilotStop:
+                cleanup_start = time.clock_gettime(time.CLOCK_BOOTTIME) - deadline.expires
+                raise
+    except pilot.PilotStop as exc:
+        if str(exc) != 'pilot_deadline_exceeded' or cleanup_start is None:
+            raise
+    else:
+        raise RuntimeError('IT operation returned without expiry')
+    cleanup_delay = time.clock_gettime(time.CLOCK_BOOTTIME) - deadline.expires
+    if not 0 <= cleanup_start <= 7 or not cleanup_start <= cleanup_delay <= 35:
+        raise ValueError('IT cleanup outside the probe time limits')
+    if (docker('ps', '--all', '--quiet', '--no-trunc', '--filter', 'id=' + cid)
+            or docker('network', 'ls', '--quiet', '--no-trunc', '--filter', 'id=' + nid)):
+        raise ValueError('IT engine or private network remains after cleanup')
+    return dict(engine=cid, network=nid, name=name, internal=True, engine_present=False, network_present=False,
+                cleanup_start_seconds=cleanup_start, cleanup_delay_seconds=cleanup_delay)
+
+
+def verify(*, it=False):
     if not hasattr(time, 'CLOCK_BOOTTIME'):
         raise RuntimeError('run the broker on a Linux Docker host')
     run_id = uuid.uuid4()
@@ -83,6 +118,11 @@ def verify():
         if (received['run'] != run_id.hex or deadline.expires != received['start'] + PROBE_SECONDS
                 or not 0 < deadline.timeout(pilot.RUN_SECONDS) <= PROBE_SECONDS - TRANSIT_SECONDS):
             raise ValueError('worker deadline changed in transit')
+
+        if it:
+            receipt = it_cleanup(docker, deadline)
+            return dict(status='passed', run=run_id.hex, worker_start=received['start'],
+                        broker_deadline=asdict(deadline), stop_reason='pilot_deadline_exceeded', **receipt)
 
         since = str(int(time.time()) - 1)
         cleanup = []
@@ -121,8 +161,9 @@ def verify():
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--worker', metavar='RUN')
+    parser.add_argument('--it-engine', action='store_true')
     args = parser.parse_args()
     if args.worker:
         worker(args.worker)
     else:
-        print(json.dumps(verify()))
+        print(json.dumps(verify(it=args.it_engine)))
