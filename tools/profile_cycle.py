@@ -38,7 +38,7 @@ class ProfileCycle:
             raise ValueError('invalid_run')
         key = 'profile:' + run
         state = self.recovery.progress(key) or {}
-        if 'owner_notice' in state or state.get('stop_reason') == 'github_review_required':
+        if 'owner_notice' in state or state.get('stop_reason') in ('github_review_required', 'candidate_requires_it_review'):
             return state
 
         def save(**changes):

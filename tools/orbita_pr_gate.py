@@ -123,7 +123,19 @@ class PublishedOrbitaPR:
 
     def checks(self, expected):
         path = 'repos/prmAim/orbita/commits/' + expected['head'] + '/check-runs?filter=latest&per_page=100'
-        return required_ci(expected['head'], self.request('GET', path))
+        page = self.request('GET', path)
+        if required_ci(expected['head'], page):
+            return True
+        rows = [row for row in page['check_runs'] if row['name'] in CHECKS]
+        if any(row['status'] == 'completed' and row['conclusion'] != 'success' for row in rows):
+            raise PilotStop('pr_ci_not_successful')
+        # Project pending runs to success only to validate the complete set and its origins.
+        projected = [row | dict(status='completed', conclusion='success')
+                     if row['status'] in ('queued', 'in_progress', 'requested', 'waiting', 'pending')
+                     and row.get('conclusion') is None else row for row in page['check_runs']]
+        if not required_ci(expected['head'], page | dict(check_runs=projected)):
+            raise PilotStop('pr_ci_unconfirmed')
+        return False
 
     def merge(self, expected):
         path = f"repos/prmAim/orbita/pulls/{expected['pr']}/merge"

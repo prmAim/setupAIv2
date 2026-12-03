@@ -6,6 +6,7 @@ import re
 from tools import orbita_runner, verify_orbita_postgres
 from tools.draft_orbita import REGRESSION
 from tools.project_gate import tree_id
+from tools.orbita_pilot_worker import PilotStop
 
 # Exercise the regression on the unchanged baseline before the first model edit.
 REPRO = """import runpy
@@ -119,7 +120,7 @@ def broker_checks(profile, baseline, modes, tree, edits, *, deadline):
             return evidence
         profile.check_run(report, commands, tree)
     if tree != orbita_runner.CI_WATCHER_TREE:
-        raise ValueError('full IT requires the reviewed Orbita #64 tree')
+        raise PilotStop('candidate_requires_it_review')
     deadline.timeout(1)
     bundle = dict(modes=modes, files={p: base64.b64encode(data).decode('ascii') for p, data in files.items()})
     evidence['full'] = verify_orbita_postgres.verify(bundle, deadline=deadline)

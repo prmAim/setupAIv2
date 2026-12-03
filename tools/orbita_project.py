@@ -126,7 +126,8 @@ class OrbitaProject:
 
 def assemble_orbita(*, profile, selection, policy, owner, goal, identity, issue_body, checked,
                     token, journal, baseline, file_modes, role, tools, files, snapshot, check=None, check_broker=None,
-                    review, remote, workflows, ci_request, evidence, permission, workspace=None, full_runner_evidence=None):
+                    review, remote, workflows, ci_request, evidence, permission, workspace=None, full_runner_evidence=None,
+                    publisher_request=None):
     """Trusted inputs only. Permission queries with claim=None check grants, never take a claim."""
     try:
         if (not isinstance(profile, OrbitaProfile) or selection['repo'] != profile.repo
@@ -143,7 +144,7 @@ def assemble_orbita(*, profile, selection, policy, owner, goal, identity, issue_
             inspect.signature(check_broker).bind(profile.project_tree, None, deadline=None)
             check = OrbitaCheck(profile, baseline, file_modes, files, snapshot, check_broker)
         goal, identity = json.loads(canonical([goal, identity]))
-        publisher = GitHubDrafts(profile, None, token)
+        publisher = GitHubDrafts(profile, None, token, request=publisher_request)
         draft = Draft(profile, None, None, None, publisher, journal)
         closeout = closeout_factory(goal, identity=identity, body=issue_body, checked=checked,
                                     owner=owner, token=token)

@@ -13,13 +13,16 @@ from .draft_orbita import OrbitaProfile
 
 
 class GitHubDrafts:
-    def __init__(self, profile, directory, token):
+    def __init__(self, profile, directory, token, *, request=None):
         self.profile = profile
         self.directory = directory
         self._token = token
+        self._transport = request
 
     def _request(self, path, body=None):
         # Private transport: callers below supply fixed endpoint families, not issue text.
+        if self._transport is not None:
+            return self._transport('GET' if body is None else 'POST', f'repos/{self.profile.repo}/{path}', body)
         with tempfile.TemporaryDirectory() as config:
             args = ['/usr/bin/gh', 'api', '--hostname', 'github.com', '--method',
                     'GET' if body is None else 'POST', f'repos/{self.profile.repo}/{path}']
