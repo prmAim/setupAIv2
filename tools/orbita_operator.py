@@ -13,7 +13,7 @@ import sys
 import time
 
 from tools import cycle_closeout_https
-from tools.claim_issue import ForeignComment, read_packet_issue
+from tools.claim_issue import ForeignComment, PacketIssue
 from tools.cycle_recovery import Recovery, canonical, fingerprint
 from tools.deerflow_skills import bundle_digest
 from tools.draft_orbita import PATHS
@@ -28,6 +28,7 @@ from tools.project_gate import tree_id
 from tools.select_issue import Diagnostic, unique_object
 from tools.verify_orbita_profile_check import PROFILE, broker_request, load_bundle, message
 
+CRITERIA_DIGEST = '49b6bb05a184329532ee138c82ece54da90d4d6bf24d4a5a4f5dc74f8186b546'
 GITHUB_TOKEN_PATH = Path('/run/secrets/orbita-github')
 
 
@@ -56,7 +57,7 @@ def checked_packet(root, run, *, authorized):
             or not re.fullmatch('[0-9a-f]{40}', packet['setupai_commit'])
             or not re.fullmatch('sha256:[0-9a-f]{64}', packet['candidate_runtime_image'])
             or packet['body_digest'] != '7efe9f46a543109aa083c28af0c324817afc7f94d34427a1f8f307b6882ec600'
-            or fingerprint(packet['criteria']) != '49b6bb05a184329532ee138c82ece54da90d4d6bf24d4a5a4f5dc74f8186b546'
+            or fingerprint(packet['criteria']) != CRITERIA_DIGEST
             or packet['branch_format'] != 'setupai/64-<run_id>'
             or packet['repository'] != PROFILE.repo or packet['issue_number'] != 64
             or packet['owner'] != 35400207 or packet['repository_id'] != 1450352775
@@ -93,8 +94,8 @@ def preview_selection(root, run, token_path):
     if repo['id'] != packet['repository_id'] or repo['full_name'] != packet['repository']:
         raise PilotStop('packet_repository_changed')
     number = packet['issue_number']
-    read_packet_issue(source.read, selection_profile(packet), number, packet['issue_node_id'],
-                      packet['owner'], body_digest=packet['body_digest'])
+    target = PacketIssue(number, packet['issue_node_id'], packet['body_digest'])
+    target.read(source.read, selection_profile(packet), packet['owner'])
     if checked_packet(root, run, authorized=False) != packet:
         raise PilotStop('orbita_scope_changed')
     return dict(status='selected', repository=packet['repository'], number=number,

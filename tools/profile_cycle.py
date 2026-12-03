@@ -57,7 +57,7 @@ class ProfileCycle:
             return save(next_action='stop', stop_reason=self.project.reason, failure_stage='admission', approvals=None)
         if getattr(self.project, 'candidate_runner', False) is not True:
             return save(next_action='stop', stop_reason='candidate_runner_unavailable')
-        from tools.claim_issue import ForeignComment, resume_or_claim, verify_owned_claim
+        from tools.claim_issue import ForeignComment, PacketIssue, resume_or_claim, verify_owned_claim
         from tools.engineering_resume import resume_engineering
         from tools.cycle_publication import publish_cycle
         from tools.cycle_closeout import IssueCloseout
@@ -151,6 +151,11 @@ class ProfileCycle:
                 if not project.authorize('claim', None):
                     return save(next_action='stop', stop_reason='claim_not_authorized')
                 save(claim_started=True, next_action='claim')
+                packet_issue = None
+                if pilot and project.target['issue_number'] == 64:
+                    packet_issue = PacketIssue(project.target['issue_number'], project.identity['issue_node_id'],
+                                               project.body_digest)
+
                 def post(*args):
                     if (self.policy != binding['policy'] or self.profile != binding['profile']
                             or task is not None and args[:2] != (task['repository'], task['issue_number'])
@@ -162,16 +167,20 @@ class ProfileCycle:
                     save(issue_identity=observed)
                     if window:
                         window.remaining()
+                    if packet_issue is not None:
+                        packet_issue.read(self.github, self.profile, self.owner)
                     return self.post(*args)
                 claim = resume_or_claim(self.name, run, profile=self.profile,
                     github=self.github, post=post, approved_repo=self.profile['repo'],
                     owner=self.owner, state=self.claim_state,
                     expected_number=task['issue_number'] if task else None,
-                    packet_node_id=project.identity['issue_node_id'] if pilot and project.target['issue_number'] == 64 else None)
+                    packet_issue=packet_issue)
                 if claim['status'] == 'no_work':
                     return save(next_action='no_work', stop_reason='queue_empty')
                 if claim['status'] == 'foreign_comment':
                     return wait_for_owner(claim['repo'], claim['number'], claim['comment_id'])
+                if claim['status'] == 'packet_issue_rejected':
+                    return save(next_action='stop', stop_reason=claim['reason'], claim_result=claim)
                 if claim['status'] not in ('claimed', 'verified_only'):
                     reason = 'next_task_changed' if claim.get('reason') == 'next_task_changed' else 'claim_unconfirmed'
                     return save(next_action='stop', stop_reason=reason, claim_result=claim)

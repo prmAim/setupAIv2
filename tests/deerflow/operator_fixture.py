@@ -66,6 +66,8 @@ def use_operator_command(tmp_path, cycle, fixture, remote, tested, git_request, 
             return cycle.github(['--method','GET',path])
         if path.startswith((prefix+'git/',prefix+'pulls')):
             return git_request(path[len(prefix):],payload)
+        if path.startswith(prefix+'issues?'):
+            raise AssertionError('A packet-bound worker must never select from the night queue')
         if '&page=' in path:
             return remote.github(['--method','GET',path.rsplit('&page=',1)[0]])[0]
         return cycle.github(['--method','GET',path])
