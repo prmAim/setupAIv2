@@ -52,16 +52,16 @@ def verify():
     run_id = uuid.uuid4()
     source = Path(__file__).resolve().parents[1] / 'tools'
     with tempfile.TemporaryDirectory() as config:
-        def docker(*args):
+        def docker(*args, check=True):
             return subprocess.run(['docker', '--host', 'unix:///var/run/docker.sock', '--config', config, *args],
-                                  env={'PATH': os.defpath}, capture_output=True, text=True, check=True,
+                                  env={'PATH': os.defpath}, capture_output=True, text=True, check=check,
                                   timeout=60).stdout.strip()
 
         image = docker('image', 'inspect', '--format', '{{.Id}}', REFERENCE)
         supervisor = 'setupai-deadline-worker-' + run_id.hex
         selector = 'name=^/' + supervisor + '$'
         try:
-            received = json.loads(docker('run', '--name', supervisor, '--pull=never', '--network=none', '--read-only',
+            received = json.loads(docker('run', '--rm', '--name', supervisor, '--pull=never', '--network=none', '--read-only',
                 '--cap-drop=ALL', '--security-opt=no-new-privileges', '--user=65534:65534', '--pids-limit=32',
                 '--memory=128m', '--tmpfs=/tmp:rw,nosuid,nodev,size=16m', '--env=PYTHONPATH=/probe',
                 '--mount', f'type=bind,source={source},target=/probe/tools,readonly', '--entrypoint=python3', image,
@@ -73,7 +73,8 @@ def verify():
             if cid:
                 if not re.fullmatch('[0-9a-f]{64}', cid):
                     raise RuntimeError('supervisor identity unconfirmed')
-                docker('rm', '-f', cid)
+                # Auto-removal can race this fallback; successful readback is decisive.
+                docker('rm', '-f', cid, check=False)
                 if docker('ps', '--all', '--quiet', '--filter', selector):
                     raise RuntimeError('supervisor cleanup unconfirmed')
         # Consume part of the original interval before the broker accepts the message.
