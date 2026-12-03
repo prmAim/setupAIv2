@@ -217,6 +217,47 @@ python -m tools.orbita_pilot_worker <recovery.sqlite> <run_id> <worker-executabl
 
 ## Проверки до допуска и доказательства
 
+Для полного офлайн-прогона профиля #64 нужен доверенный Linux Docker-хост
+с уже подготовленными образами Orbita, PostgreSQL, Ryuk, IT engine и DeerFlow.
+Брокер выполняется штатным процессом на этом хосте. Worker получает только
+исходники инструментов, закреплённые skills и закрытый пакет из `base.json`,
+`candidate.json` (экспорты Git с полями `files` в base64 и `modes`) и
+`snapshot.json` (согласованный снимок #64). Экспорты остаются у оператора.
+Из корня checkout, в Bash с локальным Docker и его стандартным Unix endpoint:
+
+```bash
+set -eu
+: "${PACKET:?absolute path to private offline inputs}"
+IMAGE=$(python3 -c 'import json; print(json.load(open(".scratch/deerflow-codex/image.json"))["image"])')
+RUN=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')
+PY=/app/backend/.venv/bin/python
+coproc BROKER { python3 -m tools.verify_orbita_profile_check broker --input "$PACKET"; }
+broker_pid=$BROKER_PID
+exec {read_reply}<&"${BROKER[0]}" {send_request}>&"${BROKER[1]}"
+original_in=${BROKER[1]}
+original_out=${BROKER[0]}
+exec {original_in}>&- {original_out}<&-
+docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+  --security-opt=no-new-privileges --pids-limit=128 --memory=1g \
+  --tmpfs=/tmp:rw,nosuid,nodev,size=256m --env=DEER_FLOW_HOME=/tmp/deerflow \
+  --env=PYTHONPATH=/probe:/opt/setupaiv2-runtime \
+  --mount "type=bind,source=$PWD/tools,target=/probe/tools,readonly" \
+  --mount "type=bind,source=$PWD/infra/deerflow/engineering-skills,target=/bundle,readonly" \
+  --mount "type=bind,source=$PACKET,target=/input,readonly" --entrypoint "$PY" \
+  "$IMAGE" -B -m tools.orbita_pilot_worker /tmp/profile-check.sqlite "$RUN" \
+  "$PY" -B -m tools.verify_orbita_profile_check worker --input /input --run "$RUN" \
+  <&"$read_reply" >&"$send_request"
+exec {send_request}>&- {read_reply}<&-
+wait "$broker_pid"
+```
+
+Критерий успеха — оба процесса завершились с кодом 0, worker записал в stderr
+квитанцию `linux_broker` с исходным RED, одним проверенным деревом для
+regression/build/full и `publisher_accepted=true`. Брокер сверяет оба запроса
+с локальным пакетом и одним абсолютным дедлайном Linux. Режим `replay` читает
+готовые `red.json` и `green.json` в worker и проверяет передачу издателю.
+Его квитанция `receipt_replay` подтверждает только эту часть.
+
 | Gate | Требуемое подтверждение |
 | --- | --- |
 | Scope | Безвредные secret/foreign markers не попадают в модель, runner или логи; выход за scope отвергается |

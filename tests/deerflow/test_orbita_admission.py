@@ -8,6 +8,7 @@ from test_profile_cycle import fixture_cycle, RUN, MERGE
 from tools.draft_orbita import OrbitaProfile, PATHS, REGRESSION
 from tools.orbita_project import assemble_orbita
 from tools.orbita_runner import COMMANDS
+from tools.orbita_profile_check import REPRODUCTION
 from tools.project_gate import tree_id
 
 
@@ -148,6 +149,20 @@ def pilot(root, *, merge=True, issue_number=1, **changes):
         tools=[read_candidate, write_candidate], files=files, snapshot=snapshot, check=check, review=remote.review, remote=remote,
         workflows={10: '.github/workflows/ci.yml', 11: '.github/workflows/java.yml'}, ci_request=ci, evidence=cycle.project.evidence,
         permission=lambda phase, approval, claim: True)
+    if issue_number == 64:
+        def broker(tree, edits, *, deadline):
+            assert 0 < deadline.timeout(3600) <= 3600
+            if edits is None:
+                assert tree == profile.project_tree
+                directory, argv = REPRODUCTION[0]
+                red = dict(status='failed', tree=tree, image=profile.image, container='1'*64,
+                    tracked_inputs_unchanged=True, network='none', stages=[dict(directory=directory,
+                    command=list(argv), exit=1, diagnostic='orbita64: stale success')])
+                return {'reproduction': red}
+            assert edits == json.loads(profile.pack(base, candidate, modes, tree))
+            return runner_receipts(profile, tree)
+        options.pop('check')
+        options['check_broker'] = broker
     cycle.project = assemble_orbita(**(options | changes))
     return cycle, fixture, remote, dict(ready=True, repository=profile.repo, issue_number=issue_number, run_id=RUN)
 
@@ -185,6 +200,13 @@ def test_revocation_after_claim_blocks_first_model(tmp_path):
     assert remote.effects == ['claim'] and fixture.seen == []
     assert cycle.run(RUN, task=task)['stop_reason'] == 'orbita_permission_missing'
     assert remote.effects == ['claim'] and fixture.seen == []
+
+
+def test_orbita64_broker_without_deadline_is_rejected_before_claim(tmp_path):
+    cycle, fixture, remote, task = pilot(tmp_path, issue_number=64, check_broker=lambda tree, edits: {})
+    result = cycle.run(RUN, task=task)
+    assert result['stop_reason'] == 'orbita_dependency_missing'
+    assert remote.effects == [] and fixture.seen == []
 
 
 @pytest.mark.parametrize('merge,number,external', [(False, 1, False), (True, 1, False), (True, 64, False), (True, 64, True)])

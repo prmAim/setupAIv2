@@ -7,6 +7,7 @@ import argparse
 import base64
 from contextlib import contextmanager
 import json
+import os
 import subprocess
 import tempfile
 import time
@@ -34,6 +35,11 @@ def check_it_coverage(result, files):
 
 
 def docker_command(deadline, *args, cleanup=False, timeout=180, **kwargs):
+    if deadline is not None and os.name == 'posix':
+        # Match the local endpoint used by the mount-free Orbita runner.
+        with tempfile.TemporaryDirectory() as config:
+            return broker_command(['docker', '--host', 'unix:///var/run/docker.sock', '--config', config, *args],
+                                  env={'PATH': os.defpath}, deadline=deadline, cleanup=cleanup, timeout=timeout, **kwargs)
     return broker_command(['docker', *args], deadline=deadline, cleanup=cleanup, timeout=timeout, **kwargs)
 
 

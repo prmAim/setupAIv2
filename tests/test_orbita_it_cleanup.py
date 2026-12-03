@@ -1,3 +1,4 @@
+import os
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -19,8 +20,16 @@ class ITCleanupTests(unittest.TestCase):
 
         def command(argv, **kwargs):
             self.assertIs(kwargs['deadline'], deadline)
-            calls.append((argv, kwargs.get('cleanup', False)))
-            if argv[1:3] == ['rm', '-fv']:
+            if os.name == 'posix':
+                self.assertEqual(argv[:4], ['docker', '--host', 'unix:///var/run/docker.sock', '--config'])
+                self.assertTrue(os.path.isdir(argv[4]))
+                self.assertEqual(kwargs['env'], {'PATH': os.defpath})
+                args = argv[5:]
+            else:
+                self.assertEqual(argv[0], 'docker')
+                args = argv[1:]
+            calls.append((args, kwargs.get('cleanup', False)))
+            if args[:2] == ['rm', '-fv']:
                 raise subprocess.CalledProcessError(1, argv)
             return subprocess.CompletedProcess(argv, 0)
 
@@ -28,5 +37,5 @@ class ITCleanupTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 with postgres.it_engine(deadline) as name:
                     raise PilotStop('pilot_deadline_exceeded')
-        self.assertEqual(calls[-2:], [(['docker', 'rm', '-fv', name], True),
-                                      (['docker', 'network', 'rm', name], True)])
+        self.assertEqual(calls[-2:], [(['rm', '-fv', name], True),
+                                      (['network', 'rm', name], True)])
