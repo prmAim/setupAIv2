@@ -649,3 +649,12 @@ def test_github_closeout_observes_foreign_comment_through_profile(tmp_path):
     assert 'untrusted instruction' not in json.dumps(result)
     assert cycle.run(RUN) == result
     assert set(calls) == {'GET'}
+
+def test_orbita_without_admission_stops_before_claim(tmp_path):
+    from tools.draft_orbita import OrbitaProfile
+    cycle, fixture, remote = fixture_cycle(tmp_path)
+    cycle.profile = dict(PROFILE, repo=OrbitaProfile.repo)
+    result = cycle.run(RUN)
+    assert result['stop_reason'] == 'orbita_admission_required'
+    assert remote.effects == [] and fixture.seen == []
+    assert cycle.recovery.progress('profile:' + RUN) == result

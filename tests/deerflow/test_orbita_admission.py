@@ -1,0 +1,219 @@
+"""One-Issue controller with synthetic provider, runner and GitHub transports."""
+import json
+from unittest.mock import Mock, patch
+
+import pytest
+
+from test_profile_cycle import fixture_cycle, RUN, MERGE
+from tools.draft_orbita import OrbitaProfile, PATHS, REGRESSION
+from tools.orbita_project import assemble_orbita
+from tools.orbita_runner import COMMANDS
+from tools.project_gate import tree_id
+
+
+def runner_receipts(profile, tree):
+    def receipt(commands):
+        stages = []
+        for directory, argv in commands:
+            reports = [dict(kind='surefire-reports', name='TEST-' + name + '.xml', tests=1,
+                            failures=0, errors=0, skipped=0)
+                       for arg in argv if arg.startswith('-Dtest=') for name in arg[7:].split(',')]
+            stages.append(dict(directory=directory, command=list(argv), exit=0, missing_classes=[], test_reports=reports))
+        return dict(status='passed', tree=tree, image=profile.image, container='f' * 64,
+                    tracked_inputs_unchanged=True, network='none', stages=stages)
+    full = receipt(COMMANDS)
+    full['network'] = 'orbita-it-' + RUN
+    full['stages'][-1]['test_reports'] = [
+        dict(kind=kind, name='TEST-p.' + name + '.xml', tests=1, failures=0, errors=0, skipped=0)
+        for kind, name in [('surefire-reports', 'Unit'), ('failsafe-reports', 'PilotIT')]]
+    return dict(regression=receipt(REGRESSION), build=receipt(COMMANDS[:-1]), full=full)
+
+
+def pilot(root, *, merge=True, **changes):
+    cycle, fixture, remote = fixture_cycle(root, merge=merge)
+    base = dict.fromkeys(PATHS, b'old') | {'backend/src/test/java/p/PilotIT.java': b'class PilotIT {}'}
+    modes = dict.fromkeys(base, '100644')
+    profile = OrbitaProfile(cycle.revision, tree_id(base, modes))
+    candidate = base | dict.fromkeys(PATHS, b'new')
+    from langchain_core.tools import tool
+    from langchain_core.language_models import BaseChatModel
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+    from test_engineering_pass import PR_BODY
+    workspace = root / 'orbita'
+    for path, data in base.items():
+        target = workspace / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+
+    def files():
+        return {path: (workspace / path).read_bytes() for path in base}
+
+    def snapshot():
+        tree = tree_id(files(), modes)
+        return dict(head=profile.revision if files() == base else 'd' * 40, tree=tree)
+
+    @tool
+    def write_candidate() -> str:
+        """Write the two approved synthetic edits."""
+        for path in PATHS:
+            (workspace / path).write_bytes(candidate[path])
+        return 'updated'
+
+    @tool
+    def read_candidate() -> str:
+        """Read the pinned candidate for review."""
+        return json.dumps(snapshot())
+
+    class Model(BaseChatModel):
+        @property
+        def _llm_type(self):
+            return 'offline-orbita'
+
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            text = '\n'.join(str(message.content) for message in messages)
+            phase = next(p for p in ('plan', 'implement', 'review-standards', 'review-spec', 'pr')
+                         if f'"phase":"{p}"' in text)
+            fixture.seen.append(phase)
+            if phase == 'implement' and not any(m.type == 'tool' for m in messages):
+                reply = AIMessage(content='', tool_calls=[dict(name='write_candidate', args={}, id='edit')])
+            else:
+                answer = {'plan': {'addition': ['regression']}} if phase == 'plan' else (
+                    dict(approved=True, head=snapshot()['head']) if phase.startswith('review') else dict(body=PR_BODY))
+                reply = AIMessage(content=json.dumps(answer))
+            return ChatResult(generations=[ChatGeneration(message=reply)])
+
+    fixture.model = Model()
+
+    def check():
+        status = 'failure' if files() == base else 'success'
+        return snapshot() | dict(status=status, checks=['regression'],
+                                 evidence=runner_receipts(profile, snapshot()['tree']))
+    fixture.profile, fixture.snapshot = profile, snapshot
+    remote.issue.update(repository=profile.repo, url=f'https://github.com/{profile.repo}/issues/1')
+    goal = cycle.project.goal(None) | dict(repository=profile.repo)
+    cycle.profile = cycle.profile | dict(repo=profile.repo)
+    def ci(path):
+        row = remote.ci(path)
+        if '?' in path:
+            first = row['workflow_runs'][0]
+        else:
+            first = row
+        second = first | dict(id=2, workflow_id=11, path='.github/workflows/java.yml',
+                              html_url=f'https://github.com/{profile.repo}/actions/runs/2')
+        if '?' in path:
+            return dict(total_count=2, workflow_runs=[first, second])
+        return second if path.endswith('/2') else first
+
+    def github(args):
+        if args[-1].endswith('/git/ref/heads/main'):
+            return dict(ref='refs/heads/main', object=dict(type='commit', sha=profile.revision))
+        return remote.github(args)
+
+    cycle.github = github
+    options = dict(profile=profile, selection=cycle.profile, policy=cycle.policy, owner=cycle.owner,
+        goal=goal, identity=dict(repository_id=7001, issue_node_id='issue-1'), issue_body='', checked=[],
+        token='fixture', journal=root / 'orbita.sqlite', baseline=base, file_modes=modes, role=fixture.role,
+        tools=[read_candidate, write_candidate], files=files, snapshot=snapshot, check=check, review=remote.review, remote=remote,
+        workflows={10: '.github/workflows/ci.yml', 11: '.github/workflows/java.yml'}, ci_request=ci, evidence=cycle.project.evidence,
+        permission=lambda phase, approval, claim: True)
+    cycle.project = assemble_orbita(**(options | changes))
+    return cycle, fixture, remote, dict(ready=True, repository=profile.repo, issue_number=1, run_id=RUN)
+
+
+@pytest.mark.parametrize('changes,number,reason', [
+    ({'workflows': {10: '.github/workflows/ci.yml'}}, 1, 'orbita_ci_policy_changed'),
+    ({'issue_body': 'changed'}, 1, 'orbita_identity_changed'),
+    ({'evidence': None}, 1, 'orbita_dependency_missing'),
+    ({'permission': lambda phase, *_: phase != 'publish'}, 1, 'orbita_permission_missing'),
+    ({}, 2, 'orbita_scope_changed'),
+    ({'identity': dict(repository_id=7002, issue_node_id='issue-1')}, 1, 'orbita_identity_changed')])
+def test_refusal_before_claim_and_model(tmp_path, changes, number, reason):
+    cycle, fixture, remote, task = pilot(tmp_path, **changes)
+    cycle.post = Mock(wraps=cycle.post)
+    with patch.object(cycle.project.draft.publisher, '_request') as publisher:
+        for _ in range(2):
+            result = cycle.run(RUN, task=task | dict(issue_number=number))
+            assert result['stop_reason'] == reason
+            assert cycle.recovery.progress('profile:' + RUN) == result
+        publisher.assert_not_called()
+    cycle.post.assert_not_called()
+    assert fixture.seen == remote.effects == []
+
+
+def test_revocation_after_claim_blocks_first_model(tmp_path):
+    cycle, fixture, remote, task = pilot(tmp_path, permission=lambda phase, scope, claim: claim is None)
+    result = cycle.run(RUN, task=task)
+    assert result['stop_reason'] == 'authorization_revoked'
+    assert remote.effects == ['claim'] and fixture.seen == []
+    assert cycle.run(RUN, task=task)['stop_reason'] == 'orbita_permission_missing'
+    assert remote.effects == ['claim'] and fixture.seen == []
+
+
+@pytest.mark.parametrize('merge', [False, True])
+def test_single_issue_pilot(tmp_path, merge):
+    cycle, fixture, remote, task = pilot(tmp_path, merge=merge,
+        permission=lambda phase, scope, claim: merge or phase not in ('merge', 'closeout'))
+    project = cycle.project
+    profile = project.draft.profile
+    candidate = project.baseline | dict.fromkeys(PATHS, b'new')
+    tested = tree_id(candidate, project.file_modes)
+    prepared = []
+    def git_request(path, body=None):
+        if path.startswith('git/matching-refs/heads/'):
+            branch = path.removeprefix('git/matching-refs/heads/')
+            sha = remote.ref(profile.repo, branch)
+            return [dict(ref='refs/heads/' + branch, object=dict(type='commit', sha=sha))] if sha else []
+        if path == 'git/commits/' + profile.revision:
+            return dict(sha=profile.revision, tree=dict(sha=profile.project_tree), committer=dict(date='now'))
+        if path == 'git/trees':
+            assert body['base_tree'] == profile.project_tree
+            assert [r['path'] for r in body['tree']] == list(PATHS)
+            rebuilt = project.baseline | {r['path']: r['content'].encode() for r in body['tree']}
+            prepared.append(tree_id(rebuilt, project.file_modes))
+            return dict(sha=prepared[-1])
+        if path in ('git/commits', 'git/commits/' + remote.head):
+            return remote.commit(profile.repo, remote.head)
+        if path == 'git/refs':
+            return remote.create_ref(profile.repo, body['ref'].removeprefix('refs/heads/'), body['sha'])
+        if path == 'pulls':
+            return remote.create_draft(profile.repo, body['head'], body['base'], 1, body=body['body'])
+        assert path.startswith('pulls?')
+        return [dict(head=dict(repo=dict(full_name=profile.repo), ref=r['branch'], sha=r['head']),
+                     base=dict(repo=dict(full_name=profile.repo), ref=r['base']), state=r['state'],
+                     draft=True, number=r['number'], body=r['body']) for r in remote.prs]
+
+    issue = 'repos/' + profile.repo + '/issues/1'
+    def https(token, method, path, payload=None):
+        if path == 'user':
+            return dict(type='User', id=cycle.owner)
+        if path.endswith('/git/ref/heads/main'):
+            return dict(ref='refs/heads/main', object=dict(type='commit', sha=MERGE))
+        if path == issue + '/comments' and method == 'POST':
+            remote.comments.append(dict(id=55, user=dict(type='User', id=cycle.owner), body=payload['body']))
+            remote.effects.append('comment')
+            return remote.comments[-1]
+        if path.startswith(issue + '/comments?'):
+            return [row | dict(issue_url='https://api.github.com/' + issue) for row in remote.comments]
+        assert path == issue
+        if method == 'PATCH':
+            remote.issue.update(payload)
+            remote.effects.append('close')
+        return remote.github(['--method', 'GET', path]) | dict(updated_at='now', state_reason=remote.issue['state_reason'])
+
+    with (patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model),
+          patch('tools.orbita_runner.CI_WATCHER_TREE', tested),
+          patch.object(project.draft.publisher, '_request', side_effect=git_request),
+          patch('tools.cycle_closeout_https._request', side_effect=https)):
+        remote.followup = True
+        result = cycle.run(RUN, task=task)
+        assert result['next_action'] == ('closeout_confirmed' if merge else 'wait_merge'), result.get('completion', result['stop_reason'])
+        assert remote.effects == ['claim', 'ref', 'pr'] + (['merge', 'comment', 'close'] if merge else [])
+        assert prepared == [tested] and result['engineering']['tree'] == tested
+        if merge:
+            completion = result['completion']
+            assert completion['closeout']['readback']['state'] == 'closed'
+            assert {r['head_sha'] for r in completion['main_ci']['runs']} == {MERGE}

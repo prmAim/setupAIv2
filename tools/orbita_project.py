@@ -1,0 +1,104 @@
+"""Operator composition for a single Orbita Issue, inert until ProfileCycle.run."""
+import json
+from dataclasses import dataclass, replace
+from hashlib import sha256
+from pathlib import Path
+
+from tools.cycle_ci import MainCI
+from tools.cycle_closeout_https import closeout_factory
+from tools.cycle_recovery import canonical, fingerprint, validate_files
+from tools.draft import Draft
+from tools.draft_github import GitHubDrafts
+from tools.draft_orbita import OrbitaProfile, PATHS
+
+
+@dataclass(frozen=True)
+class OrbitaProject:
+    draft: Draft
+    baseline: dict
+    file_modes: dict
+    role: object
+    tools: tuple
+    files: object
+    snapshot: object
+    check: object
+    review: object
+    remote: object
+    ci: MainCI
+    evidence: object
+    issue_remote_for_claim: object
+    permission: object
+    target: dict
+    identity: dict
+    body_digest: str
+    issue_snapshot: str
+    approval: str
+    full_runner_evidence: dict | None = None
+    candidate_runner = True
+
+    def goal(self, claim):
+        return self.target
+
+    def authorize(self, phase, claim):
+        return self.permission(phase, self.approval, claim) is True
+
+    def scope(self, selection, policy, owner, revision):
+        profile = self.draft.profile
+        return fingerprint(dict(selection=selection, policy=policy, owner=owner, revision=revision,
+            repo=profile.repo, base=profile.base, tree=profile.project_tree, image=profile.image,
+            paths=PATHS, issue_snapshot=self.issue_snapshot, goal=self.target, identity=self.identity,
+            workflows=self.ci.workflows if self.ci else None,
+            skills=self.role.profile_digest,
+            bundle=sha256((Path(self.role.bundle) / 'manifest.json').read_bytes()).hexdigest()))
+
+    def admit(self, cycle, task, claim):
+        p = self.draft.profile
+        if (task is None or task['issue_number'] != self.target['issue_number']
+                or task['repository'] != p.repo or cycle.profile['base'] != p.base
+                or cycle.revision != p.revision or cycle.owner not in cycle.profile['trusted_user_ids']
+                or self.scope(cycle.profile, cycle.policy, cycle.owner, cycle.revision) != self.approval):
+            return 'orbita_scope_changed'
+        if (self.file_modes.keys() != self.baseline.keys()
+                or any(mode not in ('100644', '100755') for mode in self.file_modes.values())
+                or any(self.file_modes.get(path) != '100644' for path in PATHS)):
+            return 'baseline_tree_changed'
+        if cycle.policy['merge'] and (self.ci is None or self.ci.repository != p.repo or set(self.ci.workflows.values()) != {
+                '.github/workflows/ci.yml', '.github/workflows/java.yml'} or len(self.ci.workflows) != 2):
+            return 'orbita_ci_policy_changed'
+        validate_files(self.baseline)
+        required = [cycle.github, cycle.post, self.files, self.snapshot, self.check, self.review,
+                    self.role.execute, self.permission, self.draft.with_candidate]
+        phases = ['engineering', 'publish', 'review']
+        if claim is None:
+            phases.append('claim')
+        if cycle.policy['merge']:
+            phases.extend(('merge', 'closeout'))
+            required.extend((getattr(self.remote, 'observe', None), getattr(self.remote, 'merge', None),
+                             self.ci.request, self.evidence, self.issue_remote_for_claim))
+        if not all(map(callable, required)):
+            return 'orbita_dependency_missing'
+        if not all(self.authorize(phase, claim) for phase in phases):
+            return 'orbita_permission_missing'
+        return None
+
+
+def assemble_orbita(*, profile, selection, policy, owner, goal, identity, issue_body, checked,
+                    token, journal, baseline, file_modes, role, tools, files, snapshot, check,
+                    review, remote, workflows, ci_request, evidence, permission, full_runner_evidence=None):
+    """Trusted inputs only. Permission queries with claim=None check grants, never take a claim."""
+    if (not isinstance(profile, OrbitaProfile) or selection['repo'] != profile.repo
+            or goal['repository'] != profile.repo or selection['base'] != profile.base
+            or not {'revision', 'goal', 'criteria', 'constraints', 'decisions'} <= goal.keys()
+            or not isinstance(goal['criteria'], list) or not goal['criteria']
+            or not set(checked) <= set(goal['criteria']) or len(set(checked)) != len(checked)):
+        raise ValueError('invalid Orbita approval')
+    goal, identity = json.loads(canonical([goal, identity]))
+    publisher = GitHubDrafts(profile, None, token)
+    draft = Draft(profile, None, None, None, publisher, journal)
+    closeout = closeout_factory(goal, identity=identity, body=issue_body, checked=checked,
+                                owner=owner, token=token)
+    project = OrbitaProject(draft, dict(baseline), dict(file_modes), role, tuple(tools), files,
+        snapshot, check, review, remote, MainCI(profile.repo, workflows, ci_request) if workflows else None,
+        evidence, closeout, permission, goal, identity, fingerprint(issue_body), fingerprint([issue_body, checked]), '',
+        full_runner_evidence)
+    return replace(project, approval=project.scope(selection, policy, owner, profile.revision))
