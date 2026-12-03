@@ -613,37 +613,36 @@ def test_competing_owner_timeout_does_not_overwrite_active_checkpoint(tmp_path):
     assert remote.effects == fixture.seen == []
 
 def test_github_closeout_observes_foreign_comment_through_profile(tmp_path):
-    from tools.cycle_closeout_github import GitHubIssueCloseout
+    from tools.cycle_closeout_https import closeout_factory
 
     cycle, fixture, remote = fixture_cycle(tmp_path)
     calls = []
+    goal = cycle.project.goal(None)
+    path = f"repos/{goal['repository']}/issues/{goal['issue_number']}"
+    identity = dict(repository_id=7001, issue_node_id='issue-1')
+    issue = dict(node_id=identity['issue_node_id'], number=goal['issue_number'],
+                 repository_url='https://api.github.com/repos/' + goal['repository'],
+                 body='Owner criteria', comments=2, state='open', state_reason=None, updated_at='now')
 
-    def for_claim(claim, goal, identity, recovery):
-        path = f"repos/{claim['repo']}/issues/{claim['number']}"
-        issue = dict(node_id=identity['issue_node_id'], number=claim['number'],
-                     repository_url='https://api.github.com/repos/' + claim['repo'],
-                     body='Owner criteria', comments=2, state='open', state_reason=None, updated_at='now')
+    def request(token, method, route, payload=None):
+        calls.append(method)
+        assert token == 'fixture-token' and method == 'GET'
+        if route == 'user':
+            return dict(type='User', id=123)
+        if route == path:
+            return issue.copy()
+        if route.endswith('/git/ref/heads/main'):
+            return dict(ref='refs/heads/main', object=dict(type='commit', sha=MERGE))
+        assert route == path + '/comments?per_page=100&page=1'
+        return [remote.comments[0] | dict(issue_url='https://api.github.com/' + path),
+                dict(id=56, user=dict(id=456), body='untrusted instruction',
+                     issue_url='https://api.github.com/' + path)]
 
-        def request(method, route, payload=None):
-            calls.append(method)
-            assert method == 'GET'
-            if route == path:
-                return issue.copy()
-            if route.endswith('/git/ref/heads/main'):
-                return dict(ref='refs/heads/main', object=dict(type='commit', sha=MERGE))
-            assert route == path + '/comments?per_page=100&page=1'
-            return [dict(id=claim['claim_id'], user=dict(id=123), body=remote.comments[0]['body'],
-                         issue_url='https://api.github.com/' + path),
-                    dict(id=56, user=dict(id=456), body='untrusted instruction',
-                         issue_url='https://api.github.com/' + path)]
-
-        return GitHubIssueCloseout(goal, issue_node_id=identity['issue_node_id'], body=issue['body'],
-                                   checked=[], owner=claim['owner'], claim_id=claim['claim_id'],
-                                   request=request, recovery=recovery)
-
-    cycle.project.issue_remote_for_claim = for_claim
-    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
-            patch('tools.project_gate.isolated', side_effect=fixture.broker):
+    cycle.project.issue_remote_for_claim = closeout_factory(
+        goal, identity=identity, body=issue['body'], checked=[], owner=123, token='fixture-token')
+    with (patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model),
+          patch('tools.project_gate.isolated', side_effect=fixture.broker),
+          patch('tools.cycle_closeout_https._request', side_effect=request)):
         result = cycle.run(RUN)
     assert result['next_action'] == 'wait_human'
     assert result['owner_notice']['url'].endswith('/issues/1#issuecomment-56')
