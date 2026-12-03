@@ -266,11 +266,18 @@ class ProfileCycle:
             controller = self
             class Closeout:
                 def finish(self, recovery, identity, progress):
+                    factory = getattr(project, 'issue_remote_for_claim', None)
+                    remote = (factory(claim, goal, state['issue_identity'], recovery)
+                              if factory is not None else project.issue_remote)
                     closeout = IssueCloseout(goal, project.evidence(progress['merge_commit']),
-                        project.issue_remote, lambda: authorize('closeout') and
+                        remote, lambda: authorize('closeout') and
                         project.ci.observe(progress['merge_commit'], expected['base']) == progress['main_ci'],
                         owner=controller.owner)
-                    return closeout.finish(recovery, identity, progress)
+                    try:
+                        return closeout.finish(recovery, identity, progress)
+                    except ForeignComment as error:
+                        wait_for_owner(claim['repo'], claim['number'], error.comment_id)
+                        raise PermissionError('owner_decision_required') from None
 
             next_work = NextWork(lambda: select([controller.name], {controller.name: controller.profile},
                 controller.github), project.receiver, lambda: authorize('next'),

@@ -50,14 +50,22 @@ def verify(issue_read, body, owner, known_id):
     return comment_id
 
 
-def _stable_comments(github, get_issue, issue, path):
-    rows = pages(github, path)
+class UnstableDiscussion(Diagnostic):
+    pass
+
+
+def stable_comments(issue, read_pages, read_issue):
+    rows = read_pages()
     ids = [row['id'] for row in rows]
     if (type(issue['comments']) is not int or len(ids) != issue['comments']
             or any(type(i) is not int or i <= 0 for i in ids) or len(set(ids)) != len(ids)
-            or rows != pages(github, path) or issue != github(get_issue)):
-        raise Diagnostic('incomplete or unstable comment evidence')
+            or rows != read_pages() or issue != read_issue()):
+        raise UnstableDiscussion('incomplete or unstable comment evidence')
     return rows
+
+
+def _stable_comments(github, get_issue, issue, path):
+    return stable_comments(issue, lambda: pages(github, path), lambda: github(get_issue))
 
 
 def _claim_intents(state):
