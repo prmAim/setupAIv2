@@ -4,10 +4,9 @@ The caller holds the existing execution claim lock. State is progress, never
 permission. No live adapters or credentials are constructed here.
 """
 import json
-from hashlib import sha256
-from pathlib import Path
 from threading import RLock
 
+from tools.deerflow_skills import bundle_digest
 from tools.cycle_recovery import canonical, fingerprint
 
 
@@ -113,7 +112,7 @@ def prepare_planning(checkpoint, role, phase, context, tools, requirements):
     decisions = {scope: saved for scope, saved in checkpoint.state['decisions'].items()
                  if saved['name'] not in requirements or requirements[saved['name']] == saved['question']}
     parameters = dict(context=context, requirements=requirements, decisions=decisions, profile=role.profile_digest,
-                      bundle=sha256((Path(role.bundle) / 'manifest.json').read_bytes()).hexdigest())
+                      bundle=bundle_digest(role.bundle))
     artifact = checkpoint.perform('planning:' + phase + ':' + fingerprint(decisions), parameters,
         lambda: role.execute(phase, skill, context | dict(decisions=decisions), tools))
     try:
@@ -140,7 +139,7 @@ def resume_engineering(recovery, run, role, goal, tools, snapshot, check, *, pro
     from tools.deerflow_engineering import engineering_pass
 
     binding = dict(goal=goal, profile=profile_revision, skill_profile=role.profile_digest,
-                   bundle=sha256((Path(role.bundle) / 'manifest.json').read_bytes()).hexdigest())
+                   bundle=bundle_digest(role.bundle))
     checkpoint = EngineeringCheckpoint(recovery, run, binding)
     from tools.deerflow_skills import SkillAdmissionError
     try:

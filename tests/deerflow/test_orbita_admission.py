@@ -11,6 +11,15 @@ from tools.orbita_runner import COMMANDS
 from tools.project_gate import tree_id
 
 
+@pytest.fixture(autouse=True)
+def offline_account():
+    def user_only(token, method, path, payload=None):
+        assert (token, method, path, payload) == ('fixture', 'GET', 'user', None)
+        return dict(type='User', id=123)
+    with patch('tools.cycle_closeout_https._request', side_effect=user_only):
+        yield
+
+
 def runner_receipts(profile, tree):
     def receipt(commands):
         stages = []
@@ -35,6 +44,11 @@ def pilot(root, *, merge=True, **changes):
     modes = dict.fromkeys(base, '100644')
     profile = OrbitaProfile(cycle.revision, tree_id(base, modes))
     candidate = base | dict.fromkeys(PATHS, b'new')
+    from tools.deerflow_platform import codex_model_config
+    from deerflow.config.app_config import AppConfig
+    config = fixture.role.app_config.model_dump()
+    config.update(models=[codex_model_config('gpt-5.4')], llm_call=dict(retry_max_attempts=1))
+    fixture.role.app_config = AppConfig.model_validate(config)
     from langchain_core.tools import tool
     from langchain_core.language_models import BaseChatModel
     from langchain_core.messages import AIMessage
@@ -118,7 +132,7 @@ def pilot(root, *, merge=True, **changes):
     cycle.github = github
     options = dict(profile=profile, selection=cycle.profile, policy=cycle.policy, owner=cycle.owner,
         goal=goal, identity=dict(repository_id=7001, issue_node_id='issue-1'), issue_body='', checked=[],
-        token='fixture', journal=root / 'orbita.sqlite', baseline=base, file_modes=modes, role=fixture.role,
+        token='fixture', journal=root / 'orbita.sqlite', baseline=base, file_modes=modes, role=fixture.role, workspace=workspace,
         tools=[read_candidate, write_candidate], files=files, snapshot=snapshot, check=check, review=remote.review, remote=remote,
         workflows={10: '.github/workflows/ci.yml', 11: '.github/workflows/java.yml'}, ci_request=ci, evidence=cycle.project.evidence,
         permission=lambda phase, approval, claim: True)
@@ -129,7 +143,10 @@ def pilot(root, *, merge=True, **changes):
 @pytest.mark.parametrize('changes,number,reason', [
     ({'workflows': {10: '.github/workflows/ci.yml'}}, 1, 'orbita_ci_policy_changed'),
     ({'issue_body': 'changed'}, 1, 'orbita_identity_changed'),
+    ({'goal': dict(repository='prmAim/orbita', issue_number=1, revision='v1', goal='test',
+                   criteria=['addition', 'addition'], decisions=[], constraints=[])}, 1, 'orbita_dependency_missing'),
     ({'role': None}, 1, 'orbita_dependency_missing'),
+    ({'tools': [None]}, 1, 'orbita_dependency_missing'),
     ({'journal': None}, 1, 'orbita_dependency_missing'),
     ({'evidence': None}, 1, 'orbita_dependency_missing'),
     ({'permission': lambda phase, *_: phase != 'publish'}, 1, 'orbita_permission_missing'),
@@ -217,6 +234,13 @@ def test_single_issue_pilot(tmp_path, merge):
         assert result['next_action'] == ('closeout_confirmed' if merge else 'wait_merge'), result.get('completion', result['stop_reason'])
         assert remote.effects == ['claim', 'ref', 'pr'] + (['merge', 'comment', 'close'] if merge else [])
         assert prepared == [tested] and result['engineering']['tree'] == tested
+        before = list(fixture.seen), list(remote.effects)
+        import shutil
+        shutil.rmtree(project.workspace)
+        resumed = cycle.run(RUN, task=task)
+        assert resumed['next_action'] == result['next_action']
+        assert project.files() == candidate
+        assert (fixture.seen, remote.effects) == before
         if merge:
             completion = result['completion']
             assert completion['closeout']['readback']['state'] == 'closed'
@@ -234,4 +258,18 @@ def test_remote_commit_tree_must_match_local_baseline(tmp_path):
     assert result['stop_reason'] == 'orbita_identity_changed'
     assert cycle.recovery.progress('profile:' + RUN) == result
     cycle.post.assert_not_called()
+    assert remote.effects == fixture.seen == []
+
+
+def test_wrong_publisher_account_stops_before_claim(tmp_path):
+    cycle, fixture, remote, task = pilot(tmp_path)
+    with patch('tools.cycle_closeout_https._request', return_value=dict(type='User', id=456)):
+        assert cycle.run(RUN, task=task)['stop_reason'] == 'authorization_revoked'
+    assert remote.effects == fixture.seen == []
+
+
+def test_model_change_revokes_existing_approval(tmp_path):
+    cycle, fixture, remote, task = pilot(tmp_path)
+    fixture.role.app_config.models[0].model = 'different'
+    assert cycle.run(RUN, task=task)['stop_reason'] == 'orbita_scope_changed'
     assert remote.effects == fixture.seen == []

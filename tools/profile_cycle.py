@@ -2,9 +2,9 @@
 import json
 import re
 import tempfile
-from hashlib import sha256
 from pathlib import Path
 
+from tools.deerflow_skills import bundle_digest
 from tools.cycle_recovery import canonical, fingerprint, finish_cycle, review_ready
 from tools.project_gate import tree_id
 from tools.select_issue import Diagnostic, select
@@ -115,7 +115,7 @@ class ProfileCycle:
                 policy=self.policy, owner=self.owner, skill_profile=project.role.profile_digest,
                 requirements=requirements,
                 task=task,
-                bundle=sha256((Path(project.role.bundle) / 'manifest.json').read_bytes()).hexdigest(),
+                bundle=bundle_digest(project.role.bundle),
                 publisher=repr(project.draft.profile))))
             if pilot:
                 binding['orbita_approval'] = project.approval

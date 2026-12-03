@@ -56,6 +56,13 @@ def _request(token, method, path, payload=None):
         connection.close()
 
 
+def verify_token_owner(token, owner):
+    actor = _request(token, 'GET', 'user')
+    if (not isinstance(actor, dict) or actor.get('type') != 'User'
+            or type(actor.get('id')) is not int or actor['id'] != owner):
+        raise PermissionError('closeout credential owner mismatch')
+
+
 def closeout_factory(goal, *, identity, body, checked, owner, token):
     """Build the profile hook for one pinned goal and shared-account owner."""
     repo, number = goal['repository'], goal['issue_number']
@@ -92,10 +99,7 @@ def closeout_factory(goal, *, identity, body, checked, owner, token):
         remote = GitHubIssueCloseout(current_goal, issue_node_id=current_identity['issue_node_id'],
                                      body=body, checked=checked, owner=owner, claim_id=claim['claim_id'],
                                      request=request, recovery=recovery)
-        actor = _request(token, 'GET', 'user')
-        if (not isinstance(actor, dict) or actor.get('type') != 'User'
-                or type(actor.get('id')) is not int or actor['id'] != owner):
-            raise PermissionError('closeout credential owner mismatch')
+        verify_token_owner(token, owner)
         return remote
 
     return for_claim
