@@ -38,18 +38,18 @@ def docker_command(deadline, *args, cleanup=False, timeout=180, **kwargs):
 
 
 @contextmanager
-def it_engine(deadline):
+def it_engine(deadline, *, command=docker_command):
     """Own the disposable engine and internal network for one trusted broker operation."""
     name = 'orbita-it-' + uuid.uuid4().hex
     try:
-        docker_command(deadline, 'network', 'create', '--internal', name)
+        command(deadline, 'network', 'create', '--internal', name)
         try:
-            docker_command(deadline, 'run', '-d', '--pull=never', '--privileged', '--network', name,
+            command(deadline, 'run', '-d', '--pull=never', '--privileged', '--network', name,
                            '--name', name, '--network-alias', 'engine', '-e', 'DOCKER_TLS_CERTDIR=',
                            ENGINE, 'dockerd', '--host=unix:///var/run/docker.sock',
                            '--host=tcp://0.0.0.0:2375', '--tls=false')
             for _ in range(30):
-                if docker_command(deadline, 'exec', name, 'docker', 'info', timeout=10,
+                if command(deadline, 'exec', name, 'docker', 'info', timeout=10,
                                   capture_output=True, check=False).returncode == 0:
                     break
                 time.sleep(deadline.timeout(1) if deadline is not None else 1)
@@ -57,9 +57,9 @@ def it_engine(deadline):
                 raise RuntimeError('isolated Docker engine unavailable')
             yield name
         finally:
-            docker_command(deadline, 'rm', '-fv', name, cleanup=True)
+            command(deadline, 'rm', '-fv', name, cleanup=True)
     finally:
-        docker_command(deadline, 'network', 'rm', name, cleanup=True)
+        command(deadline, 'network', 'rm', name, cleanup=True)
 
 
 def verify(bundle, *, capital_only=False, ordering_only=False, currency_only=False, deadline=None):

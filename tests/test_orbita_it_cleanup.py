@@ -7,6 +7,12 @@ from tools.orbita_pilot_worker import PilotStop
 
 
 class ITCleanupTests(unittest.TestCase):
+    def test_unreviewed_tree_cannot_acquire_an_engine(self):
+        bundle = dict(files={'probe': 'dGVzdA=='}, modes={'probe': '100644'})
+        with patch.object(postgres, 'docker_command') as command, self.assertRaisesRegex(ValueError, 'reviewed Orbita tree'):
+            postgres.verify(bundle)
+        command.assert_not_called()
+
     def test_network_cleanup_is_attempted_even_if_engine_removal_fails(self):
         calls = []
         deadline = object()
