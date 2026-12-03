@@ -5,6 +5,7 @@ import re
 from tools.cycle_closeout_https import _request
 from tools.cycle_recovery import fingerprint
 from tools.orbita_pilot_worker import PilotStop
+from tools.select_issue import unique_object
 
 CHECKS = ('checks', 'verify', 'scope / scope')
 QUERY = """query($number:Int!) {
@@ -13,7 +14,9 @@ QUERY = """query($number:Int!) {
       id number state isDraft reviewDecision mergeable mergeStateStatus
       headRefName headRefOid baseRefName baseRefOid headRepository { nameWithOwner }
       commits(last:1) { nodes { commit { oid tree { oid } } } }
-      mergeCommit { oid }
+      reviewThreads(first:100) { nodes { isResolved } pageInfo { hasNextPage } }
+      mergedBy { login }
+      mergeCommit { oid parents(first:3) { nodes { oid } } }
     }
   }
 }"""
@@ -36,9 +39,42 @@ def required_ci(head, page):
     return matched == set(CHECKS)
 
 
+def review_required(pr):
+    if pr.get('reviewDecision', 'UNKNOWN') not in (None, 'APPROVED'):
+        raise PilotStop('github_review_required')
+
+
+def approved_result(raw, head):
+    result = json.loads(raw, object_pairs_hook=unique_object)
+    return (isinstance(result, dict) and result.get('approved') is True
+            and result == dict(approved=True, head=head, findings=[]))
+
+
+def check_rules(rules):
+    types = {row['type'] for row in rules}
+    if not {'pull_request', 'required_status_checks'} <= types:
+        raise PilotStop('github_rules_changed')
+    checks = set()
+    for row in rules:
+        if row['type'] == 'pull_request':
+            rule = row['parameters']
+            if (rule['required_approving_review_count'] != 0 or rule['require_last_push_approval'] is not False
+                    or rule['required_reviewers']):
+                raise PilotStop('github_review_required')
+            if 'merge' not in rule['allowed_merge_methods']:
+                raise PilotStop('github_rules_changed')
+        if row['type'] == 'required_status_checks':
+            checks.update((item['context'], item['integration_id']) for item in row['parameters']['required_status_checks'])
+    if checks != {(name, 15368) for name in CHECKS}:
+        raise PilotStop('github_rules_changed')
+
+
 def admission(pr, permission):
     if pr.get('reviewDecision', 'UNKNOWN') not in (None, 'APPROVED'):
         return 'github_review_required'
+    threads = pr['reviewThreads']
+    if threads['pageInfo']['hasNextPage'] is not False or any(t['isResolved'] is not True for t in threads['nodes']):
+        return 'github_discussion_unresolved'
     if (permission not in ('ADMIN', 'MAINTAIN', 'WRITE') or pr['state'] != 'OPEN'
             or pr['isDraft'] is not False or pr['mergeable'] != 'MERGEABLE'
             or pr['mergeStateStatus'] != 'CLEAN'):
@@ -73,6 +109,10 @@ class PublishedOrbitaPR:
                     dict(commit=dict(oid=head, tree=dict(oid=expected['tree'])))]
                 or pr['state'] != 'MERGED' and pr['baseRefOid'] != revision):
             raise PilotStop('published_pr_changed')
+        if pr['state'] == 'MERGED' and (
+                (pr['mergedBy'] or {}).get('login') != 'prmAim'
+                or (pr['mergeCommit'] or {}).get('parents', {}).get('nodes') != [dict(oid=revision), dict(oid=head)]):
+            raise PilotStop('merge_parent_or_actor_changed')
         return pr, repo['viewerPermission']
 
     def checks(self, expected):
@@ -100,14 +140,14 @@ def published_review(project, recovery, run, expected, goal, authorize):
         if not recovery.reserve_effect(key, binding):
             raise PilotStop('published_review_unconfirmed')
         artifact = project.role.execute('review-published', 'code-review', context, [])
-        result = json.loads(artifact['result'])
         receipt = recovery.progress(key, dict(binding=binding, head=artifact['head'],
-            approved=result == dict(approved=True, head=expected['head'], findings=[]),
+            approved=approved_result(artifact['result'], expected['head']),
             role=artifact['role'], skill_digest=artifact['skill_digest']))
     if (receipt['binding'] != binding or receipt['approved'] is not True
             or receipt['head'] != expected['head'] or receipt['role'] != 'review-published'):
         raise PilotStop('published_review_not_approved')
     return receipt
+
 
 class OrbitaMergeGate:
     """Bound to one publication receipt and the existing controller's journal."""
@@ -123,14 +163,14 @@ class OrbitaMergeGate:
         pr, permission = self.read()
         if pr['state'] != 'OPEN' or permission not in ('WRITE', 'ADMIN', 'MAINTAIN'):
             raise PilotStop('github_merge_not_admitted')
-        if pr.get('reviewDecision', 'UNKNOWN') not in (None, 'APPROVED'):
-            raise PilotStop('github_review_required')
+        review_required(pr)
+        check_rules(self.github.request('GET', 'repos/prmAim/orbita/rules/branches/main'))
         receipt = published_review(self.project, self.recovery, self.run, self.expected, self.goal, self.authorize)
         pr, permission = self.read()
+        review_required(pr)
         if pr['isDraft'] is True:
             self.authorize('review')
-            if (pr['state'] != 'OPEN' or permission not in ('WRITE', 'ADMIN', 'MAINTAIN')
-                    or pr.get('reviewDecision', 'UNKNOWN') not in (None, 'APPROVED')):
+            if pr['state'] != 'OPEN' or permission not in ('WRITE', 'ADMIN', 'MAINTAIN'):
                 raise PilotStop('github_ready_not_admitted')
             if not self.recovery.reserve_effect(self.run + ':ready', fingerprint([self.expected, pr['id']])):
                 raise PilotStop('github_ready_unconfirmed')

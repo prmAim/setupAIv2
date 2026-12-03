@@ -253,8 +253,16 @@ def test_single_issue_pilot(tmp_path, merge, number):
                       baseRefName='main', baseRefOid=profile.revision, headRefOid=remote.head, isDraft=is_draft,
                       commits=dict(nodes=[dict(commit=dict(oid=remote.head, tree=dict(oid=tested)))]),
                       mergeStateStatus='CLEAN', mergeable='MERGEABLE', reviewDecision=None,
-                      mergeCommit=dict(oid=MERGE) if remote.merged else None)
+                      mergedBy=dict(login='prmAim') if remote.merged else None,
+                      reviewThreads=dict(nodes=[], pageInfo=dict(hasNextPage=False)),
+                      mergeCommit=dict(oid=MERGE, parents=dict(nodes=[dict(oid=profile.revision), dict(oid=remote.head)]))
+                      if remote.merged else None)
             return dict(data=dict(repository=dict(nameWithOwner=profile.repo, viewerPermission='WRITE', pullRequest=pr)))
+        if path.endswith('/rules/branches/main'):
+            return [dict(type='required_status_checks', parameters=dict(required_status_checks=[
+                        dict(context=name, integration_id=15368) for name in cycle.policy['required_checks']])),
+                    dict(type='pull_request', parameters=dict(required_approving_review_count=0, required_reviewers=[],
+                        require_last_push_approval=False, allowed_merge_methods=['merge']))]
         if method == 'GET':
             assert path == f'repos/{profile.repo}/commits/{remote.head}/check-runs?filter=latest&per_page=100'
             rows = [dict(head_sha=remote.head, status='completed', conclusion='success', app=dict(id=15368), name=n)

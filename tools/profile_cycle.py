@@ -329,6 +329,8 @@ class ProfileCycle:
                 if (bound != expected or self.policy.get('merge') is not True
                         or not ready(review())):
                     return False
+                if gate:
+                    authorize('merge')
                 return True
 
             remote_for_merge = gate or project.remote
