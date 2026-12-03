@@ -32,7 +32,7 @@ def _request(token, method, path, payload=None):
             raise _ResponseError('closeout rate limited')
         if response.status in (401, 403):
             raise PermissionError('closeout access denied')
-        if response.status != (201 if method == 'POST' else 200):
+        if response.status != (201 if method == 'POST' and path != 'graphql' else 200):
             raise _ResponseError('unconfirmed closeout response')
         # One page can contain 100 large comments. Reject oversized responses.
         limit = 32 * 1024 * 1024

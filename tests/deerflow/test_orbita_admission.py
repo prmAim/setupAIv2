@@ -39,7 +39,7 @@ def runner_receipts(profile, tree):
     return dict(regression=receipt(REGRESSION), build=receipt(COMMANDS[:-1]), full=full)
 
 
-def pilot(root, *, merge=True, **changes):
+def pilot(root, *, merge=True, issue_number=1, **changes):
     cycle, fixture, remote = fixture_cycle(root, merge=merge)
     from tools.orbita_pilot_worker import PilotWindow
     import os
@@ -95,7 +95,7 @@ def pilot(root, *, merge=True, **changes):
 
         def _generate(self, messages, stop=None, run_manager=None, **kwargs):
             text = '\n'.join(str(message.content) for message in messages)
-            phase = next(p for p in ('plan', 'implement', 'review-standards', 'review-spec', 'pr')
+            phase = next(p for p in ('plan', 'implement', 'review-standards', 'review-spec', 'review-published', 'pr')
                          if f'"phase":"{p}"' in text)
             fixture.seen.append(phase)
             if phase == 'implement' and not any(m.type == 'tool' for m in messages):
@@ -103,6 +103,9 @@ def pilot(root, *, merge=True, **changes):
             else:
                 answer = {'plan': {'addition': ['regression']}} if phase == 'plan' else (
                     dict(approved=True, head=snapshot()['head']) if phase.startswith('review') else dict(body=PR_BODY))
+                if phase == 'review-published':
+                    assert all(path in text for path in PATHS)
+                    answer = dict(approved=True, head=remote.head, findings=[])
                 reply = AIMessage(content=json.dumps(answer))
             return ChatResult(generations=[ChatGeneration(message=reply)])
 
@@ -114,8 +117,10 @@ def pilot(root, *, merge=True, **changes):
         return snapshot() | dict(status=status, checks=['regression'],
                                  evidence=runner_receipts(profile, snapshot()['tree']))
     fixture.profile, fixture.snapshot = profile, snapshot
-    remote.issue.update(repository=profile.repo, url=f'https://github.com/{profile.repo}/issues/1')
-    goal = cycle.project.goal(None) | dict(repository=profile.repo)
+    remote.issue.update(repository=profile.repo, issue_number=issue_number, url=f'https://github.com/{profile.repo}/issues/{issue_number}')
+    goal = cycle.project.goal(None) | dict(repository=profile.repo, issue_number=issue_number)
+    if issue_number == 64:
+        cycle.policy['required_checks'] = ['checks', 'verify', 'scope / scope']
     cycle.profile = cycle.profile | dict(repo=profile.repo)
     def ci(path):
         row = remote.ci(path)
@@ -138,13 +143,13 @@ def pilot(root, *, merge=True, **changes):
 
     cycle.github = github
     options = dict(profile=profile, selection=cycle.profile, policy=cycle.policy, owner=cycle.owner,
-        goal=goal, identity=dict(repository_id=7001, issue_node_id='issue-1'), issue_body='', checked=[],
+        goal=goal, identity=dict(repository_id=7001, issue_node_id=f'issue-{issue_number}'), issue_body='', checked=[],
         token='fixture', journal=root / 'orbita.sqlite', baseline=base, file_modes=modes, role=fixture.role, workspace=workspace,
         tools=[read_candidate, write_candidate], files=files, snapshot=snapshot, check=check, review=remote.review, remote=remote,
         workflows={10: '.github/workflows/ci.yml', 11: '.github/workflows/java.yml'}, ci_request=ci, evidence=cycle.project.evidence,
         permission=lambda phase, approval, claim: True)
     cycle.project = assemble_orbita(**(options | changes))
-    return cycle, fixture, remote, dict(ready=True, repository=profile.repo, issue_number=1, run_id=RUN)
+    return cycle, fixture, remote, dict(ready=True, repository=profile.repo, issue_number=issue_number, run_id=RUN)
 
 
 @pytest.mark.parametrize('changes,number,reason', [
@@ -182,9 +187,9 @@ def test_revocation_after_claim_blocks_first_model(tmp_path):
     assert remote.effects == ['claim'] and fixture.seen == []
 
 
-@pytest.mark.parametrize('merge', [False, True])
-def test_single_issue_pilot(tmp_path, merge):
-    cycle, fixture, remote, task = pilot(tmp_path, merge=merge,
+@pytest.mark.parametrize('merge,number', [(False, 1), (True, 1), (True, 64)])
+def test_single_issue_pilot(tmp_path, merge, number):
+    cycle, fixture, remote, task = pilot(tmp_path, merge=merge, issue_number=number,
         permission=lambda phase, scope, claim: merge or phase not in ('merge', 'closeout'))
     project = cycle.project
     profile = project.draft.profile
@@ -209,13 +214,13 @@ def test_single_issue_pilot(tmp_path, merge):
         if path == 'git/refs':
             return remote.create_ref(profile.repo, body['ref'].removeprefix('refs/heads/'), body['sha'])
         if path == 'pulls':
-            return remote.create_draft(profile.repo, body['head'], body['base'], 1, body=body['body'])
+            return remote.create_draft(profile.repo, body['head'], body['base'], number, body=body['body'])
         assert path.startswith('pulls?')
         return [dict(head=dict(repo=dict(full_name=profile.repo), ref=r['branch'], sha=r['head']),
                      base=dict(repo=dict(full_name=profile.repo), ref=r['base']), state=r['state'],
                      draft=True, number=r['number'], body=r['body']) for r in remote.prs]
 
-    issue = 'repos/' + profile.repo + '/issues/1'
+    issue = f'repos/{profile.repo}/issues/{number}'
     def https(token, method, path, payload=None):
         if path == 'user':
             return dict(type='User', id=cycle.owner)
@@ -233,10 +238,37 @@ def test_single_issue_pilot(tmp_path, merge):
             remote.effects.append('close')
         return remote.github(['--method', 'GET', path]) | dict(updated_at='now', state_reason=remote.issue['state_reason'])
 
+    is_draft = True
+    def review_request(method, path, payload=None):
+        nonlocal is_draft
+        if path == 'graphql':
+            if 'mutation' in payload['query']:
+                assert payload['variables'] == {'id': 'pilot-pr'}
+                assert is_draft
+                is_draft = False
+                return dict(data={'markPullRequestReadyForReview': {'pullRequest': {'id': 'pilot-pr', 'isDraft': False}}})
+            assert payload['variables'] == {'number': 70}
+            pr = dict(id='pilot-pr', number=70, state='MERGED' if remote.merged else 'OPEN',
+                      headRepository=dict(nameWithOwner=profile.repo), headRefName='setupai/64-' + RUN,
+                      baseRefName='main', baseRefOid=profile.revision, headRefOid=remote.head, isDraft=is_draft,
+                      commits=dict(nodes=[dict(commit=dict(oid=remote.head, tree=dict(oid=tested)))]),
+                      mergeStateStatus='CLEAN', mergeable='MERGEABLE', reviewDecision=None,
+                      mergeCommit=dict(oid=MERGE) if remote.merged else None)
+            return dict(data=dict(repository=dict(nameWithOwner=profile.repo, viewerPermission='WRITE', pullRequest=pr)))
+        if method == 'GET':
+            assert path == f'repos/{profile.repo}/commits/{remote.head}/check-runs?filter=latest&per_page=100'
+            rows = [dict(head_sha=remote.head, status='completed', conclusion='success', app=dict(id=15368), name=n)
+                    for n in cycle.policy['required_checks']]
+            return dict(total_count=len(rows), check_runs=rows)
+        assert (method, path, payload) == ('PUT', 'repos/prmAim/orbita/pulls/70/merge',
+                                           dict(sha=remote.head, merge_method='merge'))
+        return remote.merge({})
+
     with (patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model),
           patch('tools.orbita_runner.CI_WATCHER_TREE', tested),
           patch.object(project.draft.publisher, '_request', side_effect=git_request),
-          patch('tools.cycle_closeout_https._request', side_effect=https)):
+          patch('tools.cycle_closeout_https._request', side_effect=https),
+          patch('tools.orbita_pr_gate._request', side_effect=lambda token, *args: review_request(*args))):
         remote.followup = True
         if merge:
             # GitHub accepted the merge; the process died before reading/persisting its SHA.
@@ -264,6 +296,10 @@ def test_single_issue_pilot(tmp_path, merge):
         assert (fixture.seen, remote.effects) == before
         if merge:
             completion = result['completion']
+            if number == 64:
+                assert fixture.seen.count('review-published') == 1
+                assert result['approvals']['role_review']['head'] == remote.head
+                assert result['approvals']['github_review'] is None
             assert completion['closeout']['readback']['state'] == 'closed'
             assert {r['head_sha'] for r in completion['main_ci']['runs']} == {MERGE}
 
