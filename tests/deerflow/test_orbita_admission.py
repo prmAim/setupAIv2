@@ -108,7 +108,8 @@ def pilot(root, *, merge=True, **changes):
 
     fixture.model = Model()
 
-    def check():
+    def check(*, deadline):
+        assert 0 < deadline.timeout(3600) <= 3600
         status = 'failure' if files() == base else 'success'
         return snapshot() | dict(status=status, checks=['regression'],
                                  evidence=runner_receipts(profile, snapshot()['tree']))
@@ -153,6 +154,7 @@ def pilot(root, *, merge=True, **changes):
                    criteria=['addition', 'addition'], decisions=[], constraints=[])}, 1, 'orbita_dependency_missing'),
     ({'role': None}, 1, 'orbita_dependency_missing'),
     ({'tools': [None]}, 1, 'orbita_dependency_missing'),
+    ({'check': lambda: None}, 1, 'orbita_dependency_missing'),
     ({'journal': None}, 1, 'orbita_dependency_missing'),
     ({'evidence': None}, 1, 'orbita_dependency_missing'),
     ({'permission': lambda phase, *_: phase != 'publish'}, 1, 'orbita_permission_missing'),
@@ -285,7 +287,7 @@ def test_pilot_exhausts_only_two_repairs(tmp_path):
     project = cycle.project
     from dataclasses import replace
     # Continue returning RED even after a candidate has been written.
-    cycle.project = replace(project, check=lambda: project.check() | dict(status='failure'))
+    cycle.project = replace(project, check=lambda **kw: project.check(**kw) | dict(status='failure'))
     with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model):
         result = cycle.run(RUN, task=task)
         assert result['stop_reason'] == 'repair_budget_exhausted'

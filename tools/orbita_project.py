@@ -1,4 +1,5 @@
 """Operator composition for a single Orbita Issue, inert until ProfileCycle.run."""
+import inspect
 import json
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -99,6 +100,10 @@ class OrbitaProject:
             phases.extend(('merge', 'closeout'))
             required.extend((getattr(self.remote, 'observe', None), getattr(self.remote, 'merge', None),
                              self.ci.request, self.evidence, self.issue_remote_for_claim))
+        try:
+            inspect.signature(self.check).bind(deadline=None)
+        except (TypeError, ValueError):
+            return 'orbita_dependency_missing'
         if not all(map(callable, required)):
             return 'orbita_dependency_missing'
         if not all(self.authorize(phase, claim) for phase in phases):

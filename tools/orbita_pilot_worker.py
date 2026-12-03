@@ -1,12 +1,13 @@
 """Time limits for one operator-launched Orbita worker in a dedicated Linux PID namespace."""
 import argparse
 import json
+import math
 import os
 from pathlib import Path
+from dataclasses import dataclass
 import re
 import subprocess
 import time
-import math
 
 from tools.cycle_recovery import Recovery, canonical
 
@@ -25,16 +26,41 @@ def _now():
     return time.clock_gettime(time.CLOCK_BOOTTIME)
 
 
+def _clock_id():
+    boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    # Only compare absolute boottime readings across identical Linux clock domains.
+    offsets = Path('/proc/self/timens_offsets')
+    offset = next(line.split()[1:] for line in offsets.read_text().splitlines()
+                  if line.split()[0] == 'boottime') if offsets.exists() else ['0', '0']
+    return ':'.join([boot, *offset])
+
+
+@dataclass(frozen=True)
+class RunnerDeadline:
+    clock_id: str
+    expires: float
+
+    def timeout(self, maximum):
+        if self.clock_id != _clock_id() or not math.isfinite(self.expires):
+            raise PilotStop('pilot_clock_unconfirmed')
+        left = self.expires - _now()
+        if left <= 0:
+            raise PilotStop('pilot_deadline_exceeded')
+        return min(maximum, left)
+
+
 class PilotWindow:
     def __init__(self, recovery, run):
         if not re.fullmatch('[a-f0-9]{32}', run):
             raise ValueError('invalid_run')
         self.recovery = recovery
         self.key = 'orbita-window:' + run
-        self.boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+        self.boot = _clock_id()
         self.worker = canonical([str(Path(recovery.path).resolve()), run])
 
     def start(self):
+        if self.recovery.initial_progress('orbita-pilot:worker', self.worker) != self.worker:
+            raise PilotStop('pilot_run_changed')
         self.recovery.initial_progress(self.key, dict(boot=self.boot, start=_now()))
 
     def remaining(self):
@@ -62,25 +88,35 @@ class PilotWindow:
                 remaining = min(remaining, ci_remaining)
         return remaining
 
-    def observe(self, stage, target, read, passed):
-        """Share 30 minutes across PR checks and main CI, including waits between restarts."""
+    def runner_deadline(self):
+        self.remaining()
+        start = self.recovery.progress(self.key)['start']
+        return RunnerDeadline(self.boot, start + RUN_SECONDS)
+
+    def begin_ci(self, stage, target=None):
+        """Persist the wait before the write that can trigger CI, including an unconfirmed write."""
         self.remaining()
         key = self.key + ':ci'
         state = self.recovery.progress(key) or dict(used=0, since=None, targets={})
-        if state['targets'].get(stage, target) != target:
-            raise PilotStop('pilot_ci_target_changed')
-        state['targets'][stage] = target
+        if target is not None:
+            if state['targets'].get(stage, target) != target:
+                raise PilotStop('pilot_ci_target_changed')
+            state['targets'][stage] = target
         if state['since'] is None:
             state['since'] = _now()
         self.recovery.progress(key, state)
         self.remaining()
+        return state
+
+    def observe(self, stage, target, read, passed):
+        state = self.begin_ci(stage, target)
         result = read()
         if passed(result):
             used = state['used'] + (_now() - state['since'])
             if used >= CI_SECONDS:
                 raise PilotStop('ci_deadline_exceeded')
             self.remaining()
-            self.recovery.progress(key, state | dict(used=used, since=None))
+            self.recovery.progress(self.key + ':ci', state | dict(used=used, since=None))
         self.remaining()
         return result
 

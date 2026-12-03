@@ -1,6 +1,7 @@
 """Exercise the operator worker with a real local child and a durable recovery database."""
 import sys
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+import subprocess
 
 import pytest
 
@@ -16,8 +17,22 @@ def test_blocked_worker_is_killed_and_restart_cannot_buy_more_time(tmp_path, mon
     monkeypatch.setattr(worker, 'RUN_SECONDS', 1)
     command = [sys.executable, '-c',
                'import pathlib,sys,time; pathlib.Path(sys.argv[1]).touch(); time.sleep(60)', str(path)]
-    with pytest.raises(worker.PilotStop, match='pilot_deadline_exceeded'):
-        worker.supervise(window, command)
+    children = []
+    start_process = subprocess.Popen
+    def launch(*args, **kwargs):
+        child = start_process(*args, **kwargs)
+        children.append(child)
+        return child
+
+    try:
+        with patch.object(worker.subprocess, 'Popen', side_effect=launch), pytest.raises(
+                worker.PilotStop, match='pilot_deadline_exceeded'):
+            worker.supervise(window, command)
+        assert children[0].returncode is not None and children[0].returncode < 0
+    finally:
+        for child in children:
+            child.kill()
+            child.wait()
     assert path.exists()
     start = window.recovery.progress(window.key)
     reopened = worker.PilotWindow(Recovery(db), run)
@@ -64,3 +79,44 @@ def test_pr_and_main_share_one_ci_allowance(tmp_path, monkeypatch):
     tick[0] += 600
     with pytest.raises(worker.PilotStop, match='ci_deadline_exceeded'):
         window.observe('main', 'merge', lambda: True, bool)
+
+
+@pytest.mark.parametrize('stage', ['pr', 'main'])
+def test_lost_write_response_does_not_defer_start_of_ci_budget(tmp_path, monkeypatch, stage):
+    tick = [100]
+    monkeypatch.setattr(worker, '_now', lambda: tick[0])
+    db = tmp_path / 'state.sqlite'
+    run = 'b' * 32
+    window = worker.PilotWindow(Recovery(db), run)
+    window.start()
+    window.begin_ci(stage)
+    tick[0] += worker.CI_SECONDS
+    with pytest.raises(worker.PilotStop, match='ci_deadline_exceeded'):
+        worker.PilotWindow(Recovery(db), run).observe(stage, 'sha', lambda: True, bool)
+    with pytest.raises(worker.PilotStop, match='pilot_run_changed'):
+        worker.PilotWindow(Recovery(db), 'a' * 32).start()
+
+def test_runner_rejects_foreign_clock_before_docker_and_cleans_after_timeout(tmp_path, monkeypatch):
+    from tools.orbita_runner import run
+    window = worker.PilotWindow(Recovery(tmp_path / 'budget.sqlite'), 'a' * 32)
+    window.start()
+    deadline = window.runner_deadline()
+    with pytest.raises(worker.PilotStop, match='clock_unconfirmed'):
+        worker.RunnerDeadline('other', deadline.expires).timeout(30)
+    tick = [deadline.expires - 2]
+    monkeypatch.setattr(worker, '_now', lambda: tick[0])
+    operations = []
+    def docker(args, **kwargs):
+        if 'create' in args:
+            operations.append('create')
+            assert 0 < kwargs['timeout'] <= 2
+            tick[0] = deadline.expires
+            return subprocess.CompletedProcess(args, 0, stdout=b'a' * 64)
+        assert 'rm' in args
+        operations.append('cleanup')
+        assert kwargs['timeout'] == 30
+        return subprocess.CompletedProcess(args, 0, stdout=b'')
+    with patch('tools.orbita_runner.subprocess.run', side_effect=docker):
+        with pytest.raises(worker.PilotStop, match='pilot_deadline_exceeded'):
+            run({'file': b'content'}, {'file': '100644'}, 'sha256:' + 'a' * 64, deadline=deadline)
+    assert operations == ['create', 'cleanup']

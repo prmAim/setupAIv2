@@ -247,7 +247,7 @@ class ProfileCycle:
 
                 def check():
                     authorize('engineering')
-                    return project.check()
+                    return project.check(deadline=window.runner_deadline()) if window else project.check()
 
                 class Role:
                     def __getattr__(self, name):
@@ -273,7 +273,10 @@ class ProfileCycle:
                 def publication_authorize(*args):
                     if project.snapshot() != {k: engineering[k] for k in ('head', 'tree')}:
                         raise PermissionError('candidate_changed')
-                    return authorize('publish')
+                    authorize('publish')
+                    if window and args and args[0] is not None:
+                        window.begin_ci('pr', args[0][2])
+                    return True
                 files = dict(project.files())
                 if not self.recovery.validate(run + ':candidate:' + engineering['tree'], goal, files, modes=modes):
                     return save(next_action='stop', stop_reason='candidate_changed', approvals=None)
@@ -310,8 +313,12 @@ class ProfileCycle:
 
             def merge_authorize(bound):
                 authorize('merge')
-                return (bound == expected and self.policy.get('merge') is True
-                        and review_ready(expected, review(), self.policy['required_checks']))
+                if (bound != expected or self.policy.get('merge') is not True
+                        or not review_ready(expected, review(), self.policy['required_checks'])):
+                    return False
+                if window:
+                    window.begin_ci('main')
+                return True
 
             # Criteria evidence is evaluated only after exact-main-SHA CI.
             controller = self
