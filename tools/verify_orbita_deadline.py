@@ -30,11 +30,14 @@ def worker(run_id):
                               deadline=asdict(deadline))), flush=True)
 
 
-def removed_runner(events, name, present):
+def removed_runner(events, name, present, cleanup_delay):
     actions = ('create', 'start', 'die', 'destroy')
     rows = [row for row in events if row['Actor']['Attributes'].get('name') == name and row['Action'] in actions]
     if present or [row['Action'] for row in rows] != list(actions):
         raise ValueError('runner lifecycle or final absence unconfirmed')
+    # The runner grants its cleanup command up to 30 s after expiration.
+    if not 0 <= cleanup_delay <= 35 or rows[2]['Actor']['Attributes'].get('exitCode') != '137':
+        raise ValueError('timely forced termination unconfirmed')
     identities = {row['Actor']['ID'] for row in rows}
     if len(identities) != 1 or not re.fullmatch('[0-9a-f]{64}', next(iter(identities))):
         raise ValueError('runner identity changed')
@@ -79,14 +82,15 @@ def verify():
         else:
             raise RuntimeError('runner returned without worker deadline expiry')
 
+        cleanup_delay = time.clock_gettime(time.CLOCK_BOOTTIME) - deadline.expires
         output = docker('events', '--since', since, '--until', str(int(time.time()) + 1),
                         '--filter', 'type=container', '--filter', 'container=' + name, '--format', '{{json .}}')
         events = [json.loads(line) for line in output.splitlines()]
         present = docker('ps', '--all', '--quiet', '--no-trunc', '--filter', 'name=^/' + name + '$').splitlines()
-        cid = removed_runner(events, name, present)
+        cid = removed_runner(events, name, present, cleanup_delay)
     return dict(status='passed', run=run_id.hex, worker_start=received['start'],
                 broker_deadline=asdict(deadline), runner=cid, stop_reason='pilot_deadline_exceeded',
-                events=['create', 'start', 'die', 'destroy'], present_after_cleanup=False)
+                cleanup_delay_seconds=cleanup_delay, exit_code=137, events=['create', 'start', 'die', 'destroy'], present_after_cleanup=False)
 
 
 if __name__ == '__main__':
