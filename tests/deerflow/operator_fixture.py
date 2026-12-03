@@ -3,6 +3,7 @@ import base64
 from dataclasses import asdict
 import json
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 from test_profile_cycle import RUN, MERGE
 from tools import orbita_operator as operator
@@ -30,6 +31,8 @@ def use_operator_command(tmp_path, cycle, fixture, remote, tested, git_request, 
         skills_bundle=bundle_digest(Path('/bundle')), body_digest=fingerprint(''),
         main_ci={'10':'.github/workflows/ci.yml','11':'.github/workflows/java.yml'})
     monkeypatch.setattr(operator,'granted_packet',lambda *args:packet)
+    monkeypatch.setattr('setupaiv2_deerflow.auth.inspect_auth',AsyncMock())
+    monkeypatch.setenv('SETUPAIV2_OPERATOR_PACKET', fingerprint(packet))
     cycle.recovery = Recovery(state/'window.sqlite')
     window = PilotWindow(cycle.recovery, RUN)
     window.start()
@@ -41,6 +44,10 @@ def use_operator_command(tmp_path, cycle, fixture, remote, tested, git_request, 
     prefix = 'repos/prmAim/orbita/'
 
     def request(token, method, path, payload=None):
+        if ((path == 'graphql' and 'owner' not in payload['variables']) or
+                path.endswith('/merge') or '/check-runs?' in path or '/rules/branches/' in path):
+            from tools.orbita_pr_gate import _request
+            return _request(token,method,path,payload)
         if path == 'graphql':
             return remote.github(['graphql'])[0]
         if path == prefix+'git/commits/'+profile.revision:

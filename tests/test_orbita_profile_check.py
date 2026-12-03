@@ -62,6 +62,26 @@ class ProfileCheckTests(unittest.TestCase):
             broker_checks(None, {}, {}, '', None, deadline=deadline)
         runner.assert_not_called()
 
+    def test_new_tree_can_receive_red_but_cannot_start_privileged_it(self):
+        from tools.orbita_pilot_worker import PilotStop
+        base = dict.fromkeys(PATHS, b'old')
+        candidate = dict.fromkeys(PATHS, b'generated')
+        modes = dict.fromkeys(PATHS, '100644')
+        tree = tree_id(candidate, modes)
+        profile = OrbitaProfile('a'*40, tree_id(base,modes))
+        edits = json.loads(profile.pack(base,candidate,modes,tree))
+        fixture = Path(__file__).resolve().parents[1] / 'docs/validation/orbita-ci-watcher-full-20261202.json'
+        receipts = json.loads(fixture.read_bytes())['evidence']
+        failed = receipts['regression'] | dict(status='failed',tree=tree)
+        with patch.object(orbita_runner,'run',side_effect=[failed,receipts['regression'] | dict(tree=tree),
+                receipts['build'] | dict(tree=tree)]) as runner, patch('tools.verify_orbita_postgres.verify') as full:
+            first = broker_checks(profile,base,modes,tree,edits,deadline=Mock())
+            self.assertEqual(first, {'regression':failed})
+            with self.assertRaisesRegex(PilotStop,'candidate_requires_it_review'):
+                broker_checks(profile,base,modes,tree,edits,deadline=Mock())
+            self.assertEqual(runner.call_count,3)
+            full.assert_not_called()
+
     def test_publisher_rejects_substituted_same_tree_receipt(self):
         from tools.verify_orbita_profile_check import confirm_publication
         green = dict(tree='f'*40, evidence={'full': {'container': '1'*64}})

@@ -1,5 +1,6 @@
 """Run one explicitly granted Orbita #64 pilot using the existing controller."""
 import argparse
+import asyncio
 from dataclasses import asdict
 from datetime import datetime
 from hashlib import sha1
@@ -15,6 +16,7 @@ from tools import cycle_closeout_https
 from tools.cycle_recovery import Recovery, canonical, fingerprint
 from tools.deerflow_skills import bundle_digest
 from tools.draft_orbita import PATHS
+from tools.draft_github import draft_commit
 from tools.orbita_operator_github import OperatorGitHub
 from tools.orbita_pilot_worker import PilotStop, PilotWindow, RunnerDeadline, RUN_SECONDS
 from tools.orbita_pr_gate import CHECKS
@@ -75,7 +77,7 @@ class Candidate:
         self.base, self.modes = base, modes
         self.recovery, self.run = recovery, run
         self.key = 'operator-edits:' + run
-        self.timestamp = int(datetime.fromisoformat(parent_date).timestamp())
+        self.parent_date = parent_date
 
     def files(self):
         edits = self.recovery.progress(self.key)
@@ -85,9 +87,12 @@ class Candidate:
         tree = tree_id(self.files(), self.modes)
         head = PROFILE.revision
         if tree != PROFILE.project_tree:
-            actor = f'SetupAI <setupai@users.noreply.github.com> {self.timestamp} +0000'
-            commit = (f'tree {tree}\nparent {PROFILE.revision}\nauthor {actor}\ncommitter {actor}\n\n'
-                      f'Draft run {self.run}\n').encode()
+            payload = draft_commit(head, tree, self.run, self.parent_date)
+            author = payload['author']
+            timestamp = int(datetime.fromisoformat(author['date']).timestamp())
+            actor = f"{author['name']} <{author['email']}> {timestamp} +0000"
+            commit = (f"tree {tree}\nparent {head}\nauthor {actor}\ncommitter {actor}\n\n"
+                      f"{payload['message']}\n").encode()
             head = sha1(b'commit %d\0' % len(commit) + commit).hexdigest()
         return dict(tree=tree, head=head)
 
@@ -114,7 +119,8 @@ def run_worker(root, state, run, packet, exchange):
     from deerflow.config.app_config import AppConfig
     from tools.deerflow_engineering import NativeEngineeringRole
     from tools.deerflow_platform import codex_model_config
-    from tools.orbita_project import assemble_orbita
+    from tools.orbita_project import assemble_orbita, PILOT_CODEX_USE
+    from setupaiv2_deerflow.auth import AuthStopped, inspect_auth
     if Path('/var/run/docker.sock').exists():
         raise PilotStop('worker_has_daemon_access')
     recovery = Recovery(state / 'window.sqlite')
@@ -129,6 +135,10 @@ def run_worker(root, state, run, packet, exchange):
     def permission(*_):
         return require_current(root, run, packet)
     permission()
+    try:
+        asyncio.run(inspect_auth(recover=False))
+    except (AuthStopped, OSError, TimeoutError):
+        raise PilotStop('codex_auth_not_ready') from None
     token = GITHUB_TOKEN_PATH.read_text().strip()
     def request(method, path, payload=None):
         permission()
@@ -138,7 +148,7 @@ def run_worker(root, state, run, packet, exchange):
     if parent['sha'] != PROFILE.revision or parent['tree']['sha'] != PROFILE.project_tree:
         raise PilotStop('baseline_tree_changed')
     candidate = Candidate(base, modes, recovery, run, parent['committer']['date'])
-    config = AppConfig.model_validate(dict(models=[codex_model_config('gpt-5.4')], llm_call=dict(retry_max_attempts=1),
+    config = AppConfig.model_validate(dict(models=[codex_model_config('gpt-5.4') | dict(use=PILOT_CODEX_USE)], llm_call=dict(retry_max_attempts=1),
         skills=dict(path='/bundle/skills', container_path='/bundle/skills'),
         sandbox=dict(use='deerflow.sandbox.local:LocalSandboxProvider')))
     role = NativeEngineeringRole(bundle, bundle / 'profiles/activation.json', config)
@@ -165,7 +175,7 @@ def run_worker(root, state, run, packet, exchange):
         token=token, journal=state / 'draft.sqlite', baseline=base, file_modes=modes, role=role,
         tools=candidate.tools(), files=candidate.files, snapshot=candidate.snapshot, check_broker=exchange,
         review=None, remote=None, workflows={int(k):v for k,v in packet['main_ci'].items()},
-        ci_request=lambda path: request('GET', path), evidence=evidence, permission=permission, publisher_request=request)
+        ci_request=lambda path: request('GET', path), evidence=evidence, permission=permission, github_request=request)
     claims, execution = state / 'claims', state / 'execution'
     for directory in (claims, execution):
         directory.mkdir(exist_ok=True)
@@ -183,7 +193,7 @@ def run_worker(root, state, run, packet, exchange):
     return {k:result[k] for k in ('next_action','stop_reason','owner_notice') if k in result}
 
 
-def main(argv=None):
+def main(argv=None, *, protocol=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=('launch', 'worker', 'broker'))
     parser.add_argument('--root', type=Path, default=Path('/operator'))
@@ -196,18 +206,20 @@ def main(argv=None):
         if args.mode == 'launch':
             from tools.orbita_operator_launch import launch
             return launch(args, packet)
+        if os.environ.get('SETUPAIV2_OPERATOR_PACKET') != fingerprint(packet):
+            raise PilotStop('operator_launch_changed')
         if args.mode == 'worker':
             def exchange(tree, edits, *, deadline):
-                if tree not in (PROFILE.project_tree, CI_WATCHER_TREE):
-                    raise PilotStop('candidate_requires_it_review')
                 request = dict(run=args.run, tree=tree, edits=edits, deadline=asdict(deadline))
-                print(canonical(request), flush=True)
+                print(canonical(request), file=protocol, flush=True)
                 reply = message()
                 if reply['binding'] != fingerprint(request):
                     raise PilotStop('broker_reply_changed')
+                if reply.get('stop_reason') == 'candidate_requires_it_review':
+                    raise PilotStop('candidate_requires_it_review')
                 return reply['reports']
             result = run_worker(args.root, args.state, args.run, packet, exchange)
-            print(canonical(dict(done=True, run=args.run)), flush=True)
+            print(canonical(dict(done=True, run=args.run)), file=protocol, flush=True)
             print(canonical(result), file=sys.stderr, flush=True)
             return int(result.get('next_action') != 'closeout_confirmed')
 
@@ -226,17 +238,24 @@ def main(argv=None):
                     raise PilotStop('orbita_scope_changed')
                 if req == dict(done=True, run=args.run):
                     return 0
-                if (index == 4 or set(req) != {'run','tree','edits','deadline'} or req['run'] != args.run
-                        or req['tree'] not in (PROFILE.project_tree, CI_WATCHER_TREE)):
+                if index == 4:
+                    raise PilotStop('repair_budget_exhausted')
+                if (set(req) != {'run','tree','edits','deadline'} or req['run'] != args.run
+                        or not re.fullmatch('[a-f0-9]{40}',req['tree'])):
                     raise PilotStop('broker_request_changed')
                 deadline = RunnerDeadline(**req['deadline'])
                 if deadline.timeout(RUN_SECONDS+1) > RUN_SECONDS or original not in (None, deadline):
                     raise PilotStop('pilot_clock_unconfirmed')
                 original = deadline
                 expires = min(expires, deadline.expires)
-                reports = broker_checks(PROFILE, base, modes, req['tree'], req['edits'], deadline=deadline)
-                print(canonical(dict(binding=fingerprint(req), reports=reports)), file=replies, flush=True)
-            raise PilotStop('repair_budget_exhausted')
+                reply = dict(binding=fingerprint(req))
+                try:
+                    reply['reports'] = broker_checks(PROFILE, base, modes, req['tree'], req['edits'], deadline=deadline)
+                except PilotStop as exc:
+                    if str(exc) != 'candidate_requires_it_review':
+                        raise
+                    reply['stop_reason'] = str(exc)
+                print(canonical(reply), file=replies, flush=True)
     except (PilotStop, Diagnostic, OSError, KeyError, ValueError, TypeError) as exc:
         reason = str(exc) if isinstance(exc, PilotStop) else 'operator_input_or_transport_unconfirmed'
         print(canonical(dict(next_action='stop', stop_reason=reason)), flush=True)
@@ -244,4 +263,8 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['worker']:
+        with os.fdopen(os.dup(1), 'w', encoding='utf-8') as requests:
+            os.dup2(2, 1)
+            raise SystemExit(main(protocol=requests))
     raise SystemExit(main())

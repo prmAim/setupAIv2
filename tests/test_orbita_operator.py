@@ -20,7 +20,8 @@ class OperatorCommandTests(unittest.TestCase):
             result = subprocess.run([sys.executable, '-m', 'tools.orbita_operator', 'worker',
                 '--run', '1'*32, '--root', root], capture_output=True, text=True)
             self.assertEqual(result.returncode, 1)
-            self.assertEqual(json.loads(result.stdout)['stop_reason'], 'orbita_permission_missing')
+            self.assertEqual(result.stdout, '')
+            self.assertEqual(json.loads(result.stderr)['stop_reason'], 'orbita_permission_missing')
             self.assertEqual(list(Path(root).iterdir()), [])
 
     def test_historical_offline_snapshot_does_not_grant_launch(self):

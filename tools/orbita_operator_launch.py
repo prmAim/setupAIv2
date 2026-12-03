@@ -11,7 +11,7 @@ import tarfile
 import tempfile
 
 from tools.orbita_pilot_worker import PilotStop, RUN_SECONDS
-from tools.cycle_recovery import fingerprint
+from tools.cycle_recovery import Recovery, fingerprint
 from tools.claim_issue import locked
 
 
@@ -73,11 +73,16 @@ def launch_locked(args, packet, root, state):
         python = '/app/backend/.venv/bin/python'
         name = 'setupai-orbita-worker-' + args.run
         binding = fingerprint([args.run, packet, str(root), str(state), str(secret)])
+        if Recovery(state/'window.sqlite').initial_progress('operator-launch:'+args.run,binding) != binding:
+            raise PilotStop('operator_launch_changed')
+        digest = fingerprint(packet)
         reconcile_worker(docker, name, binding, image)
         worker = ['create','-i','--name',name,'--label','setupai.orbita.pilot='+binding,
             '--pull=never','--read-only','--cap-drop=ALL',
             '--security-opt=no-new-privileges','--pids-limit=128','--memory=1g','--tmpfs=/tmp:rw,nosuid,nodev,size=256m',
-            '--env=CODEX_HOME=/run/codex','--env=DEER_FLOW_HOME=/tmp/deerflow','--env=PYTHONPATH=/probe:/opt/setupaiv2-runtime',
+            '--env=SETUPAIV2_OPERATOR_PACKET='+digest,'--env=SETUPAIV2_OPERATOR_RUN='+args.run,
+            '--env=CODEX_HOME=/run/codex','--env=DEER_FLOW_HOME=/tmp/deerflow',
+            '--env=PYTHONPATH=/probe:/opt/setupaiv2-runtime',
             '--mount',bind(source/'tools','/probe/tools'),'--mount',bind(source/'infra/deerflow/engineering-skills','/bundle'),
             '--mount',bind(root,'/operator'),'--mount',bind(state,'/state',True),'--mount',bind(secret,'/run/secrets/orbita-github'),
             '--mount',f'type=volume,source={volume},target=/run/codex','--entrypoint',python,image,
@@ -91,8 +96,9 @@ def launch_locked(args, packet, root, state):
                 reader, writer = os.pipe()
                 incoming = stack.enter_context(os.fdopen(reader,'rb'))
                 outgoing = stack.enter_context(os.fdopen(writer,'wb'))
-                broker = subprocess.Popen([sys.executable,'-B','-m','tools.orbita_operator','broker',
-                    '--root',root,'--run',args.run], cwd=source, stdin=incoming, stdout=subprocess.PIPE)
+                broker = subprocess.Popen([sys.executable,'-E','-s','-B','-m','tools.orbita_operator','broker',
+                    '--root',root,'--run',args.run], cwd=source, stdin=incoming, stdout=subprocess.PIPE,
+                    env=os.environ | {'SETUPAIV2_OPERATOR_PACKET':digest})
                 incoming.close()
                 try:
                     worker_status = subprocess.run(docker + ['start','-ai',cid],stdin=broker.stdout,stdout=outgoing,

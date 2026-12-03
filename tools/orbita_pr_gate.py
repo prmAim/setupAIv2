@@ -89,8 +89,8 @@ def admission(pr, permission):
 
 
 class PublishedOrbitaPR:
-    def __init__(self, token):
-        self.request = lambda method, path, payload=None: _request(token, method, path, payload)
+    def __init__(self, token, *, transport=None):
+        self.request = transport or (lambda method, path, payload=None: _request(token, method, path, payload))
 
     def graph(self, query, variables):
         result = self.request('POST', 'graphql', dict(query=query, variables=variables))
