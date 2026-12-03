@@ -109,6 +109,8 @@ def pilot(root, *, merge=True, **changes):
         return second if path.endswith('/2') else first
 
     def github(args):
+        if args[-1].endswith('/git/commits/' + profile.revision):
+            return dict(sha=profile.revision, tree=dict(sha=profile.project_tree))
         if args[-1].endswith('/git/ref/heads/main'):
             return dict(ref='refs/heads/main', object=dict(type='commit', sha=profile.revision))
         return remote.github(args)
@@ -127,6 +129,8 @@ def pilot(root, *, merge=True, **changes):
 @pytest.mark.parametrize('changes,number,reason', [
     ({'workflows': {10: '.github/workflows/ci.yml'}}, 1, 'orbita_ci_policy_changed'),
     ({'issue_body': 'changed'}, 1, 'orbita_identity_changed'),
+    ({'role': None}, 1, 'orbita_dependency_missing'),
+    ({'journal': None}, 1, 'orbita_dependency_missing'),
     ({'evidence': None}, 1, 'orbita_dependency_missing'),
     ({'permission': lambda phase, *_: phase != 'publish'}, 1, 'orbita_permission_missing'),
     ({}, 2, 'orbita_scope_changed'),
@@ -134,7 +138,7 @@ def pilot(root, *, merge=True, **changes):
 def test_refusal_before_claim_and_model(tmp_path, changes, number, reason):
     cycle, fixture, remote, task = pilot(tmp_path, **changes)
     cycle.post = Mock(wraps=cycle.post)
-    with patch.object(cycle.project.draft.publisher, '_request') as publisher:
+    with patch('tools.draft_github.GitHubDrafts._request') as publisher:
         for _ in range(2):
             result = cycle.run(RUN, task=task | dict(issue_number=number))
             assert result['stop_reason'] == reason
@@ -217,3 +221,17 @@ def test_single_issue_pilot(tmp_path, merge):
             completion = result['completion']
             assert completion['closeout']['readback']['state'] == 'closed'
             assert {r['head_sha'] for r in completion['main_ci']['runs']} == {MERGE}
+
+
+def test_remote_commit_tree_must_match_local_baseline(tmp_path):
+    cycle, fixture, remote, task = pilot(tmp_path)
+    github = cycle.github
+    cycle.github = lambda args: (dict(sha=cycle.revision, tree=dict(sha='b' * 40))
+        if '/git/commits/' in args[-1] else github(args))
+    cycle.post = Mock()
+    with patch('deerflow.subagents.executor.create_chat_model', side_effect=AssertionError('model called')):
+        result = cycle.run(RUN, task=task)
+    assert result['stop_reason'] == 'orbita_identity_changed'
+    assert cycle.recovery.progress('profile:' + RUN) == result
+    cycle.post.assert_not_called()
+    assert remote.effects == fixture.seen == []

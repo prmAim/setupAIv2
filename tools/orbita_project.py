@@ -13,6 +13,12 @@ from tools.draft_orbita import OrbitaProfile, PATHS
 
 
 @dataclass(frozen=True)
+class UnavailableOrbitaProject:
+    """An incomplete operator configuration that the controller can checkpoint."""
+    reason: str
+
+
+@dataclass(frozen=True)
 class OrbitaProject:
     draft: Draft
     baseline: dict
@@ -58,6 +64,9 @@ class OrbitaProject:
                 or cycle.revision != p.revision or cycle.owner not in cycle.profile['trusted_user_ids']
                 or self.scope(cycle.profile, cycle.policy, cycle.owner, cycle.revision) != self.approval):
             return 'orbita_scope_changed'
+        if (not isinstance(self.draft.journal, Path) or not self.draft.journal.parent.is_dir()
+                or self.draft.journal.exists() and not self.draft.journal.is_file()):
+            return 'orbita_dependency_missing'
         if (self.file_modes.keys() != self.baseline.keys()
                 or any(mode not in ('100644', '100755') for mode in self.file_modes.values())
                 or any(self.file_modes.get(path) != '100644' for path in PATHS)):
@@ -67,7 +76,7 @@ class OrbitaProject:
             return 'orbita_ci_policy_changed'
         validate_files(self.baseline)
         required = [cycle.github, cycle.post, self.files, self.snapshot, self.check, self.review,
-                    self.role.execute, self.permission, self.draft.with_candidate]
+                    getattr(self.role, 'execute', None), getattr(self.role, 'validate', None), self.permission, self.draft.with_candidate]
         phases = ['engineering', 'publish', 'review']
         if claim is None:
             phases.append('claim')
@@ -86,19 +95,24 @@ def assemble_orbita(*, profile, selection, policy, owner, goal, identity, issue_
                     token, journal, baseline, file_modes, role, tools, files, snapshot, check,
                     review, remote, workflows, ci_request, evidence, permission, full_runner_evidence=None):
     """Trusted inputs only. Permission queries with claim=None check grants, never take a claim."""
-    if (not isinstance(profile, OrbitaProfile) or selection['repo'] != profile.repo
-            or goal['repository'] != profile.repo or selection['base'] != profile.base
-            or not {'revision', 'goal', 'criteria', 'constraints', 'decisions'} <= goal.keys()
-            or not isinstance(goal['criteria'], list) or not goal['criteria']
-            or not set(checked) <= set(goal['criteria']) or len(set(checked)) != len(checked)):
-        raise ValueError('invalid Orbita approval')
-    goal, identity = json.loads(canonical([goal, identity]))
-    publisher = GitHubDrafts(profile, None, token)
-    draft = Draft(profile, None, None, None, publisher, journal)
-    closeout = closeout_factory(goal, identity=identity, body=issue_body, checked=checked,
-                                owner=owner, token=token)
-    project = OrbitaProject(draft, dict(baseline), dict(file_modes), role, tuple(tools), files,
-        snapshot, check, review, remote, MainCI(profile.repo, workflows, ci_request) if workflows else None,
-        evidence, closeout, permission, goal, identity, fingerprint(issue_body), fingerprint([issue_body, checked]), '',
-        full_runner_evidence)
-    return replace(project, approval=project.scope(selection, policy, owner, profile.revision))
+    try:
+        if (not isinstance(profile, OrbitaProfile) or selection['repo'] != profile.repo
+                or goal['repository'] != profile.repo or selection['base'] != profile.base
+                or not {'revision', 'goal', 'criteria', 'constraints', 'decisions'} <= goal.keys()
+                or not isinstance(goal['criteria'], list) or not goal['criteria']
+                or not set(checked) <= set(goal['criteria']) or len(set(checked)) != len(checked)):
+            raise ValueError('invalid Orbita approval')
+        goal, identity = json.loads(canonical([goal, identity]))
+        publisher = GitHubDrafts(profile, None, token)
+        draft = Draft(profile, None, None, None, publisher, journal)
+        closeout = closeout_factory(goal, identity=identity, body=issue_body, checked=checked,
+                                    owner=owner, token=token)
+        project = OrbitaProject(draft=draft, baseline=dict(baseline), file_modes=dict(file_modes),
+            role=role, tools=tuple(tools), files=files, snapshot=snapshot, check=check, review=review,
+            remote=remote, ci=MainCI(profile.repo, workflows, ci_request) if workflows else None,
+            evidence=evidence, issue_remote_for_claim=closeout, permission=permission, target=goal,
+            identity=identity, body_digest=fingerprint(issue_body), issue_snapshot=fingerprint([issue_body, checked]),
+            approval='', full_runner_evidence=full_runner_evidence)
+        return replace(project, approval=project.scope(selection, policy, owner, profile.revision))
+    except (ValueError, KeyError, TypeError, OSError, AttributeError):
+        return UnavailableOrbitaProject('orbita_dependency_missing')

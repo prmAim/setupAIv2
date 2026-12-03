@@ -23,6 +23,7 @@ on:
       - 'tools/draft*.py'
       - 'tools/project_gate.py'
       - 'tools/docker_gate.py'
+      - 'tools/orbita_project.py'
       - 'tools/orbita_runner.py'
       - 'tools/build_orbita_runner.py'
       - 'infra/runner/**'

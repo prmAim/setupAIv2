@@ -51,6 +51,9 @@ class ProfileCycle:
                         approvals=None, owner_notice=dict(comment_id=comment_id,
                         url=f'https://github.com/{repo}/issues/{number}#issuecomment-{comment_id}'))
 
+        from tools.orbita_project import OrbitaProject, UnavailableOrbitaProject
+        if isinstance(self.project, UnavailableOrbitaProject):
+            return save(next_action='stop', stop_reason=self.project.reason, failure_stage='admission', approvals=None)
         if getattr(self.project, 'candidate_runner', False) is not True:
             return save(next_action='stop', stop_reason='candidate_runner_unavailable')
         from tools.claim_issue import ForeignComment, resume_or_claim, verify_owned_claim
@@ -60,7 +63,9 @@ class ProfileCycle:
         from tools.cycle_next import NextWork
 
         project = self.project
+        pilot = isinstance(project, OrbitaProject)
         stage = 'admission'
+
         def identity(repo, number):
             repository = self.github(['--method', 'GET', f'repos/{repo}'])
             issue = self.github(['--method', 'GET', f'repos/{repo}/issues/{number}'])
@@ -69,16 +74,17 @@ class ProfileCycle:
                     or issue['repository_url'] != f'https://api.github.com/repos/{repo}'
                     or not isinstance(issue['node_id'], str) or not issue['node_id']):
                 raise Diagnostic('invalid repository or issue identity')
+            if pilot and fingerprint(issue['body']) != project.body_digest:
+                return None
             return dict(repository_id=repository['id'], issue_node_id=issue['node_id'])
 
-        def pilot_target_matches():
-            repo, number = task['repository'], task['issue_number']
-            if identity(repo, number) != project.identity:
+        def pilot_target_matches(observed):
+            repo = task['repository']
+            if observed != project.identity:
                 return False
-            issue = self.github(['--method', 'GET', f'repos/{repo}/issues/{number}'])
             ref = self.github(['--method', 'GET', f'repos/{repo}/git/ref/heads/main'])
-            return (issue['node_id'] == project.identity['issue_node_id']
-                    and fingerprint(issue['body']) == project.body_digest
+            commit = self.github(['--method', 'GET', f'repos/{repo}/git/commits/{self.revision}'])
+            return (commit['sha'] == self.revision and commit['tree']['sha'] == project.draft.profile.project_tree
                     and ref.get('ref') == 'refs/heads/main'
                     and ref['object']['type'] == 'commit' and ref['object']['sha'] == self.revision)
 
@@ -98,9 +104,7 @@ class ProfileCycle:
                     or len(set(checks)) != len(checks) or type(self.policy.get('budget')) is not int
                     or type(self.policy.get('allow_partial', False)) is not bool):
                 return save(next_action='stop', stop_reason='invalid_policy', failure_stage=stage)
-            from tools.orbita_project import OrbitaProject
             from tools.draft_orbita import OrbitaProfile
-            pilot = isinstance(project, OrbitaProject)
             if pilot or self.profile['repo'] == OrbitaProfile.repo or isinstance(project.draft.profile, OrbitaProfile):
                 if not pilot:
                     return save(next_action='stop', stop_reason='orbita_admission_required', failure_stage=stage)
@@ -134,9 +138,9 @@ class ProfileCycle:
                     or tree_id(baseline, modes) != project.draft.profile.project_tree):
                 return save(next_action='stop', stop_reason='baseline_tree_changed')
             if pilot and 'claim' not in state:
-                if (project.files() != baseline or project.snapshot()['tree'] != project.draft.profile.project_tree):
+                if (project.files() != baseline or project.snapshot() != dict(head=self.revision, tree=project.draft.profile.project_tree)):
                     return save(next_action='stop', stop_reason='baseline_tree_changed', failure_stage=stage)
-                if not pilot_target_matches():
+                if not pilot_target_matches(identity(task['repository'], task['issue_number'])):
                     return save(next_action='stop', stop_reason='orbita_identity_changed', failure_stage=stage)
             stage = 'claim'
             if 'claim' not in state:
@@ -149,7 +153,7 @@ class ProfileCycle:
                             or not project.authorize('claim', None)):
                         raise PermissionError('claim_not_authorized')
                     observed = identity(args[0], args[1])
-                    if pilot and (observed != project.identity or not pilot_target_matches() or project.admit(self, task, None)):
+                    if pilot and (not pilot_target_matches(observed) or project.admit(self, task, None)):
                         raise PermissionError('orbita_scope_changed')
                     save(issue_identity=observed)
                     return self.post(*args)
