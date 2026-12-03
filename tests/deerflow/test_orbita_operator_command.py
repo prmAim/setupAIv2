@@ -29,7 +29,8 @@ def test_model_rechecks_permission_between_refresh_and_inference(monkeypatch):
     monkeypatch.setattr(provider.ManagedCodexChatModel, '_agenerate', refreshed)
     with patch.object(provider.ManagedCodexChatModel, '_prepare_request') as inference:
         with pytest.raises(provider.CodexStopped, match='orbita_model_permission_missing'):
-            asyncio.run(provider.PilotCodexChatModel.model_construct()._agenerate([]))
+            model = object.__new__(provider.PilotCodexChatModel)
+            asyncio.run(model._agenerate([]))
         inference.assert_not_called()
 
 
