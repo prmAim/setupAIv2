@@ -50,3 +50,21 @@ class ProfileCheckTests(unittest.TestCase):
         with patch.object(orbita_runner, 'run') as runner, self.assertRaises(TimeoutError):
             broker_checks(None, {}, {}, '', None, deadline=deadline)
         runner.assert_not_called()
+
+    def test_publisher_rejects_substituted_same_tree_receipt(self):
+        from tools.verify_orbita_profile_check import confirm_publication
+        green = dict(tree='f'*40, evidence={'full': {'container': '1'*64}})
+        with self.assertRaisesRegex(ValueError, 'publisher evidence differs'):
+            confirm_publication(green, dict(tree=green['tree'], runs={'full': {'container': '2'*64}}), {})
+
+    def test_missing_it_class_is_a_confirmed_failure_with_zero_exit(self):
+        from tools.orbita_profile_check import _validate_failure
+        fixture = Path(__file__).resolve().parents[1] / 'docs/validation/orbita-ci-watcher-full-20261202.json'
+        full = json.loads(fixture.read_bytes())['evidence']['full']
+        profile = OrbitaProfile('a'*40, 'b'*40)
+        files = {'backend/src/test/java/newpkg/MissingIT.java': b''}
+        report = full | dict(status='failed', missing_it_classes=['newpkg.MissingIT'])
+        _validate_failure(report, profile, full['tree'], orbita_runner.COMMANDS, 'full', files)
+        report['missing_it_classes'] = []
+        with self.assertRaisesRegex(ValueError, 'unconfirmed IT coverage'):
+            _validate_failure(report, profile, full['tree'], orbita_runner.COMMANDS, 'full', files)

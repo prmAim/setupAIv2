@@ -19,6 +19,12 @@ PROFILE = OrbitaProfile('59d4190d342a4d72dd58bb6f491ca248ffdf3ff0', '050488877f6
 DATABASE = '/tmp/profile-check.sqlite'
 
 
+def confirm_publication(green, evidence, files):
+    if (evidence['tree'] != green['tree'] or fingerprint(evidence['runs']) != fingerprint(green['evidence'])
+            or not PROFILE.publication_evidence(evidence['runs'], evidence['tree'], files)):
+        raise ValueError('publisher evidence differs from checked candidate')
+
+
 def message():
     line = sys.stdin.buffer.readline(1_048_577)
     if len(line) > 1_048_576 or not line.endswith(b'\n'):
@@ -105,8 +111,7 @@ def worker(root, run, base, candidate, modes, *, replay=False):
     draft = project.draft.with_candidate(base, candidate, modes,
         dict(tree=green['tree'], checks=[green], pr_body='offline probe'))
     evidence = draft.prepared['evidence']
-    if not PROFILE.publication_evidence(evidence['runs'], evidence['tree'], candidate):
-        raise ValueError('publisher did not accept full IT evidence')
+    confirm_publication(green, evidence, candidate)
     return dict(status='passed', mode='receipt_replay' if replay else 'linux_broker',
                 deadline=asdict(window.runner_deadline()), base=red['tree'], tree=evidence['tree'],
                 files=len(candidate), red=red['evidence']['reproduction']['container'],

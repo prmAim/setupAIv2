@@ -32,6 +32,7 @@ if status == 0 and tick == 1:
 assert status == 1 and tick == 1
 """
 REPRODUCTION = (('.', ('python3', '-B', '-c', REPRO)),)
+CANDIDATE_STAGES = (('regression', REGRESSION), ('build', orbita_runner.COMMANDS[:-1]))
 
 
 class OrbitaCheck:
@@ -56,14 +57,12 @@ class OrbitaCheck:
         deadline.timeout(1)
         if self.snapshot() != pinned or self.files() != files:
             raise ValueError('candidate_changed')
-        stages = [('reproduction', REPRODUCTION)] if edits is None else [
-            ('regression', REGRESSION), ('build', orbita_runner.COMMANDS[:-1])]
-        if edits is not None:
-            stages.append(('full', orbita_runner.COMMANDS))
+        stages = ((('reproduction', REPRODUCTION),) if edits is None else
+                  (*CANDIDATE_STAGES, ('full', orbita_runner.COMMANDS)))
         for index, (name, commands) in enumerate(stages):
             row = reports[name]
             if row['status'] == 'failed':
-                _validate_failure(row, self.profile, tree, commands, name)
+                _validate_failure(row, self.profile, tree, commands, name, files)
                 if set(reports) != {key for key, _ in stages[:index+1]}:
                     raise ValueError('unexpected check evidence')
                 return pinned | dict(status='failure', checks=[name], evidence=reports)
@@ -75,7 +74,7 @@ class OrbitaCheck:
         return pinned | dict(status='success', checks=list(reports), evidence=reports)
 
 
-def _validate_failure(row, profile, tree, commands, name):
+def _validate_failure(row, profile, tree, commands, name, files):
     stages = row['stages']
     if (row['tree'] != tree or row['image'] != profile.image or row['tracked_inputs_unchanged'] is not True
             or not re.fullmatch('[a-f0-9]{64}', row['container'])
@@ -85,6 +84,13 @@ def _validate_failure(row, profile, tree, commands, name):
     for stage, (directory, command) in zip(stages, commands):
         if stage['directory'] != directory or stage['command'] != list(command):
             raise ValueError('invalid failure command')
+    if name == 'full' and stages[-1]['exit'] == 0:
+        passed = row | dict(status='passed')
+        profile.check_run(passed, commands, tree, full=True)
+        checked = verify_orbita_postgres.check_it_coverage(passed, files)
+        if checked['status'] != 'failed' or checked['missing_it_classes'] != row.get('missing_it_classes'):
+            raise ValueError('unconfirmed IT coverage failure')
+        return
     if (any(stage['exit'] != 0 for stage in stages[:-1]) or type(stages[-1]['exit']) is not int
             or not 0 < stages[-1]['exit'] < 124):
         raise ValueError('unconfirmed command failure')
@@ -106,7 +112,7 @@ def broker_checks(profile, baseline, modes, tree, edits, *, deadline):
     files.update(profile.edits(json.dumps(edits).encode()))
     profile.pack(baseline, files, modes, tree)
     evidence = {}
-    for name, commands in [('regression', REGRESSION), ('build', orbita_runner.COMMANDS[:-1])]:
+    for name, commands in CANDIDATE_STAGES:
         deadline.timeout(1)
         report = orbita_runner.run(files, modes, profile.image, commands=commands, deadline=deadline)
         evidence[name] = report
