@@ -5,7 +5,9 @@ from dataclasses import asdict
 import json
 import os
 from pathlib import Path
+import select
 import sys
+import time
 
 from tools.cycle_recovery import Recovery, fingerprint
 from tools.draft_orbita import OrbitaProfile
@@ -32,6 +34,26 @@ def message():
     return json.loads(line, object_pairs_hook=unique_object)
 
 
+def broker_request(stream, expires):
+    """Read one request without allowing a stalled writer to retain the host broker."""
+    data = bytearray()
+    while len(data) <= 1_048_576:
+        remaining = expires - time.clock_gettime(time.CLOCK_BOOTTIME)
+        if remaining <= 0:
+            raise TimeoutError('broker input deadline exceeded')
+        if not select.select([stream], [], [], min(1, remaining))[0]:
+            continue
+        chunk = os.read(stream.fileno(), min(65536, 1_048_577 - len(data)))
+        if not chunk:
+            break
+        data.extend(chunk)
+        if b'\n' in chunk:
+            if len(data) <= 1_048_576 and data.endswith(b'\n'):
+                return json.loads(data, object_pairs_hook=unique_object)
+            break
+    raise ValueError('missing or oversized broker request')
+
+
 def load_bundle(path, expected):
     obj = json.loads(path.read_bytes(), object_pairs_hook=unique_object)
     files = {k: base64.b64decode(v, validate=True) for k, v in obj['files'].items()}
@@ -45,14 +67,16 @@ def broker(base, candidate, modes):
     with os.fdopen(os.dup(1), 'w', encoding='utf8') as replies:
         os.dup2(2, 1)
         original = None
+        expires = time.clock_gettime(time.CLOCK_BOOTTIME) + RUN_SECONDS
         for tree, edits in [(PROFILE.project_tree, None),
                             (CI_WATCHER_TREE, json.loads(PROFILE.pack(base, candidate, modes, CI_WATCHER_TREE)))]:
-            request = message()
+            request = broker_request(sys.stdin.buffer, expires)
             deadline = RunnerDeadline(**request['deadline'])
             if (set(request) != {'tree', 'edits', 'deadline'} or request['tree'] != tree or request['edits'] != edits
                     or not 0 < deadline.timeout(RUN_SECONDS+1) <= RUN_SECONDS or original not in (None, deadline)):
                 raise ValueError('offline broker request differs from reviewed packet')
             original = deadline
+            expires = min(expires, deadline.expires)
             reports = broker_checks(PROFILE, base, modes, tree, edits, deadline=deadline)
             print(json.dumps(dict(binding=fingerprint(request), reports=reports)), file=replies, flush=True)
 

@@ -234,6 +234,9 @@ PY=/app/backend/.venv/bin/python
 coproc BROKER { python3 -m tools.verify_orbita_profile_check broker --input "$PACKET"; }
 broker_pid=$BROKER_PID
 exec {read_reply}<&"${BROKER[0]}" {send_request}>&"${BROKER[1]}"
+original_in=${BROKER[1]}
+original_out=${BROKER[0]}
+exec {original_in}>&- {original_out}<&-
 docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
   --security-opt=no-new-privileges --pids-limit=128 --memory=1g \
   --tmpfs=/tmp:rw,nosuid,nodev,size=256m --env=DEER_FLOW_HOME=/tmp/deerflow \
@@ -244,6 +247,7 @@ docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
   "$IMAGE" -B -m tools.orbita_pilot_worker /tmp/profile-check.sqlite "$RUN" \
   "$PY" -B -m tools.verify_orbita_profile_check worker --input /input --run "$RUN" \
   <&"$read_reply" >&"$send_request"
+exec {send_request}>&- {read_reply}<&-
 wait "$broker_pid"
 ```
 

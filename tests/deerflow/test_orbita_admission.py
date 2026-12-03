@@ -202,6 +202,13 @@ def test_revocation_after_claim_blocks_first_model(tmp_path):
     assert remote.effects == ['claim'] and fixture.seen == []
 
 
+def test_orbita64_broker_without_deadline_is_rejected_before_claim(tmp_path):
+    cycle, fixture, remote, task = pilot(tmp_path, issue_number=64, check_broker=lambda tree, edits: {})
+    result = cycle.run(RUN, task=task)
+    assert result['stop_reason'] == 'orbita_dependency_missing'
+    assert remote.effects == [] and fixture.seen == []
+
+
 @pytest.mark.parametrize('merge,number,external', [(False, 1, False), (True, 1, False), (True, 64, False), (True, 64, True)])
 def test_single_issue_pilot(tmp_path, merge, number, external):
     cycle, fixture, remote, task = pilot(tmp_path, merge=merge, issue_number=number,

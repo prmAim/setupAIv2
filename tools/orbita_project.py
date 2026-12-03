@@ -140,6 +140,7 @@ def assemble_orbita(*, profile, selection, policy, owner, goal, identity, issue_
         if check_broker is not None:
             if check is not None or goal['issue_number'] != 64 or not callable(check_broker):
                 raise ValueError('ambiguous Orbita check')
+            inspect.signature(check_broker).bind(profile.project_tree, None, deadline=None)
             check = OrbitaCheck(profile, baseline, file_modes, files, snapshot, check_broker)
         goal, identity = json.loads(canonical([goal, identity]))
         publisher = GitHubDrafts(profile, None, token)

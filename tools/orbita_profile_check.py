@@ -76,14 +76,14 @@ class OrbitaCheck:
 
 def _validate_failure(row, profile, tree, commands, name, files):
     stages = row['stages']
-    if (row['tree'] != tree or row['image'] != profile.image or row['tracked_inputs_unchanged'] is not True
-            or not re.fullmatch('[a-f0-9]{64}', row['container'])
-            or not (re.fullmatch('orbita-it-[a-f0-9]{32}', row['network']) if name == 'full' else row['network'] == 'none')
-            or not 0 < len(stages) <= len(commands)):
+    profile.check_run_identity(row, commands, tree, full=name == 'full')
+    if row['status'] != 'failed' or not isinstance(stages, list) or not 0 < len(stages) <= len(commands):
         raise ValueError('invalid failure evidence')
-    for stage, (directory, command) in zip(stages, commands):
-        if stage['directory'] != directory or stage['command'] != list(command):
-            raise ValueError('invalid failure command')
+    for stage, (directory, command) in zip(stages[:-1], commands):
+        orbita_runner.verify_stage(stage, directory, command)
+    directory, command = commands[len(stages)-1]
+    if stages[-1]['directory'] != directory or stages[-1]['command'] != list(command):
+        raise ValueError('invalid failure command')
     if name == 'full' and stages[-1]['exit'] == 0:
         passed = row | dict(status='passed')
         profile.check_run(passed, commands, tree, full=True)
@@ -91,8 +91,7 @@ def _validate_failure(row, profile, tree, commands, name, files):
         if checked['status'] != 'failed' or checked['missing_it_classes'] != row.get('missing_it_classes'):
             raise ValueError('unconfirmed IT coverage failure')
         return
-    if (any(stage['exit'] != 0 for stage in stages[:-1]) or type(stages[-1]['exit']) is not int
-            or not 0 < stages[-1]['exit'] < 124):
+    if type(stages[-1]['exit']) is not int or not 0 < stages[-1]['exit'] < 124:
         raise ValueError('unconfirmed command failure')
     if name == 'reproduction' and (stages[-1]['exit'] != 1 or
             not stages[-1]['diagnostic'].rstrip().endswith('orbita64: stale success')):

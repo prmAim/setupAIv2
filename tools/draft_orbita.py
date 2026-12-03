@@ -44,15 +44,19 @@ class OrbitaProfile:
             raise ValueError('invalid Orbita content')
         return {p: texts[p].encode('utf-8') for p in PATHS}
 
-    def check_run(self, report, commands, tree, *, full=False):
-        stages = report['stages']
+    def check_run_identity(self, report, commands, tree, *, full=False):
         network = report['network']
         valid_network = (isinstance(network, str) and re.fullmatch('orbita-it-[a-f0-9]{32}', network)
                          and reviewed_it_run(tree, commands)) if full else network == 'none'
         if (not valid_network or report['tree'] != tree or report['image'] != self.image
-                or report['tracked_inputs_unchanged'] is not True or report['status'] != 'passed'
-                or not re.fullmatch('[a-f0-9]{64}', report['container'])
-                or not isinstance(stages, list) or len(stages) != len(commands)):
+                or report['tracked_inputs_unchanged'] is not True
+                or not re.fullmatch('[a-f0-9]{64}', report['container'])):
+            raise ValueError('invalid Orbita runner evidence')
+
+    def check_run(self, report, commands, tree, *, full=False):
+        self.check_run_identity(report, commands, tree, full=full)
+        stages = report['stages']
+        if report['status'] != 'passed' or not isinstance(stages, list) or len(stages) != len(commands):
             raise ValueError('invalid Orbita runner evidence')
         for stage, (directory, argv) in zip(stages, commands):
             verify_stage(stage, directory, argv)

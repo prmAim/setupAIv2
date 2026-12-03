@@ -1,6 +1,8 @@
 import base64
 import json
+import os
 from pathlib import Path
+import time
 import unittest
 from unittest.mock import Mock, patch
 from tools.orbita_profile_check import OrbitaCheck, broker_checks
@@ -10,6 +12,15 @@ from tools.project_gate import tree_id
 
 
 class ProfileCheckTests(unittest.TestCase):
+    @unittest.skipUnless(hasattr(time, 'CLOCK_BOOTTIME'), 'Linux broker clock')
+    def test_partial_broker_request_expires_while_writer_is_open(self):
+        from tools.verify_orbita_profile_check import broker_request
+        read, write = os.pipe()
+        with os.fdopen(read, 'rb') as reader, os.fdopen(write, 'wb', buffering=0) as writer:
+            writer.write(b'{')
+            with self.assertRaisesRegex(TimeoutError, 'input deadline'):
+                broker_request(reader, time.clock_gettime(time.CLOCK_BOOTTIME) + 0.05)
+
     def test_changed_workspace_cannot_reuse_broker_receipt(self):
         base = dict.fromkeys(PATHS, b'old')
         modes = dict.fromkeys(PATHS, '100644')
@@ -67,4 +78,7 @@ class ProfileCheckTests(unittest.TestCase):
         _validate_failure(report, profile, full['tree'], orbita_runner.COMMANDS, 'full', files)
         report['missing_it_classes'] = []
         with self.assertRaisesRegex(ValueError, 'unconfirmed IT coverage'):
+            _validate_failure(report, profile, full['tree'], orbita_runner.COMMANDS, 'full', files)
+        report['stages'] = [report['stages'][0] | dict(exit=False), report['stages'][1] | dict(exit=1)]
+        with self.assertRaisesRegex(ValueError, 'gate stage mismatch'):
             _validate_failure(report, profile, full['tree'], orbita_runner.COMMANDS, 'full', files)
