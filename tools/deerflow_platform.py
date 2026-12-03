@@ -28,6 +28,12 @@ PROJECTS = {"fortune": (ROOT.parent / "Fortune", 2026), "orbita": (ROOT.parent /
 COMPOSE = HOME / "compose.json"
 
 
+def codex_model_config(model):
+    return {"name": "codex", "use": "setupaiv2_deerflow.codex:ManagedCodexChatModel",
+            "model": model, "retry_max_attempts": 1,
+            "supports_thinking": True, "supports_reasoning_effort": True}
+
+
 def write_json(path: Path, value: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -129,9 +135,7 @@ def prepare(*, codex: bool = False, model: str | None = None) -> None:
             "lead_prompt_overlay": {"prepend": f"You work only on {project}. The project snapshot is /mnt/project, baseline {source_revision}. Read its AGENTS.md before work. Changes stay in this snapshot; never claim the original repository was modified. Shell execution and external publishing are unavailable. Answer the owner in Russian."},
         }
         if codex:
-            config["models"] = [{"name": "codex", "use": "setupaiv2_deerflow.codex:ManagedCodexChatModel",
-                                 "model": model, "retry_max_attempts": 1,
-                                 "supports_thinking": True, "supports_reasoning_effort": True}]
+            config["models"] = [codex_model_config(model)]
             config["llm_call"] = {"retry_max_attempts": 1}
         write_json(local / "config.json", config)
         if not (local / "extensions.json").exists():

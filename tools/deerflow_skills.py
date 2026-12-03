@@ -21,6 +21,10 @@ def _read(path):
     return path.read_bytes()
 
 
+def bundle_digest(root):
+    return sha256(_read(Path(root) / "manifest.json")).hexdigest()
+
+
 @dataclass(frozen=True)
 class SkillSession:
     root: Path

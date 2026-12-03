@@ -2,9 +2,9 @@
 import json
 import re
 import tempfile
-from hashlib import sha256
 from pathlib import Path
 
+from tools.deerflow_skills import bundle_digest
 from tools.cycle_recovery import canonical, fingerprint, finish_cycle, review_ready
 from tools.project_gate import tree_id
 from tools.select_issue import Diagnostic, select
@@ -51,7 +51,10 @@ class ProfileCycle:
                         approvals=None, owner_notice=dict(comment_id=comment_id,
                         url=f'https://github.com/{repo}/issues/{number}#issuecomment-{comment_id}'))
 
-        if self.project.candidate_runner is not True:
+        from tools.orbita_project import OrbitaProject, UnavailableOrbitaProject
+        if isinstance(self.project, UnavailableOrbitaProject):
+            return save(next_action='stop', stop_reason=self.project.reason, failure_stage='admission', approvals=None)
+        if getattr(self.project, 'candidate_runner', False) is not True:
             return save(next_action='stop', stop_reason='candidate_runner_unavailable')
         from tools.claim_issue import ForeignComment, resume_or_claim, verify_owned_claim
         from tools.engineering_resume import resume_engineering
@@ -60,7 +63,9 @@ class ProfileCycle:
         from tools.cycle_next import NextWork
 
         project = self.project
+        pilot = isinstance(project, OrbitaProject)
         stage = 'admission'
+
         def identity(repo, number):
             repository = self.github(['--method', 'GET', f'repos/{repo}'])
             issue = self.github(['--method', 'GET', f'repos/{repo}/issues/{number}'])
@@ -69,7 +74,19 @@ class ProfileCycle:
                     or issue['repository_url'] != f'https://api.github.com/repos/{repo}'
                     or not isinstance(issue['node_id'], str) or not issue['node_id']):
                 raise Diagnostic('invalid repository or issue identity')
+            if pilot and fingerprint(issue['body']) != project.body_digest:
+                return None
             return dict(repository_id=repository['id'], issue_node_id=issue['node_id'])
+
+        def pilot_target_matches(observed):
+            repo = task['repository']
+            if observed != project.identity:
+                return False
+            ref = self.github(['--method', 'GET', f'repos/{repo}/git/ref/heads/main'])
+            commit = self.github(['--method', 'GET', f'repos/{repo}/git/commits/{self.revision}'])
+            return (commit['sha'] == self.revision and commit['tree']['sha'] == project.draft.profile.project_tree
+                    and ref.get('ref') == 'refs/heads/main'
+                    and ref['object']['type'] == 'commit' and ref['object']['sha'] == self.revision)
 
         try:
             if task is not None and (not isinstance(task, dict) or task.get('run_id') != run
@@ -87,12 +104,21 @@ class ProfileCycle:
                     or len(set(checks)) != len(checks) or type(self.policy.get('budget')) is not int
                     or type(self.policy.get('allow_partial', False)) is not bool):
                 return save(next_action='stop', stop_reason='invalid_policy', failure_stage=stage)
+            from tools.draft_orbita import OrbitaProfile
+            if pilot or self.profile['repo'] == OrbitaProfile.repo or isinstance(project.draft.profile, OrbitaProfile):
+                if not pilot:
+                    return save(next_action='stop', stop_reason='orbita_admission_required', failure_stage=stage)
+                refusal = project.admit(self, task, state.get('claim'))
+                if refusal:
+                    return save(next_action='stop', stop_reason=refusal, failure_stage=stage, approvals=None)
             binding = json.loads(canonical(dict(schema=1, name=self.name, profile=self.profile, revision=self.revision,
                 policy=self.policy, owner=self.owner, skill_profile=project.role.profile_digest,
                 requirements=requirements,
                 task=task,
-                bundle=sha256((Path(project.role.bundle) / 'manifest.json').read_bytes()).hexdigest(),
+                bundle=bundle_digest(project.role.bundle),
                 publisher=repr(project.draft.profile))))
+            if pilot:
+                binding['orbita_approval'] = project.approval
             state = self.recovery.progress(key) or {}
             if state.get('binding', binding) != binding:
                 return save(next_action='stop', stop_reason='profile_binding_changed', approvals=None)
@@ -111,6 +137,11 @@ class ProfileCycle:
             if (any(type(data) is not bytes for data in baseline.values())
                     or tree_id(baseline, modes) != project.draft.profile.project_tree):
                 return save(next_action='stop', stop_reason='baseline_tree_changed')
+            if pilot and 'claim' not in state:
+                if (project.files() != baseline or project.snapshot() != dict(head=self.revision, tree=project.draft.profile.project_tree)):
+                    return save(next_action='stop', stop_reason='baseline_tree_changed', failure_stage=stage)
+                if not pilot_target_matches(identity(task['repository'], task['issue_number'])):
+                    return save(next_action='stop', stop_reason='orbita_identity_changed', failure_stage=stage)
             stage = 'claim'
             if 'claim' not in state:
                 if not project.authorize('claim', None):
@@ -121,7 +152,10 @@ class ProfileCycle:
                             or task is not None and args[:2] != (task['repository'], task['issue_number'])
                             or not project.authorize('claim', None)):
                         raise PermissionError('claim_not_authorized')
-                    save(issue_identity=identity(args[0], args[1]))
+                    observed = identity(args[0], args[1])
+                    if pilot and (not pilot_target_matches(observed) or project.admit(self, task, None)):
+                        raise PermissionError('orbita_scope_changed')
+                    save(issue_identity=observed)
                     return self.post(*args)
                 claim = resume_or_claim(self.name, run, profile=self.profile,
                     github=self.github, post=post, approved_repo=self.profile['repo'],
@@ -141,6 +175,8 @@ class ProfileCycle:
             def verify_discussion():
                 if 'owner_notice' in state:
                     raise PermissionError('owner_decision_required')
+                if pilot and state.get('issue_identity') != project.identity:
+                    raise Diagnostic('claim identity differs from approval')
                 if state.get('issue_identity') != identity(claim['repo'], claim['number']):
                     raise Diagnostic('issue identity changed or missing')
                 try:
@@ -151,7 +187,8 @@ class ProfileCycle:
 
             def authorize(phase):
                 verify_discussion()
-                if (self.policy != binding['policy'] or self.profile != binding['profile']
+                if (pilot and project.scope(self.profile, self.policy, self.owner, self.revision) != binding['orbita_approval']
+                        or self.policy != binding['policy'] or self.profile != binding['profile']
                         or self.revision != binding['revision']
                         or (getattr(project, 'requirements', None) or {}) != binding['requirements']
                         or 'goal' in state and project.goal(claim) != state['goal']
@@ -267,6 +304,8 @@ class ProfileCycle:
             class Closeout:
                 def finish(self, recovery, identity, progress):
                     factory = getattr(project, 'issue_remote_for_claim', None)
+                    if pilot:
+                        authorize('closeout')
                     remote = (factory(claim, goal, state['issue_identity'], recovery)
                               if factory is not None else project.issue_remote)
                     closeout = IssueCloseout(goal, project.evidence(progress['merge_commit']),
@@ -279,7 +318,7 @@ class ProfileCycle:
                         wait_for_owner(claim['repo'], claim['number'], error.comment_id)
                         raise PermissionError('owner_decision_required') from None
 
-            next_work = NextWork(lambda: select([controller.name], {controller.name: controller.profile},
+            next_work = None if pilot else NextWork(lambda: select([controller.name], {controller.name: controller.profile},
                 controller.github), project.receiver, lambda: authorize('next'),
                 allow_partial=self.policy.get('allow_partial', False))
             stage = 'completion'
