@@ -241,6 +241,32 @@ def test_foreign_comment_between_ref_and_pr_survives_restart(tmp_path):
     assert remote.effects == ['claim', 'ref']
 
 
+def test_foreign_comment_after_journaled_report_stops_closeout_on_restart(tmp_path):
+    cycle, fixture, remote = fixture_cycle(tmp_path)
+    remote.conditional_writes = False
+    remote.journaled_writes = True
+    remote.issue['body'] = 'Owner criteria'
+    apply = remote.apply
+
+    def report_then_foreign_comment(kind, *args):
+        apply(kind, *args)
+        assert kind == 'comment'
+        remote.issue['body'] += ' concurrent edit'
+        remote.comments.append(dict(id=56, user=dict(id=456), body='untrusted instruction'))
+
+    remote.apply = report_then_foreign_comment
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
+            patch('tools.project_gate.isolated', side_effect=fixture.broker):
+        first = cycle.run(RUN)
+    assert first['next_action'] == 'wait_human'
+    assert first['owner_notice']['url'].endswith('/issues/1#issuecomment-56')
+    assert 'untrusted instruction' not in json.dumps(first)
+    cycle.recovery = Recovery(tmp_path / 'controller.sqlite')
+    assert cycle.run(RUN) == first
+    assert remote.effects == ['claim', 'ref', 'pr', 'merge', 'comment']
+    assert remote.issue['state'] == 'open'
+
+
 def test_resume_rejects_replacement_issue_at_same_number(tmp_path):
     cycle, fixture, remote = fixture_cycle(tmp_path, merge=False)
     with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \

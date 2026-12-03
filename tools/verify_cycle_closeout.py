@@ -23,11 +23,12 @@ EVIDENCE = {name: dict(met=True, sha=SHA, urls=['https://example.invalid/check/'
 
 
 class IssueRemote:
-    """Fixture server: a real transaction proves conditional write + receipts."""
-    conditional_writes = True
+    """Durable fixture server for conditional and journaled transports."""
 
-    def __init__(self, path, crash=None):
+    def __init__(self, path, crash=None, *, journaled=False):
         self.path, self.crash = path, crash
+        self.journaled_writes = journaled
+        self.conditional_writes = not journaled
         with closing(sqlite3.connect(path)) as db, db:
             db.execute('CREATE TABLE IF NOT EXISTS issue (id INTEGER PRIMARY KEY, payload TEXT)')
             db.execute('CREATE TABLE IF NOT EXISTS receipts (operation TEXT PRIMARY KEY, payload TEXT)')
@@ -57,7 +58,7 @@ class IssueRemote:
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute('BEGIN IMMEDIATE')
             issue = json.loads(db.execute('SELECT payload FROM issue WHERE id=1').fetchone()[0])
-            if any(issue[key] != value for key, value in expected.items()):
+            if self.conditional_writes and any(issue[key] != value for key, value in expected.items()):
                 raise ValueError('fixture conditional conflict')
             db.execute('INSERT INTO requests VALUES (?)', (kind,))
             if kind == 'comment':
@@ -68,8 +69,9 @@ class IssueRemote:
                 raise ValueError('unknown fixture action')
             issue['version'] += 1
             db.execute('UPDATE issue SET payload=? WHERE id=1', (canonical(issue),))
-            db.execute('INSERT INTO receipts VALUES (?,?)',
-                (operation, canonical(dict(binding=binding, version=issue['version'], url=issue['url']))))
+            if not self.journaled_writes or kind != 'comment':
+                db.execute('INSERT INTO receipts VALUES (?,?)',
+                    (operation, canonical(dict(binding=binding, version=issue['version'], url=issue['url']))))
             db.execute('INSERT INTO effects VALUES (?)', (kind,))
         if self.crash == kind:
             os._exit(85)
@@ -81,7 +83,9 @@ class IssueRemote:
 
 
 def worker(root, crash, verify):
-    remote = IssueRemote(root / 'remote.sqlite', None if verify else crash)
+    journaled = crash == 'journaled-comment'
+    remote = IssueRemote(root / 'remote.sqlite', None if verify else ('comment' if journaled else crash),
+                         journaled=journaled)
     recovery = Recovery(root / 'controller.sqlite')
 
     class Merged:
@@ -112,14 +116,15 @@ def worker(root, crash, verify):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path)
-    parser.add_argument('--crash', choices=['comment', 'close', 'readback'])
+    scenarios = ('comment', 'close', 'readback', 'journaled-comment')
+    parser.add_argument('--crash', choices=scenarios)
     parser.add_argument('--verify', action='store_true')
     args = parser.parse_args()
     if args.root:
         worker(args.root, args.crash, args.verify)
         return
     with tempfile.TemporaryDirectory(prefix='closeout-') as folder:
-        for crash in ('comment', 'close', 'readback'):
+        for crash in scenarios:
             root = Path(folder) / crash
             root.mkdir()
             for verify, expected in [(False, 86 if crash == 'readback' else 85), (True, 0)]:
@@ -127,7 +132,7 @@ def main():
                     '--root', str(root), '--crash', crash] + (['--verify'] if verify else [])
                 result = subprocess.run(command, capture_output=True, text=True, timeout=30)
                 require(result.returncode == expected, f'{crash}/{verify}: {result.stderr[-3000:]}')
-    print(json.dumps(dict(status='passed', processes=6, scenarios=3,
+    print(json.dumps(dict(status='passed', processes=2 * len(scenarios), scenarios=len(scenarios),
                          requests_per_scenario=2, effects_per_scenario=2, comments_per_scenario=1, live_calls=0)))
 
 

@@ -51,6 +51,15 @@ class IssueRemote:
         self.receipts[operation] = dict(binding=binding, url=self.issue['url'], version=self.issue['version'])
 
 
+class JournaledRemote(IssueRemote):
+    conditional_writes = False
+    journaled_writes = True
+
+    def apply(self, kind, operation, binding, expected, payload):
+        # No atomic compare-and-write at this transport boundary.
+        super().apply(kind, operation, binding, {}, payload)
+
+
 def complete(path, issue_remote, evidence=None, authorize=lambda: True, **options):
     from tools.cycle_closeout import IssueCloseout
     closeout = IssueCloseout(GOAL, EVIDENCE if evidence is None else evidence, issue_remote, authorize, owner=123)
@@ -63,6 +72,83 @@ def complete(path, issue_remote, evidence=None, authorize=lambda: True, **option
 
 
 class CloseoutTests(unittest.TestCase):
+    def test_observed_manual_close_stays_stopped_even_after_reopen(self):
+        class ClosedThenReopened(JournaledRemote):
+            def read(self, goal):
+                issue = super().read(goal)
+                if self.effects == ['comment'] and not getattr(self, 'observed_close', False):
+                    self.observed_close = True
+                    issue.update(state='closed', state_reason='not_planned')
+                return issue
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'state.sqlite'
+            remote = ClosedThenReopened()
+            for _ in range(2):
+                self.assertEqual(complete(path, remote)['stop_reason'], 'closeout_readback_changed')
+            self.assertEqual(remote.requests, ['comment'])
+
+    def test_report_removed_at_last_authorization_prevents_close(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            remote = JournaledRemote()
+            after_comment = 0
+
+            def authorize():
+                nonlocal after_comment
+                if remote.requests == ['comment']:
+                    after_comment += 1
+                    if after_comment == 2:
+                        remote.comments.clear()
+                return True
+
+            result = complete(Path(tmp) / 'state.sqlite', remote, authorize=authorize)
+            self.assertEqual(result['stop_reason'], 'report_unconfirmed')
+            self.assertEqual(remote.issue['state'], 'open')
+            self.assertEqual(remote.requests, ['comment'])
+
+    def test_revocation_at_final_preflight_does_not_consume_intent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            remote = JournaledRemote()
+            path = Path(tmp) / 'state.sqlite'
+            self.assertEqual(complete(path, remote, authorize=lambda: False)['stop_reason'],
+                             'closeout_read_only')
+            self.assertEqual(remote.requests, [])
+            self.assertEqual(complete(path, remote)['next_action'], 'closeout_confirmed')
+            self.assertEqual(remote.requests, ['comment', 'close'])
+
+    def test_journaled_comment_recovers_after_process_loss_without_remote_receipt(self):
+        class Crash(BaseException):
+            pass
+
+        class Journaled(JournaledRemote):
+            def apply(self, kind, operation, binding, expected, payload):
+                super().apply(kind, operation, binding, expected, payload)
+                if kind == 'comment':
+                    del self.receipts[operation]
+                    raise Crash()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            remote = Journaled()
+            path = Path(tmp) / 'state.sqlite'
+            with self.assertRaises(Crash):
+                complete(path, remote)
+            self.assertEqual(complete(path, remote)['next_action'], 'closeout_confirmed')
+            self.assertEqual(remote.requests, ['comment', 'close'])
+
+    def test_journaled_write_detects_owner_body_edit_during_comment(self):
+        class Race(JournaledRemote):
+            def apply(self, kind, operation, binding, expected, payload):
+                self.issue['body'] += ' owner edit'
+                super().apply(kind, operation, binding, expected, payload)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            remote = Race()
+            path = Path(tmp) / 'state.sqlite'
+            for _ in range(2):
+                self.assertEqual(complete(path, remote)['stop_reason'], 'issue_body_changed')
+            self.assertEqual(remote.requests, ['comment'])
+            self.assertEqual(remote.issue['state'], 'open')
+
     def test_existing_report_without_receipt_prevents_duplicate_post(self):
         with tempfile.TemporaryDirectory() as tmp:
             remote = IssueRemote()
@@ -147,6 +233,38 @@ class CloseoutTests(unittest.TestCase):
             self.assertEqual(remote.requests, ['comment'])
             self.assertEqual(remote.effects, ['comment'])
 
+    def test_journaled_closed_state_without_operation_receipt_is_uncertain(self):
+        class LostClose(JournaledRemote):
+            def apply(self, kind, operation, binding, expected, payload):
+                super().apply(kind, operation, binding, expected, payload)
+                if kind == 'close':
+                    del self.receipts[operation]
+                    raise TimeoutError()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            remote = LostClose()
+            path = Path(tmp) / 'state.sqlite'
+            for _ in range(2):
+                self.assertEqual(complete(path, remote)['next_action'], 'stop')
+            self.assertEqual(remote.requests, ['comment', 'close'])
+
+    def test_ambiguous_report_after_lost_response_blocks_close_across_restart(self):
+        class Ambiguous(JournaledRemote):
+            def apply(self, kind, operation, binding, expected, payload):
+                super().apply(kind, operation, binding, expected, payload)
+                self.comments.append(payload['body'])
+                del self.receipts[operation]
+                raise TimeoutError()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'state.sqlite'
+            remote = Ambiguous()
+            self.assertEqual(complete(path, remote)['stop_reason'], 'report_unconfirmed')
+            remote.comments.pop()
+            self.assertEqual(complete(path, remote)['stop_reason'], 'report_unconfirmed')
+            self.assertEqual(remote.requests, ['comment'])
+            self.assertEqual(remote.issue['state'], 'open')
+
     def test_visible_report_reconciles_lost_response_with_saved_intent(self):
         class Lost(IssueRemote):
             def apply(self, kind, operation, *args):
@@ -207,7 +325,7 @@ class CloseoutTests(unittest.TestCase):
 
     def test_partial_result_stays_open_with_specific_remainder(self):
         with tempfile.TemporaryDirectory() as tmp:
-            remote = IssueRemote()
+            remote = JournaledRemote()
             remote.issue['checked'] = ['regression']
             evidence = copy.deepcopy(EVIDENCE)
             evidence['regression'].update(met=False, remainder='Integration case still missing')
