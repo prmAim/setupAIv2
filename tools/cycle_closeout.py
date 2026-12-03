@@ -8,6 +8,10 @@ class CloseoutConflict(ValueError):
     """Stable controller diagnostic without remote payloads."""
 
 
+def operation_binding(closeout_binding, kind, payload, merge_sha):
+    return fingerprint([closeout_binding, kind, payload, merge_sha])
+
+
 class IssueCloseout:
     def __init__(self, goal, evidence, remote, authorize, *, owner):
         self.goal = json.loads(canonical(goal))
@@ -80,7 +84,7 @@ class IssueCloseout:
             if len(matches) != 1:
                 raise CloseoutConflict('report_unconfirmed')
             row = matches[0]
-            if (type(row['id']) is not int or row['id'] <= 0
+            if (type(row['id']) is not int or row['id'] <= getattr(self.remote, 'claim_id', 0)
                     or type(row['user']['id']) is not int or row['user']['id'] != self.owner
                     or row['body'] != summary or state.get('comment_id', row['id']) != row['id']):
                 raise CloseoutConflict('report_unconfirmed')
@@ -127,7 +131,7 @@ class IssueCloseout:
             for kind, payload in actions:
                 current = observe()
                 operation = run + ':closeout:' + kind
-                binding = fingerprint([self.binding, kind, payload, sha])
+                binding = operation_binding(self.binding, kind, payload, sha)
                 receipt = find_receipt(kind, operation, binding)
                 if receipt is None:
                     if not self.authorize():
