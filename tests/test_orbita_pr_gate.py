@@ -1,6 +1,7 @@
 import unittest
 from copy import deepcopy
 
+from tools.orbita_pilot_worker import PilotStop
 from tools.orbita_pr_gate import required_ci, admission, approved_result
 
 
@@ -9,7 +10,8 @@ class OrbitaGateTests(unittest.TestCase):
 
     def rows(self):
         return [dict(name=name, app={'id': 15368}, head_sha=self.head, conclusion='success',
-                     status='completed') for name in ('checks', 'verify', 'scope / scope', 'scope / scope')]
+                     status='completed', check_suite=dict(id=suite)) for name, suite in
+                [('checks', 10), ('verify', 11), ('scope / scope', 10), ('scope / scope', 11)]]
 
     def test_all_current_results_including_both_scope_jobs(self):
         rows = self.rows()
@@ -19,21 +21,25 @@ class OrbitaGateTests(unittest.TestCase):
             changed = deepcopy(rows)
             changed[-1][key] = value
             self.assertFalse(required_ci(self.head, dict(total_count=4, check_runs=changed)))
+        self.assertFalse(required_ci(self.head, dict(total_count=3, check_runs=rows[:-1])))
         self.assertFalse(required_ci(self.head, dict(total_count=5, check_runs=rows)))
         self.assertFalse(required_ci(self.head, dict(total_count=3, check_runs=rows[1:])))
 
     def test_github_decision_is_separate_from_role(self):
         pr = dict(reviewThreads=dict(nodes=[], pageInfo=dict(hasNextPage=False)), reviewDecision=None, isDraft=False, mergeable='MERGEABLE', mergeStateStatus='CLEAN', state='OPEN')
         self.assertEqual(admission(pr, 'WRITE'), 'ready')
-        for key, value in [('reviewDecision', 'REVIEW_REQUIRED'), ('reviewDecision', 'CHANGES_REQUESTED'),
-                           ('isDraft', True), ('mergeStateStatus', 'BLOCKED'), ('mergeable', 'UNKNOWN')]:
+        for decision in ('REVIEW_REQUIRED', 'CHANGES_REQUESTED'):
+            with self.assertRaisesRegex(PilotStop, 'github_review_required'):
+                admission(pr | dict(reviewDecision=decision), 'ADMIN')
+        for key, value in [('isDraft', True), ('mergeStateStatus', 'BLOCKED'), ('mergeable', 'UNKNOWN')]:
             self.assertNotEqual(admission(pr | {key: value}, 'ADMIN'), 'ready')
         self.assertNotEqual(admission(pr, 'READ'), 'ready')
         for threads in (dict(nodes=[{'isResolved': False}], pageInfo=dict(hasNextPage=False)),
                         dict(nodes=[], pageInfo=dict(hasNextPage=True))):
             self.assertEqual(admission(pr | dict(reviewThreads=threads), 'ADMIN'), 'github_discussion_unresolved')
         del pr['reviewDecision']
-        self.assertNotEqual(admission(pr, 'ADMIN'), 'ready')
+        with self.assertRaisesRegex(PilotStop, 'github_review_required'):
+            admission(pr, 'ADMIN')
 
     def test_model_decision_requires_json_boolean(self):
         for value in ('1', '1.0', '"true"', 'false'):

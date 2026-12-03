@@ -187,8 +187,8 @@ def test_revocation_after_claim_blocks_first_model(tmp_path):
     assert remote.effects == ['claim'] and fixture.seen == []
 
 
-@pytest.mark.parametrize('merge,number', [(False, 1), (True, 1), (True, 64)])
-def test_single_issue_pilot(tmp_path, merge, number):
+@pytest.mark.parametrize('merge,number,external', [(False, 1, False), (True, 1, False), (True, 64, False), (True, 64, True)])
+def test_single_issue_pilot(tmp_path, merge, number, external):
     cycle, fixture, remote, task = pilot(tmp_path, merge=merge, issue_number=number,
         permission=lambda phase, scope, claim: merge or phase not in ('merge', 'closeout'))
     project = cycle.project
@@ -252,21 +252,23 @@ def test_single_issue_pilot(tmp_path, merge, number):
                       headRepository=dict(nameWithOwner=profile.repo), headRefName='setupai/64-' + RUN,
                       baseRefName='main', baseRefOid=profile.revision, headRefOid=remote.head, isDraft=is_draft,
                       commits=dict(nodes=[dict(commit=dict(oid=remote.head, tree=dict(oid=tested)))]),
-                      mergeStateStatus='CLEAN', mergeable='MERGEABLE', reviewDecision=None,
+                      mergeStateStatus='CLEAN', mergeable='MERGEABLE',
+                      reviewDecision='REVIEW_REQUIRED' if external and 'review-published' in fixture.seen else None,
                       mergedBy=dict(login='prmAim') if remote.merged else None,
                       reviewThreads=dict(nodes=[], pageInfo=dict(hasNextPage=False)),
                       mergeCommit=dict(oid=MERGE, parents=dict(nodes=[dict(oid=profile.revision), dict(oid=remote.head)]))
                       if remote.merged else None)
             return dict(data=dict(repository=dict(nameWithOwner=profile.repo, viewerPermission='WRITE', pullRequest=pr)))
-        if path.endswith('/rules/branches/main'):
+        if path.endswith('/rules/branches/main?per_page=100'):
             return [dict(type='required_status_checks', parameters=dict(required_status_checks=[
                         dict(context=name, integration_id=15368) for name in cycle.policy['required_checks']])),
                     dict(type='pull_request', parameters=dict(required_approving_review_count=0, required_reviewers=[],
                         require_last_push_approval=False, allowed_merge_methods=['merge']))]
         if method == 'GET':
             assert path == f'repos/{profile.repo}/commits/{remote.head}/check-runs?filter=latest&per_page=100'
-            rows = [dict(head_sha=remote.head, status='completed', conclusion='success', app=dict(id=15368), name=n)
-                    for n in cycle.policy['required_checks']]
+            rows = [dict(head_sha=remote.head, status='completed', conclusion='success', app=dict(id=15368), name=n,
+                         check_suite=dict(id=suite)) for n, suite in
+                    [('checks', 10), ('verify', 11), ('scope / scope', 10), ('scope / scope', 11)]]
             return dict(total_count=len(rows), check_runs=rows)
         assert (method, path, payload) == ('PUT', 'repos/prmAim/orbita/pulls/70/merge',
                                            dict(sha=remote.head, merge_method='merge'))
@@ -278,6 +280,12 @@ def test_single_issue_pilot(tmp_path, merge, number):
           patch('tools.cycle_closeout_https._request', side_effect=https),
           patch('tools.orbita_pr_gate._request', side_effect=lambda token, *args: review_request(*args))):
         remote.followup = True
+        if external:
+            for _ in range(2):
+                assert cycle.run(RUN, task=task)['stop_reason'] == 'github_review_required'
+            assert remote.effects == ['claim', 'ref', 'pr'] and is_draft
+            assert fixture.seen.count('review-published') == 1
+            return
         if merge:
             # GitHub accepted the merge; the process died before reading/persisting its SHA.
             class Interrupted(BaseException):

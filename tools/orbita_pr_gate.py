@@ -29,14 +29,19 @@ def required_ci(head, page):
     rows = page['check_runs']
     if not isinstance(rows, list) or len(rows) != page['total_count'] or len(rows) > 100:
         return False
-    matched = set()
+    suites = {name: set() for name in CHECKS}
     for row in rows:
         if row['name'] in CHECKS:
             if (row['head_sha'] != head or row['app']['id'] != 15368
                     or row['status'] != 'completed' or row['conclusion'] != 'success'):
                 return False
-            matched.add(row['name'])
-    return matched == set(CHECKS)
+            suite = row['check_suite']['id']
+            if type(suite) is not int or suite <= 0 or suite in suites[row['name']]:
+                return False
+            suites[row['name']].add(suite)
+    workflow_suites = suites['checks'] | suites['verify']
+    return (len(suites['checks']) == len(suites['verify']) == 1
+            and len(workflow_suites) == 2 and suites['scope / scope'] == workflow_suites)
 
 
 def review_required(pr):
@@ -51,6 +56,8 @@ def approved_result(raw, head):
 
 
 def check_rules(rules):
+    if not isinstance(rules, list) or len(rules) >= 100:
+        raise PilotStop('github_rules_unconfirmed')
     types = {row['type'] for row in rules}
     if not {'pull_request', 'required_status_checks'} <= types:
         raise PilotStop('github_rules_changed')
@@ -70,8 +77,7 @@ def check_rules(rules):
 
 
 def admission(pr, permission):
-    if pr.get('reviewDecision', 'UNKNOWN') not in (None, 'APPROVED'):
-        return 'github_review_required'
+    review_required(pr)
     threads = pr['reviewThreads']
     if threads['pageInfo']['hasNextPage'] is not False or any(t['isResolved'] is not True for t in threads['nodes']):
         return 'github_discussion_unresolved'
@@ -164,7 +170,7 @@ class OrbitaMergeGate:
         if pr['state'] != 'OPEN' or permission not in ('WRITE', 'ADMIN', 'MAINTAIN'):
             raise PilotStop('github_merge_not_admitted')
         review_required(pr)
-        check_rules(self.github.request('GET', 'repos/prmAim/orbita/rules/branches/main'))
+        check_rules(self.github.request('GET', 'repos/prmAim/orbita/rules/branches/main?per_page=100'))
         receipt = published_review(self.project, self.recovery, self.run, self.expected, self.goal, self.authorize)
         pr, permission = self.read()
         review_required(pr)
@@ -178,8 +184,6 @@ class OrbitaMergeGate:
         passed = self.github.checks(self.expected)
         pr, permission = self.read()
         decision = admission(pr, permission)
-        if decision == 'github_review_required':
-            raise PilotStop(decision)
         return dict(role_review=receipt, github_review=pr.get('reviewDecision'), github_gate=decision, ci_passed=passed)
 
     def observe(self, bound):
