@@ -9,6 +9,7 @@ from tools.cycle_ci import MainCI
 from tools.cycle_closeout_https import closeout_factory, verify_token_owner
 from tools.deerflow_platform import codex_model_config
 from tools.cycle_recovery import canonical, fingerprint, validate_files
+from tools.orbita_pr_gate import CHECKS, PublishedOrbitaPR
 from tools.orbita_pilot_worker import CI_SECONDS, MAX_REPAIRS, RUN_SECONDS
 from tools.draft import Draft
 from tools.draft_github import GitHubDrafts
@@ -43,6 +44,7 @@ class OrbitaProject:
     issue_snapshot: str
     approval: str
     verify_actor: object
+    published_pr: PublishedOrbitaPR | None = None
     workspace: Path | None = None
     full_runner_evidence: dict | None = None
     candidate_runner = True
@@ -64,6 +66,7 @@ class OrbitaProject:
                 or self.role.app_config.llm_call.retry_max_attempts != 1):
             raise ValueError('invalid Codex provider configuration')
         return fingerprint(dict(provider=approved, selection=selection, policy=policy, owner=owner, revision=revision,
+            **(dict(published_review="deerflow-exact-head-v1") if self.published_pr else {}),
             limits=[MAX_REPAIRS, RUN_SECONDS, CI_SECONDS], repo=profile.repo, base=profile.base, tree=profile.project_tree, image=profile.image,
             paths=PATHS, issue_snapshot=self.issue_snapshot, goal=self.target, identity=self.identity,
             workflows=self.ci.workflows if self.ci else None,
@@ -87,19 +90,26 @@ class OrbitaProject:
         if cycle.policy['merge'] and (self.ci is None or self.ci.repository != p.repo or set(self.ci.workflows.values()) != {
                 '.github/workflows/ci.yml', '.github/workflows/java.yml'} or len(self.ci.workflows) != 2):
             return 'orbita_ci_policy_changed'
+        if self.target['issue_number'] == 64 and (
+                not isinstance(self.published_pr, PublishedOrbitaPR)
+                or set(cycle.policy['required_checks']) != set(CHECKS)):
+            return 'orbita_review_policy_changed'
         validate_files(self.baseline)
         if any(not isinstance(getattr(tool, 'name', None), str) or not callable(getattr(tool, 'invoke', None))
                or not callable(getattr(tool, 'get_input_schema', None)) for tool in self.tools):
             return 'orbita_dependency_missing'
-        required = [cycle.github, cycle.post, self.files, self.snapshot, self.check, self.review,
+        required = [cycle.github, cycle.post, self.files, self.snapshot, self.check,
                     getattr(self.role, 'execute', None), getattr(self.role, 'validate', None), self.permission, self.draft.with_candidate]
+        if self.published_pr is None:
+            required.append(self.review)
         phases = ['engineering', 'publish', 'review']
         if claim is None:
             phases.append('claim')
         if cycle.policy['merge']:
             phases.extend(('merge', 'closeout'))
-            required.extend((getattr(self.remote, 'observe', None), getattr(self.remote, 'merge', None),
-                             self.ci.request, self.evidence, self.issue_remote_for_claim))
+            required.extend((self.ci.request, self.evidence, self.issue_remote_for_claim))
+            if self.published_pr is None:
+                required.extend((getattr(self.remote, 'observe', None), getattr(self.remote, 'merge', None)))
         try:
             inspect.signature(self.check).bind(deadline=None)
         except (TypeError, ValueError):
@@ -135,6 +145,7 @@ def assemble_orbita(*, profile, selection, policy, owner, goal, identity, issue_
             remote=remote, ci=MainCI(profile.repo, workflows, ci_request) if workflows else None,
             evidence=evidence, issue_remote_for_claim=closeout, permission=permission, target=goal,
             identity=identity, body_digest=fingerprint(issue_body), issue_snapshot=fingerprint([issue_body, checked]),
+            published_pr=PublishedOrbitaPR(token) if goal['issue_number'] == 64 else None,
             approval='', verify_actor=lambda: verify_token_owner(token, owner),
             workspace=workspace, full_runner_evidence=full_runner_evidence)
         return replace(project, approval=project.scope(selection, policy, owner, profile.revision))

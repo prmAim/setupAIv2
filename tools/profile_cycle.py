@@ -38,7 +38,7 @@ class ProfileCycle:
             raise ValueError('invalid_run')
         key = 'profile:' + run
         state = self.recovery.progress(key) or {}
-        if 'owner_notice' in state:
+        if 'owner_notice' in state or state.get('stop_reason') == 'github_review_required':
             return state
 
         def save(**changes):
@@ -294,7 +294,19 @@ class ProfileCycle:
                 pr=int(report['pr'].rsplit('/', 1)[1]), head=report['head'], base=self.profile['base'],
                 goal=fingerprint(goal), tree=engineering['tree'])
             save(expected=expected)
+            gate = None
+            if pilot and project.published_pr is not None:
+                from tools.orbita_pr_gate import OrbitaMergeGate
+                gate = OrbitaMergeGate(project, self.recovery, run, expected, goal, authorize)
+
+            def ready(row):
+                if gate:
+                    return row['ci_passed'] and row['github_gate'] == 'ready'
+                return review_ready(expected, row, self.policy['required_checks'])
+
             def review():
+                if gate:
+                    return window.observe('pr', expected['head'], gate.review, lambda row: row['ci_passed'])
                 if not window:
                     return project.review(expected)
                 return window.observe('pr', expected['head'], lambda: project.review(expected),
@@ -307,7 +319,7 @@ class ProfileCycle:
                 authorize('review')
                 observation = review()
                 save(approvals=observation)
-                if not review_ready(expected, observation, self.policy['required_checks']):
+                if not ready(observation):
                     return save(next_action='wait_review', stop_reason='review_not_ready', approvals=None)
                 if self.policy.get('merge') is not True:
                     return save(next_action='wait_merge', stop_reason='merge_not_authorized')
@@ -315,19 +327,22 @@ class ProfileCycle:
             def merge_authorize(bound):
                 authorize('merge')
                 if (bound != expected or self.policy.get('merge') is not True
-                        or not review_ready(expected, review(), self.policy['required_checks'])):
+                        or not ready(review())):
                     return False
+                if gate:
+                    authorize('merge')
                 return True
 
-            merge_remote = project.remote
+            remote_for_merge = gate or project.remote
+            merge_remote = remote_for_merge
             if window:
                 class TimedMerge:
                     def observe(self, bound):
-                        return project.remote.observe(bound)
+                        return remote_for_merge.observe(bound)
 
                     def merge(self, bound):
                         window.begin_ci('main')
-                        return project.remote.merge(bound)
+                        return remote_for_merge.merge(bound)
                 merge_remote = TimedMerge()
 
             # Criteria evidence is evaluated only after exact-main-SHA CI.
