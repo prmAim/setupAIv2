@@ -12,7 +12,8 @@ from tools.project_gate import tree_id
 
 
 @pytest.fixture(autouse=True)
-def offline_account():
+def offline_account(monkeypatch):
+    monkeypatch.setenv('SETUPAIV2_ORBITA_WORKER', '')
     def user_only(token, method, path, payload=None):
         assert (token, method, path, payload) == ('fixture', 'GET', 'user', None)
         return dict(type='User', id=123)
@@ -40,6 +41,11 @@ def runner_receipts(profile, tree):
 
 def pilot(root, *, merge=True, **changes):
     cycle, fixture, remote = fixture_cycle(root, merge=merge)
+    from tools.orbita_pilot_worker import PilotWindow
+    import os
+    window = PilotWindow(cycle.recovery, RUN)
+    window.start()
+    os.environ['SETUPAIV2_ORBITA_WORKER'] = window.worker
     base = dict.fromkeys(PATHS, b'old') | {'backend/src/test/java/p/PilotIT.java': b'class PilotIT {}'}
     modes = dict.fromkeys(base, '100644')
     profile = OrbitaProfile(cycle.revision, tree_id(base, modes))
@@ -272,4 +278,25 @@ def test_model_change_revokes_existing_approval(tmp_path):
     cycle, fixture, remote, task = pilot(tmp_path)
     fixture.role.app_config.models[0].model = 'different'
     assert cycle.run(RUN, task=task)['stop_reason'] == 'orbita_scope_changed'
+    assert remote.effects == fixture.seen == []
+
+def test_pilot_exhausts_only_two_repairs(tmp_path):
+    cycle, fixture, remote, task = pilot(tmp_path)
+    project = cycle.project
+    from dataclasses import replace
+    # Continue returning RED even after a candidate has been written.
+    cycle.project = replace(project, check=lambda: project.check() | dict(status='failure'))
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model):
+        result = cycle.run(RUN, task=task)
+        assert result['stop_reason'] == 'repair_budget_exhausted'
+        assert len(result['engineering']['checks']) == 4  # RED plus three candidate checks
+        calls = list(fixture.seen)
+        assert cycle.run(RUN, task=task)['stop_reason'] == 'repair_budget_exhausted'
+        assert fixture.seen == calls
+    assert remote.effects == ['claim']
+def test_pilot_refuses_unsupervised_claim(tmp_path, monkeypatch):
+    cycle, fixture, remote, task = pilot(tmp_path)
+    monkeypatch.delenv('SETUPAIV2_ORBITA_WORKER', raising=False)
+    result = cycle.run(RUN, task=task)
+    assert result['stop_reason'] == 'pilot_worker_required'
     assert remote.effects == fixture.seen == []

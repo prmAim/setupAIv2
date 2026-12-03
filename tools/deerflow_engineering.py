@@ -123,13 +123,15 @@ class NativeEngineeringRole:
                     context_digest=fingerprint(context), result=result.result)
 
 
-def engineering_pass(role, goal, tools, snapshot, check):
+def engineering_pass(role, goal, tools, snapshot, check, *, max_repairs=3):
     """Prepare evidence for the existing publisher, never publish here.
 
     snapshot/check are trusted project runner capabilities, not model tools.
     Their observations bind the tested tree and head; callers retain the claim
     lock and must recheck ownership before the existing publication handoff.
     """
+    if type(max_repairs) is not int or not 0 <= max_repairs <= 3:
+        raise ValueError('invalid_repair_budget')
     artifacts, checks = [], []
 
     def execute(phase, skill):
@@ -148,7 +150,7 @@ def engineering_pass(role, goal, tools, snapshot, check):
     checks.append(check())
     if checks[-1]['status'] != 'failure':
         return dict(next_action='stop', stop_reason='red_not_observed', artifacts=artifacts, checks=checks)
-    for attempt in range(4):  # Original change plus at most three corrections.
+    for _ in range(1 + max_repairs):
         execute('implement', 'implement')
         checks.append(check())
         if checks[-1]['status'] != 'success':

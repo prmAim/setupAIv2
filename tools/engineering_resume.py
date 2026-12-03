@@ -134,12 +134,14 @@ def prepare_planning(checkpoint, role, phase, context, tools, requirements):
     return result
 
 
-def resume_engineering(recovery, run, role, goal, tools, snapshot, check, *, profile_revision, requirements=None):
+def resume_engineering(recovery, run, role, goal, tools, snapshot, check, *, profile_revision, requirements=None, max_repairs=3):
     """Resume the offline engineering controller under the caller's claim lock."""
     from tools.deerflow_engineering import engineering_pass
 
     binding = dict(goal=goal, profile=profile_revision, skill_profile=role.profile_digest,
                    bundle=bundle_digest(role.bundle))
+    if max_repairs != 3:
+        binding['max_repairs'] = max_repairs
     checkpoint = EngineeringCheckpoint(recovery, run, binding)
     from tools.deerflow_skills import SkillAdmissionError
     try:
@@ -173,7 +175,7 @@ def resume_engineering(recovery, run, role, goal, tools, snapshot, check, *, pro
 
     context = goal | (dict(owner_decisions=answers) if answers else {})
     result = engineering_pass(DurableRole(), context, tools,
-        lambda: record('snapshot', {}, snapshot), lambda: record('check', {}, check))
+        lambda: record('snapshot', {}, snapshot), lambda: record('check', {}, check), max_repairs=max_repairs)
     if result.get('head') is not None and any(result.get(k) != value for k, value in snapshot().items()):
         checkpoint.block('candidate_changed')
     checkpoint.transition(outcome=result, next_action=result['next_action'], stop_reason=result.get('stop_reason'))
