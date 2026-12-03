@@ -71,6 +71,7 @@ class OrbitaProject:
                 or self.role.app_config.llm_call.retry_max_attempts != 1):
             raise ValueError('invalid Codex provider configuration')
         return fingerprint(dict(provider=approved, selection=selection, policy=policy, owner=owner, revision=revision,
+            **(dict(selection_mode='packet_issue') if self.target['issue_number'] == 64 else {}),
             **(dict(published_review="deerflow-exact-head-v1") if self.published_pr else {}),
             **(dict(runner_check='orbita64-broker-v1') if isinstance(self.check, OrbitaCheck) else {}),
             limits=[MAX_REPAIRS, RUN_SECONDS, CI_SECONDS], repo=profile.repo, base=profile.base, tree=profile.project_tree, image=profile.image,

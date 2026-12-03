@@ -113,29 +113,29 @@ def issue_state(row):
     return row['state']
 
 
-def eligible(github, repo, issue, trusted, *, verify_claim=None, read_comments=pages):
+def ineligibility(github, repo, issue, trusted, *, verify_claim=None, read_comments=pages):
     ready = 'ready-for-agent'
     if 'pull_request' in issue or issue_state(issue) != 'open':
-        return False
+        return 'issue_not_open'
     if issue['repository_url'].lower() != f'https://api.github.com/repos/{repo}'.lower():
         raise Diagnostic('unexpected repository')
     author = issue['user']
     if type(author['id']) is not int or author['id'] <= 0:
         raise Diagnostic('unknown issue author')
     if author['type'] != 'User' or author['id'] not in trusted:
-        return False
+        return 'issue_author_untrusted'
     if not isinstance(issue['assignees'], list) or not isinstance(issue['labels'], list):
         raise Diagnostic('unreadable issue metadata')
     labels = {label['name'].lower() for label in issue['labels']}
     if issue['assignees'] or ready not in labels or labels & {'claimed', 'in-progress'}:
-        return False
+        return 'issue_not_ready'
 
     path = f"repos/{repo}/issues/{issue['number']}"
     ids = [label['node_id'] for label in issue['labels'] if label['name'].lower() == ready]
     if len(ids) != 1 or not isinstance(ids[0], str) or not ids[0]:
         raise Diagnostic('unknown current ready label')
     if not verified_history(github, repo, issue['number'], ids[0], trusted):
-        return False
+        return 'ready_label_or_work_links_unconfirmed'
     blockers = pages(github, path + '/dependencies/blocked_by?per_page=100')
     summary = issue['issue_dependencies_summary']
     total, opened = summary['total_blocked_by'], summary['blocked_by']
@@ -143,7 +143,7 @@ def eligible(github, repo, issue, trusted, *, verify_claim=None, read_comments=p
             or opened != sum(issue_state(b) == 'open' for b in blockers)):
         raise Diagnostic('incomplete dependency data')
     if opened:
-        return False
+        return 'issue_blocked'
     body = issue['body'] if issue['body'] is not None else ''
     for declaration in re.findall(r'^\s*Blocked by:([^\r\n]*)', body, re.I | re.M):
         if not re.fullmatch(r'\s*#[1-9][0-9]*(?:\s*,\s*#[1-9][0-9]*)*\s*', declaration):
@@ -153,10 +153,15 @@ def eligible(github, repo, issue, trusted, *, verify_claim=None, read_comments=p
             if 'pull_request' in blocker:
                 raise Diagnostic('dependency is not an issue')
             if issue_state(blocker) == 'open':
-                return False
+                return 'issue_blocked'
     markers = [comment for comment in read_comments(github, path + '/comments?per_page=100')
                if '<!-- setupai:claim' in comment['body'].lower()]
-    return not markers if verify_claim is None else verify_claim(markers)
+    claim_ok = not markers if verify_claim is None else verify_claim(markers)
+    return None if claim_ok else 'claim_conflict'
+
+
+def eligible(github, repo, issue, trusted, **options):
+    return ineligibility(github, repo, issue, trusted, **options) is None
 
 
 def pinned_profile(name, github, *, required_pin=None):

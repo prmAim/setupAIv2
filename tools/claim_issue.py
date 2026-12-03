@@ -10,7 +10,8 @@ import subprocess
 import sys
 import time
 
-from .select_issue import Diagnostic, eligible, gh, pages, pinned_profile, select, unique_object, validate_profile
+from .cycle_recovery import fingerprint
+from .select_issue import Diagnostic, eligible, ineligibility, gh, pages, pinned_profile, select, unique_object, validate_profile
 
 
 @contextmanager
@@ -79,7 +80,7 @@ def _claim_intents(state):
     return intents, numbers
 
 
-def resume_or_claim(name, run_id, *, expected_number=None, **options):
+def resume_or_claim(name, run_id, *, expected_number=None, packet_node_id=None, **options):
     """Resume only a durable intent; a failed read before intent may select again.
 
     Caller holds a separate execution lock. A concurrent writer between this
@@ -90,11 +91,12 @@ def resume_or_claim(name, run_id, *, expected_number=None, **options):
         resume = run_id in intents
         if expected_number is not None and resume and intents[run_id][0] != expected_number:
             raise Diagnostic('claim task changed')
-    if expected_number is not None and not resume:
+    if expected_number is not None and not resume and packet_node_id is None:
         selected = select([name], {name: options['profile']}, options['github'])
         if selected.get('status') != 'selected' or selected.get('number') != expected_number:
             return dict(status='diagnostic', phase='prewrite', reason='next_task_changed')
-    return run_profile(name, run_id, resume=resume, include_receipt=True, **options)
+    return run_profile(name, run_id, resume=resume, include_receipt=True, packet_number=expected_number,
+                       packet_node_id=packet_node_id, **options)
 
 
 class ForeignComment(Diagnostic):
@@ -146,6 +148,29 @@ def verify_owned_claim(claim, github):
     return verify(read, f'<!-- setupai:claim v1 {repo}#{number} {run} {owner} -->', owner, known)
 
 
+def read_packet_issue(github, profile, number, node_id, owner, *, verify_claim=None, body_digest=None):
+    repo = profile['repo']
+    path = f'repos/{repo}/issues/{number}'
+    request = ['--method', 'GET', path]
+    issue = github(request)
+    if (type(number) is not int or number <= 0 or issue['number'] != number
+            or not node_id or issue['node_id'] != node_id):
+        raise Diagnostic('packet_issue_identity_changed')
+    if body_digest is not None and fingerprint(issue['body']) != body_digest:
+        raise Diagnostic('packet_issue_body_changed')
+    rows = _stable_comments(github, request, issue, path + '/comments?per_page=100')
+    for row in rows:
+        if row['user']['id'] != owner:
+            raise ForeignComment(row['id'])
+    reason = ineligibility(github, repo, issue, profile['trusted_user_ids'],
+                           read_comments=lambda *_: rows, verify_claim=verify_claim)
+    if reason:
+        raise Diagnostic(reason)
+    if github(request) != issue:
+        raise Diagnostic('packet_issue_changed')
+    return True
+
+
 def select_for_claim(name, profile, github):
     observed = {}
     def remember(adapter, path):
@@ -169,14 +194,14 @@ def select_for_claim(name, profile, github):
 
 
 def run_profile(name, run_id, *, resume, profile, github, post, approved_repo, owner, state,
-                include_receipt=False):
+                include_receipt=False, packet_number=None, packet_node_id=None):
     phase = 'verification' if resume else 'prewrite'
     try:
         if (profile['repo'] != approved_repo or type(owner) is not int or owner <= 0
                 or not re.fullmatch('[0-9a-f]{32}', run_id)):
             raise Diagnostic('invalid claim approval or run identity')
         validate_profile(profile)
-        selected = None if resume else select_for_claim(name, profile, github)
+        selected = None if resume or packet_node_id is not None else select_for_claim(name, profile, github)
         with locked(state) as directory:
             # The filename is the entire immutable write-ahead intent. No torn JSON.
             intents, numbers = _claim_intents(state)
@@ -188,11 +213,15 @@ def run_profile(name, run_id, *, resume, profile, github, post, approved_repo, o
             else:
                 if run_id in intents:
                     raise Diagnostic('run already has intent; use resume')
-                if selected['status'] == 'no_work':
+                if selected and selected['status'] == 'no_work':
                     return selected
-                number = selected['number']
+                number = packet_number if packet_node_id is not None else selected['number']
 
             def issue_read(**kwargs):
+                if packet_node_id is not None:
+                    if number != packet_number:
+                        raise Diagnostic('claim task changed')
+                    return read_packet_issue(github, profile, number, packet_node_id, owner, **kwargs)
                 get_issue = ['--method', 'GET', f'repos/{approved_repo}/issues/{number}']
                 issue = github(get_issue)
                 if type(issue['number']) is not int or issue['number'] != number:

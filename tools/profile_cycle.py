@@ -166,7 +166,8 @@ class ProfileCycle:
                 claim = resume_or_claim(self.name, run, profile=self.profile,
                     github=self.github, post=post, approved_repo=self.profile['repo'],
                     owner=self.owner, state=self.claim_state,
-                    expected_number=task['issue_number'] if task else None)
+                    expected_number=task['issue_number'] if task else None,
+                    packet_node_id=project.identity['issue_node_id'] if pilot and project.target['issue_number'] == 64 else None)
                 if claim['status'] == 'no_work':
                     return save(next_action='no_work', stop_reason='queue_empty')
                 if claim['status'] == 'foreign_comment':
