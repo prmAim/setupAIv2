@@ -55,9 +55,30 @@ class PacketSelection(unittest.TestCase):
             self.assertEqual(receipt['number'],64)
             self.assertFalse(receipt['authorized'])
             self.assertEqual(receipt['packet'],fingerprint(packet))
-            self.assertEqual([c.kwargs for c in packet_reader.call_args_list],[dict(authorized=False)]*2)
+            self.assertEqual([c.kwargs for c in packet_reader.call_args_list],[dict(authorized=False)]*3)
             self.assertEqual(reads.call_args.args[1],'GET')
             self.assertEqual(self.remote.log(),[])
+
+    def test_revoked_disabled_packet_stops_after_token_owner_read(self):
+        from tools import orbita_operator as op
+        packet = dict(owner=123)
+        key = self.root/'token'
+        key.write_text('fixture')
+        with (patch.object(op,'checked_packet',side_effect=[packet,packet,{}]),
+              patch.object(op.cycle_closeout_https,'_request',return_value=dict(type='User',id=123)) as transport):
+            with self.assertRaisesRegex(op.PilotStop,'orbita_scope_changed'):
+                op.preview_selection(self.root,RUN,key)
+            transport.assert_called_once_with('fixture','GET','user',None)
+
+    def test_claim_transport_stops_if_window_expires_during_last_comments_read(self):
+        from tools import orbita_operator as op
+        from unittest.mock import Mock
+        guard = Mock(side_effect=[True,op.PilotStop('pilot_deadline_exceeded')])
+        with patch.object(op.cycle_closeout_https,'_request',return_value=[]) as transport:
+            github = op.OperatorGitHub(op.guarded_github('fixture',guard),123)
+            with self.assertRaisesRegex(op.PilotStop,'pilot_deadline_exceeded'):
+                github.claim('prmAim/orbita',64,'fixture claim')
+            self.assertEqual([c.args[1] for c in transport.call_args_list],['GET'])
 
     def test_file_preflight_requires_matching_disabled_packet_and_explicit_mode(self):
         from tools import orbita_operator as op

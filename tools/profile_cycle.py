@@ -57,7 +57,7 @@ class ProfileCycle:
             return save(next_action='stop', stop_reason=self.project.reason, failure_stage='admission', approvals=None)
         if getattr(self.project, 'candidate_runner', False) is not True:
             return save(next_action='stop', stop_reason='candidate_runner_unavailable')
-        from tools.claim_issue import ForeignComment, PacketIssue, resume_or_claim, verify_owned_claim
+        from tools.claim_issue import ForeignComment, resume_or_claim, verify_owned_claim
         from tools.engineering_resume import resume_engineering
         from tools.cycle_publication import publish_cycle
         from tools.cycle_closeout import IssueCloseout
@@ -151,10 +151,7 @@ class ProfileCycle:
                 if not project.authorize('claim', None):
                     return save(next_action='stop', stop_reason='claim_not_authorized')
                 save(claim_started=True, next_action='claim')
-                packet_issue = None
-                if pilot and project.target['issue_number'] == 64:
-                    packet_issue = PacketIssue(project.target['issue_number'], project.identity['issue_node_id'],
-                                               project.body_digest)
+                packet_issue = project.packet_issue if pilot else None
 
                 def post(*args):
                     if (self.policy != binding['policy'] or self.profile != binding['profile']
@@ -165,10 +162,10 @@ class ProfileCycle:
                     if pilot and (not pilot_target_matches(observed) or project.admit(self, task, None)):
                         raise PermissionError('orbita_scope_changed')
                     save(issue_identity=observed)
-                    if window:
-                        window.remaining()
                     if packet_issue is not None:
                         packet_issue.read(self.github, self.profile, self.owner)
+                    if window:
+                        window.remaining()
                     return self.post(*args)
                 claim = resume_or_claim(self.name, run, profile=self.profile,
                     github=self.github, post=post, approved_repo=self.profile['repo'],

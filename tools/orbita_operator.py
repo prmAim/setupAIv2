@@ -82,13 +82,21 @@ def selection_profile(packet):
                 trusted_user_ids=[packet['owner']], required_skills=[], required_mcp=[])
 
 
+def guarded_github(token, guard):
+    def request(method, path, payload=None):
+        guard()
+        return cycle_closeout_https._request(token, method, path, payload)
+    return request
+
+
 def preview_selection(root, run, token_path):
     packet = checked_packet(root, run, authorized=False)
     token = token_path.read_text().strip()
-    cycle_closeout_https.verify_token_owner(token, packet['owner'])
-    def request(method, path, payload=None):
-        # The selection adapter sends GETs and a fixed read-only timeline query.
-        return cycle_closeout_https._request(token, method, path, payload)
+    def guard():
+        if checked_packet(root, run, authorized=False) != packet:
+            raise PilotStop('orbita_scope_changed')
+    request = guarded_github(token, guard)
+    cycle_closeout_https.verify_token_owner(token, packet['owner'], transport=request)
     source = OperatorGitHub(request, packet['owner'])
     repo = request('GET', source.repo)
     if repo['id'] != packet['repository_id'] or repo['full_name'] != packet['repository']:
@@ -96,8 +104,7 @@ def preview_selection(root, run, token_path):
     number = packet['issue_number']
     target = PacketIssue(number, packet['issue_node_id'], packet['body_digest'])
     target.read(source.read, selection_profile(packet), packet['owner'])
-    if checked_packet(root, run, authorized=False) != packet:
-        raise PilotStop('orbita_scope_changed')
+    guard()
     return dict(status='selected', repository=packet['repository'], number=number,
                 issue_node_id=packet['issue_node_id'], packet=fingerprint(packet), authorized=False)
 
@@ -155,7 +162,7 @@ def run_worker(root, state, run, packet, exchange):
     if Path('/var/run/docker.sock').exists():
         raise PilotStop('worker_has_daemon_access')
     recovery = Recovery(state / 'window.sqlite')
-    PilotWindow.for_controller(recovery, run)
+    window = PilotWindow.for_controller(recovery, run)
     bundle = Path('/bundle')
     if bundle_digest(bundle) != packet['skills_bundle']:
         raise PilotStop('skill_admission_revoked')
@@ -171,9 +178,10 @@ def run_worker(root, state, run, packet, exchange):
     except (AuthStopped, OSError, TimeoutError):
         raise PilotStop('codex_auth_not_ready') from None
     token = GITHUB_TOKEN_PATH.read_text().strip()
-    def request(method, path, payload=None):
+    def guard():
         permission()
-        return cycle_closeout_https._request(token, method, path, payload)
+        window.remaining()
+    request = guarded_github(token, guard)
     source = OperatorGitHub(request, packet['owner'])
     parent = request('GET', source.repo + '/git/commits/' + PROFILE.revision)
     if parent['sha'] != PROFILE.revision or parent['tree']['sha'] != PROFILE.project_tree:
@@ -217,7 +225,6 @@ def run_worker(root, state, run, packet, exchange):
         result = cycle.run(run, task=task)
         if result['next_action'] not in ('wait_review', 'wait_main_ci'):
             break
-        window = PilotWindow.for_controller(recovery, run)
         permission()
         time.sleep(min(15, window.remaining()))
     return {k:result[k] for k in ('next_action','stop_reason','owner_notice') if k in result}

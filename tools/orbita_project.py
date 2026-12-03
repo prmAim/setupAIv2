@@ -4,6 +4,7 @@ import json
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from tools.claim_issue import PacketIssue
 from tools.deerflow_skills import bundle_digest
 from tools.cycle_ci import MainCI
 from tools.cycle_closeout_https import closeout_factory, verify_token_owner
@@ -58,6 +59,12 @@ class OrbitaProject:
     def authorize(self, phase, claim):
         return self.permission(phase, self.approval, claim) is True
 
+    @property
+    def packet_issue(self):
+        if self.target['issue_number'] == 64:
+            return PacketIssue(self.target['issue_number'], self.identity['issue_node_id'], self.body_digest)
+        return None
+
     def scope(self, selection, policy, owner, revision):
         profile = self.draft.profile
         models = self.role.app_config.models
@@ -71,7 +78,7 @@ class OrbitaProject:
                 or self.role.app_config.llm_call.retry_max_attempts != 1):
             raise ValueError('invalid Codex provider configuration')
         return fingerprint(dict(provider=approved, selection=selection, policy=policy, owner=owner, revision=revision,
-            **(dict(selection_mode='packet_issue') if self.target['issue_number'] == 64 else {}),
+            **(dict(selection_mode='packet_issue') if self.packet_issue is not None else {}),
             **(dict(published_review="deerflow-exact-head-v1") if self.published_pr else {}),
             **(dict(runner_check='orbita64-broker-v1') if isinstance(self.check, OrbitaCheck) else {}),
             limits=[MAX_REPAIRS, RUN_SECONDS, CI_SECONDS], repo=profile.repo, base=profile.base, tree=profile.project_tree, image=profile.image,
