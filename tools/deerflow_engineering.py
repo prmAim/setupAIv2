@@ -134,7 +134,7 @@ class NativeEngineeringRole:
                     context_digest=fingerprint(context), result=result.result)
 
 
-def engineering_pass(role, goal, tools, snapshot, check, *, max_repairs=3, blocked_unchanged=None):
+def engineering_pass(role, goal, tools, snapshot, check, *, max_repairs=3, blocked_unchanged=None, owner_patch=None):
     """Prepare evidence for the existing publisher, never publish here.
 
     snapshot/check are trusted project runner capabilities, not model tools.
@@ -151,24 +151,31 @@ def engineering_pass(role, goal, tools, snapshot, check, *, max_repairs=3, block
         artifacts.append(artifact)
         return json.loads(artifact['result'])
 
-    plan = execute('plan', 'tdd', snapshot())['plan']
+    if owner_patch is None:
+        plan = execute('plan', 'tdd', snapshot())['plan']
+    else:
+        if max_repairs != 0 or snapshot()['tree'] != owner_patch['tree']:
+            raise ValueError('owner_candidate_changed')
+        artifacts.extend([owner_patch['plan'], dict(role='owner', tree=owner_patch['tree'])])
+        plan = json.loads(owner_patch['plan']['result'])['plan']
     if (not isinstance(plan, dict) or not plan or set(plan) != set(goal['criteria'])
             or any(not isinstance(value, list) or not value
                    or any(not isinstance(name, str) or not name.strip() for name in value)
                    for value in plan.values())):
         raise ValueError('criteria_plan_incomplete')
     required = sorted({name for values in plan.values() for name in values})
-    checks.append(check())
+    checks.append(check() if owner_patch is None else owner_patch['red'])
     if checks[-1]['status'] != 'failure':
         return dict(next_action='stop', stop_reason='red_not_observed', artifacts=artifacts, checks=checks)
     for attempt in range(1 + max_repairs):
-        before = snapshot()
-        implementation = execute('implement', 'implement', before)
-        if isinstance(implementation, dict) and implementation.get('status') == 'blocked':
-            unchanged = (blocked_unchanged(attempt, before['tree']) if blocked_unchanged is not None
-                         else snapshot()['tree'] == before['tree'])
-            if unchanged:
-                return dict(next_action='stop', stop_reason='implementation_blocked', artifacts=artifacts, checks=checks)
+        if owner_patch is None:
+            before = snapshot()
+            implementation = execute('implement', 'implement', before)
+            if isinstance(implementation, dict) and implementation.get('status') == 'blocked':
+                unchanged = (blocked_unchanged(attempt, before['tree']) if blocked_unchanged is not None
+                             else snapshot()['tree'] == before['tree'])
+                if unchanged:
+                    return dict(next_action='stop', stop_reason='implementation_blocked', artifacts=artifacts, checks=checks)
         checks.append(check())
         if checks[-1]['status'] != 'success':
             continue
@@ -192,7 +199,8 @@ def engineering_pass(role, goal, tools, snapshot, check, *, max_repairs=3, block
                 and checks_ready(expected['head'], candidate_checks, required)):
             break
     else:
-        return dict(next_action='stop', stop_reason='repair_budget_exhausted', artifacts=artifacts, checks=checks)
+        reason = 'repair_budget_exhausted' if owner_patch is None else 'owner_candidate_failed'
+        return dict(next_action='stop', stop_reason=reason, artifacts=artifacts, checks=checks)
     body = execute('pr', 'pr', snapshot())['body']
     if snapshot() != expected or not isinstance(body, str) or not body.strip():
         raise ValueError('pr_preparation_changed')

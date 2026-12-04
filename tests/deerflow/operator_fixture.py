@@ -9,6 +9,7 @@ from test_profile_cycle import RUN, MERGE
 from tools import orbita_operator as operator
 from tools.cycle_recovery import Recovery, fingerprint
 from tools.deerflow_skills import bundle_digest
+from tools.draft_orbita import PATHS
 from tools.orbita_pilot_worker import PilotWindow
 
 
@@ -76,6 +77,8 @@ def use_operator_command(tmp_path, cycle, fixture, remote, tested, git_request, 
     def reply():
         files = candidate.files()
         tree = candidate.snapshot()['tree']
+        if 'owner_tree' in packet:
+            fixture.owner_broker_trees.append(tree)
         edits = None if files == project.baseline else json.loads(profile.pack(project.baseline,files,project.file_modes,tree))
         deadline = window.runner_deadline()
         req = dict(run=RUN,tree=tree,edits=edits,deadline=asdict(deadline))
@@ -86,3 +89,26 @@ def use_operator_command(tmp_path, cycle, fixture, remote, tested, git_request, 
         operator.main(['worker','--root',str(root),'--state',str(state),'--run',run_id])
         return cycle.recovery.progress('profile:'+run_id)
     monkeypatch.setattr(cycle,'run',run)
+
+    def continue_with_owner_tree():
+        from tools import orbita_owner_window as owner
+        from tools import orbita_operator_recovery as resume
+        store = cycle.recovery
+        # Seed the same terminal shape as the stopped pilot, after a real fixture
+        # claim/plan/RED. The real stopped-history fingerprint is tested in WSL.
+        key = 'profile:' + RUN
+        stopped = store.progress(key) | dict(engineering_checkpoint=store.progress('engineering:' + RUN),
+                                             next_action='stop', stop_reason='phase_unconfirmed')
+        store.progress(key, stopped)
+        packet.update(owner_tree=tested, issue_claimed=True, new_window=True, max_repairs=0)
+        monkeypatch.setenv('SETUPAIV2_OPERATOR_PACKET', fingerprint(packet))
+        monkeypatch.setattr(owner, 'RUN', RUN)
+        monkeypatch.setattr(owner, 'STOPPED_PROFILE', fingerprint(stopped))
+        monkeypatch.setattr(resume, 'CLAIM_ID', stopped['claim']['claim_id'])
+        store.progress('operator-launch:' + RUN, 'fixture')
+        store.progress('owner-window:' + RUN, dict(binding='fixture', packet=fingerprint(packet)))
+        candidate.key = 'owner-edits:' + RUN
+        fixture.owner_broker_trees = []
+        store.progress(candidate.key, {p: fixture.candidate[p].decode() for p in PATHS})
+        remote.head = candidate.snapshot()['head']
+    return continue_with_owner_tree
