@@ -91,6 +91,19 @@ class PacketRecoveryTests(unittest.TestCase):
                         launch()
                     self.assertEqual(recovery.progress(key), new)
                 self.assertEqual([call.args[2] for call in reconcile.call_args_list], [prior,new,new])
+                packet['new_window'] = True
+                recovery.progress(key, prior)
+                reconcile.reset_mock()
+                with self.assertRaisesRegex(PilotStop,'prior_window_active'):
+                    launch()
+                reconcile.assert_not_called()
+                window.return_value.key = 'orbita-window:'+RUN
+                recovery.progress(window.return_value.key, {'start':0,'boot':'fixture'})
+                window.return_value.new_interval.return_value = {'start':4000,'boot':'fixture'}
+                window.return_value.remaining.side_effect = PilotStop('pilot_deadline_exceeded')
+                with self.assertRaises(ReachedWorkerCreate):
+                    launch()
+                self.assertEqual(recovery.progress(window.return_value.key)['start'],4000)
 
     def test_separate_window_grant_reopens_once_and_keeps_ci_usage_on_restart(self):
         from tools import orbita_operator_recovery as resume

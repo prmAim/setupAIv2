@@ -56,8 +56,8 @@ def bind_launch(recovery, run, binding, prior, reconcile, *, window, new_window)
     if current == prior:
         if fingerprint(recovery.progress('profile:' + run)) != STOPPED_PROFILE:
             raise PilotStop('recovery_source_changed')
-        reconcile(prior)
         if not new_window:
+            reconcile(prior)
             recovery.progress(key, binding)
             return
         try:
@@ -67,6 +67,9 @@ def bind_launch(recovery, run, binding, prior, reconcile, *, window, new_window)
                 raise
         else:
             raise PilotStop('prior_window_active')
+        if recovery.progress(window.key + ':ci') is not None or recovery.progress('previous-window:' + run) is not None:
+            raise PilotStop('window_history_changed')
+        reconcile(prior)
         # Only this exact pre-implementation stop can roll over. Archive the
         # expired interval together with the change of launch binding.
         with closing(sqlite3.connect(recovery.path)) as db, db:

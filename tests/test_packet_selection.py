@@ -110,6 +110,18 @@ class PacketSelection(unittest.TestCase):
                             op.checked_packet(self.root,RUN,authorized=False)
                     with self.assertRaises(op.PilotStop):
                         op.granted_packet(self.root,RUN)
+            closed = sample | dict(issue_claimed=True, setupai_commit=op.resume.SOURCE_SHA)
+            active = closed | dict(new_window=True, live_authorized=True)
+            (self.root/'snapshot.json').write_text(json.dumps(active))
+            with patch.object(op.resume, 'PACKET_DIGEST', fingerprint(closed)):
+                for signed in (closed | dict(live_authorized=True), active):
+                    grant = dict(run=op.resume.RUN, authorized=True, packet=fingerprint(signed))
+                    (self.root/'approval.json').write_text(json.dumps(grant))
+                    if signed == active:
+                        self.assertEqual(op.granted_packet(self.root,op.resume.RUN), active)
+                    else:
+                        with self.assertRaises(op.PilotStop):
+                            op.granted_packet(self.root,op.resume.RUN)
 
     @unittest.skipUnless(os.name == 'posix','Linux claim journal')
     def test_changed_target_stops_before_intent_and_post(self):
