@@ -244,10 +244,13 @@ def run_worker(root, state, run, packet, exchange):
     if packet.get('issue_claimed'):
         resume.check_journal(state, packet['owner'], run)
         target = PacketIssue(packet['issue_number'], packet['issue_node_id'], packet['body_digest'])
-        if recovery.progress('plan-recovery:' + run) is None:
+        second_budget = packet.get('implementation_budget') == 2
+        receipt_key = 'budget-2-worker:' if second_budget else 'plan-recovery:'
+        if recovery.progress(receipt_key + run) is None:
             resume.verify_marker(target, source.read, selection, packet['owner'], run)
         permission()
-        resume.resume_plan(recovery, run, packet, project.approval, window)
+        transition = resume.resume_second_budget if second_budget else resume.resume_plan
+        transition(recovery, run, packet, project.approval, window)
         post = resume.no_claim
     cycle = ProfileCycle(recovery, 'orbita', selection, revision=PROFILE.revision, policy=policy,
         owner=packet['owner'], github=source.read, post=post, claim_state=claims, execution_state=execution,
