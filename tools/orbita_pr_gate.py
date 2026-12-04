@@ -50,11 +50,20 @@ def review_required(pr):
         raise PilotStop('github_review_required')
 
 
-def approved_result(raw, head):
+def review_verdict(raw, head):
     result = json.loads(raw, object_pairs_hook=unique_object)
-    return (isinstance(result, dict) and result.get('approved') is True
-            and result == dict(approved=True, head=head, findings=[]))
+    if (not isinstance(result, dict) or set(result) != {'approved', 'head', 'findings'}
+            or type(result['approved']) is not bool or result['head'] != head
+            or not isinstance(result['findings'], list) or result['approved'] and result['findings']):
+        raise ValueError('invalid review verdict')
+    return result['approved']
 
+
+def approved_result(raw, head):
+    try:
+        return review_verdict(raw, head)
+    except (ValueError, TypeError, Diagnostic, RecursionError):
+        return False
 
 def check_rules(rules):
     if not isinstance(rules, list) or len(rules) >= 100:
@@ -163,8 +172,17 @@ def review_exact_head(context, recovery, run, authorize, load_role):
         if receipt['binding'] != binding:
             raise PilotStop('published_review_binding_changed')
         raise PilotStop(receipt['reason'])
+    def admitted_role():
+        try:
+            role = load_role()
+            role.validate_phase('review-published', [])
+            return role
+        except Exception:
+            raise PilotStop('published_review_admission_unconfirmed') from None
+
     if receipt is None:
-        authorize('review')
+        if authorize('review') is not True:
+            raise PermissionError('authorization_revoked')
         initial = dict(binding=binding, head=head, stage='role_admission', reason='published_review_admission_unconfirmed')
         if not recovery.reserve_effect(key, binding, initial=initial):
             raise PilotStop('published_review_unconfirmed')
@@ -172,11 +190,7 @@ def review_exact_head(context, recovery, run, authorize, load_role):
         def checkpoint(stage, reason):
             recovery.progress(key, dict(binding=binding, head=head, stage=stage, reason=reason))
 
-        try:
-            role = load_role()
-            role.validate_phase('review-published', [])
-        except Exception:
-            raise PilotStop('published_review_admission_unconfirmed') from None
+        role = admitted_role()
 
         checkpoint('role_execution', 'published_review_outcome_unknown')
         try:
@@ -189,15 +203,17 @@ def review_exact_head(context, recovery, run, authorize, load_role):
 
         checkpoint('role_response', 'published_review_response_invalid')
         try:
-            receipt = dict(binding=binding, head=artifact['head'],
-                           approved=approved_result(artifact['result'], head),
+            if (artifact['head'] != head or artifact['role'] != 'review-published'
+                    or not re.fullmatch('[0-9a-f]{64}', artifact['skill_digest'])):
+                raise ValueError('invalid role artifact')
+            receipt = dict(binding=binding, head=head,
+                           approved=review_verdict(artifact['result'], head),
                            role=artifact['role'], skill_digest=artifact['skill_digest'])
         except (KeyError, TypeError, ValueError, Diagnostic, RecursionError):
             raise PilotStop('published_review_response_invalid') from None
         recovery.progress(key, receipt)
     else:
-        role = load_role()
-        role.validate_phase('review-published', [])
+        admitted_role()
     if (receipt['binding'] != binding or receipt['approved'] is not True
             or receipt['head'] != head or receipt['role'] != 'review-published'):
         raise PilotStop('published_review_not_approved')
