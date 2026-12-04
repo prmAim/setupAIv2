@@ -58,3 +58,124 @@ class OrbitaGateTests(unittest.TestCase):
         for value in ('1', '1.0', '"true"', 'false'):
             self.assertFalse(approved_result('{"approved":' + value + ',"head":"sha","findings":[]}', 'sha'))
         self.assertFalse(approved_result('{"approved":true,"head":"older","findings":[]}', 'sha'))
+
+class PublishedReviewRecoveryTests(unittest.TestCase):
+    def exercise_failure(self, stage, reason, failure, calls):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from tools.cycle_recovery import Recovery
+        from tools.orbita_pr_gate import published_review
+
+        profile = Mock()
+        profile.pack.return_value = '{"example":"after"}'
+        role = Mock()
+        if stage == 'role_admission':
+            role.validate_phase.side_effect = failure
+        elif stage == 'role_response':
+            role.execute.return_value = dict(head='a' * 40, result=failure or 'private diagnostic',
+                                             role='review-published', skill_digest='f' * 64)
+        else:
+            role.execute.side_effect = failure
+        project = SimpleNamespace(draft=SimpleNamespace(profile=profile), baseline={'example': b'before'},
+                                  files=dict, file_modes={}, role=role)
+        expected = dict(head='a' * 40, tree='b' * 40)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'state.sqlite'
+            for _ in range(2):
+                with self.assertRaisesRegex(PilotStop, '^' + reason + '$'):
+                    published_review(project, Recovery(path), 'run', expected, {'criteria': ['criterion']}, Mock(return_value=True))
+            receipt = Recovery(path).progress('run:published-review')
+            self.assertEqual((receipt['stage'], receipt['reason'], receipt['head']),
+                             (stage, reason, expected['head']))
+            self.assertNotIn('private diagnostic', str(receipt))
+            self.assertEqual(role.execute.call_count, calls)
+
+    def test_unknown_execution_is_durable_and_never_reissued(self):
+        self.exercise_failure('role_execution', 'published_review_outcome_unknown',
+                              TimeoutError('private diagnostic'), 1)
+
+    def test_provider_deadline_is_recognizable_after_restart(self):
+        from tools.deerflow_engineering import CodexRequestDeadline
+        self.exercise_failure('role_execution', 'codex_request_deadline',
+                              CodexRequestDeadline('private diagnostic'), 1)
+
+    def test_admission_failure_precedes_model_call(self):
+        self.exercise_failure('role_admission', 'published_review_admission_unconfirmed',
+                              ValueError('private diagnostic'), 0)
+
+    def test_malformed_response_is_distinct_from_unknown_delivery(self):
+        self.exercise_failure('role_response', 'published_review_response_invalid', None, 1)
+
+    def test_duplicate_keys_yield_safe_error_on_first_read(self):
+        self.exercise_failure('role_response', 'published_review_response_invalid',
+                              '{"approved":true,"approved":false}', 1)
+
+    def test_worker_exit_during_role_keeps_last_stage(self):
+        import os
+        from pathlib import Path
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock
+        from tools.cycle_recovery import Recovery
+        from tools.orbita_pr_gate import review_exact_head
+
+        child = """
+import os, sys
+from unittest.mock import Mock
+from tools.cycle_recovery import Recovery
+from tools.orbita_pr_gate import review_exact_head
+role = Mock()
+role.execute.side_effect = lambda *args: os._exit(19)
+review_exact_head({'head': 'sha'}, Recovery(sys.argv[1]), 'run', lambda _: True, lambda: role)
+"""
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'review.sqlite'
+            worker = subprocess.run([sys.executable, '-c', child, os.fspath(path)], timeout=20)
+            self.assertEqual(worker.returncode, 19)
+            recovery = Recovery(path)
+            self.assertEqual(recovery.progress('run:published-review')['stage'], 'role_execution')
+            with self.assertRaisesRegex(PilotStop, '^published_review_outcome_unknown$'):
+                review_exact_head({'head': 'sha'}, recovery, 'run', self.fail, self.fail)
+
+    def test_valid_json_without_a_verdict_is_not_rejection(self):
+        self.exercise_failure('role_response', 'published_review_response_invalid', '{}', 1)
+
+    def test_denied_authorization_creates_no_intent(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from tools.cycle_recovery import Recovery, fingerprint
+        from tools.orbita_pr_gate import review_exact_head
+
+        with TemporaryDirectory() as directory:
+            recovery = Recovery(Path(directory) / 'state.sqlite')
+            context = {'head': 'sha'}
+            with self.assertRaisesRegex(PermissionError, '^authorization_revoked$'):
+                review_exact_head(context, recovery, 'run', lambda _: False, self.fail)
+            self.assertFalse(recovery.effect_reserved('run:published-review', fingerprint(context)))
+            self.assertIsNone(recovery.progress('run:published-review'))
+
+    def test_completed_review_rechecks_admission_without_repeating_role(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock
+        from tools.cycle_recovery import Recovery
+        from tools.orbita_pr_gate import review_exact_head
+
+        context = dict(head='sha')
+        role = Mock()
+        role.execute.return_value = dict(role='review-published', head='sha', skill_digest='a' * 64,
+                                         result='{"head":"sha","approved":true,"findings":[]}')
+        with TemporaryDirectory() as directory:
+            recovery = Recovery(Path(directory) / 'review.sqlite')
+            def review():
+                return review_exact_head(context, recovery, 'run', lambda _: True, lambda: role)
+            self.assertTrue(review()['approved'])
+            role.validate_phase.side_effect = ValueError('private diagnostic')
+            with self.assertRaisesRegex(PilotStop, '^published_review_admission_unconfirmed$'):
+                review()
+            role.validate_phase.side_effect = None
+            self.assertTrue(review()['approved'])
+            role.execute.assert_called_once()
