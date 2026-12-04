@@ -6,6 +6,18 @@ from unittest.mock import patch
 
 
 class PacketRecoveryTests(unittest.TestCase):
+    def test_second_budget_requires_existing_claim_and_explicit_window(self):
+        sample = dict(issue_claimed=True, setupai_commit='1d63759eb26500f3795ba6bd8f802b080adab5e9',
+                      live_authorized=False, max_repairs=2)
+        with patch('tools.orbita_operator_recovery.PACKET_DIGEST', fingerprint(sample)):
+            packet = sample | dict(new_window=True, implementation_budget=2)
+            self.assertTrue(recovery_packet(packet, RUN))
+            for changes in (dict(issue_claimed=False), dict(new_window=False),
+                            dict(implementation_budget=True), dict(implementation_budget=2.0),
+                            dict(implementation_budget=3)):
+                with self.assertRaises(PilotStop):
+                    recovery_packet(packet | changes, RUN)
+
     def test_only_revision_and_grant_can_change_from_recovery_receipt(self):
         sample = dict(issue_claimed=True, setupai_commit='1d63759eb26500f3795ba6bd8f802b080adab5e9',
                       live_authorized=False, max_repairs=2)
@@ -104,6 +116,16 @@ class PacketRecoveryTests(unittest.TestCase):
                 with self.assertRaises(ReachedWorkerCreate):
                     launch()
                 self.assertEqual(recovery.progress(window.return_value.key)['start'],4000)
+                spent = recovery.progress(key)
+                exhausted = dict(stop_reason='repair_budget_exhausted')
+                recovery.progress('profile:'+RUN, exhausted)
+                packet.update(implementation_budget=2, live_authorized=True)
+                window.return_value.new_interval.return_value = {'start':8000,'boot':'fixture'}
+                with patch.object(resume,'EXHAUSTED_PROFILE',fingerprint(exhausted)), patch.object(resume,'EXHAUSTED_LAUNCH',spent):
+                    with self.assertRaises(ReachedWorkerCreate):
+                        launch()
+                    self.assertEqual(recovery.progress('budget-2-launch:'+RUN)['packet'], fingerprint(packet))
+                    self.assertEqual(recovery.progress(window.return_value.key)['start'],8000)
 
     def test_separate_window_grant_reopens_once_and_keeps_ci_usage_on_restart(self):
         from tools import orbita_operator_recovery as resume

@@ -98,8 +98,10 @@ def test_model_rechecks_permission_between_refresh_and_inference(monkeypatch):
         inference.assert_not_called()
 
 
-@pytest.mark.parametrize('recover_plan', [False, True])
-def test_actor_writes_new_tree_and_restart_never_publishes_it(tmp_path, monkeypatch, capsys, recover_plan):
+@pytest.mark.parametrize('recovery_case', ['fresh', 'plan', 'second_budget'])
+def test_actor_writes_new_tree_and_restart_never_publishes_it(tmp_path, monkeypatch, capsys, recovery_case):
+    recover_plan = recovery_case == 'plan'
+    second_budget = recovery_case == 'second_budget'
     cycle, fixture, remote, _ = pilot(tmp_path, issue_number=64)
     project = cycle.project
     root = tmp_path / 'operator'
@@ -153,6 +155,8 @@ def test_actor_writes_new_tree_and_restart_never_publishes_it(tmp_path, monkeypa
             value = dict(plan={'addition':['regression']})
         else:
             assert phase == 'implement'
+            if second_budget and not packet.get('implementation_budget'):
+                return dict(result='{"status":"attempted"}', role=phase, skill=skill)
             tool = next(t for t in tools if t.name=='write_candidate')
             tool.invoke(dict(watcher='generated watcher',verification_tests='generated test'))
             value = dict(changed=list(PATHS))
@@ -167,6 +171,24 @@ def test_actor_writes_new_tree_and_restart_never_publishes_it(tmp_path, monkeypa
           patch('setupaiv2_deerflow.auth.inspect_auth',new_callable=AsyncMock),
           patch('tools.deerflow_engineering.NativeEngineeringRole.execute',role),
           patch.object(operator,'message',reply)):
+        if second_budget:
+            reply.side_effect = [dict(binding=fingerprint(req), reports={'reproduction':red})] * 4
+            assert operator.main(args) == 1
+            store = window.recovery
+            previous = store.progress('profile:' + RUN)
+            assert previous['stop_reason'] == 'repair_budget_exhausted'
+            claim = previous['claim']
+            packet.update(issue_claimed=True, new_window=True, implementation_budget=2, live_authorized=True)
+            monkeypatch.setattr(operator.resume, 'RUN', RUN)
+            monkeypatch.setattr(operator.resume, 'CLAIM_ID', claim['claim_id'])
+            monkeypatch.setattr(operator.resume, 'EXHAUSTED_PROFILE', fingerprint(previous))
+            store.progress('operator-launch:'+RUN, operator.resume.EXHAUSTED_LAUNCH)
+            monkeypatch.setenv('SETUPAIV2_OPERATOR_PACKET', fingerprint(packet))
+            operator.resume.bind_second_budget(store, RUN, 'fixture-launch', operator.resume.OLD_LAUNCH,
+                                               lambda _: None, window=window, packet=packet)
+            req['deadline'] = asdict(window.runner_deadline())
+            reply.side_effect = [dict(binding=fingerprint(req),reports={'reproduction':red}),
+                dict(binding=fingerprint(req | dict(tree=new_tree,edits=generated)),stop_reason='candidate_requires_it_review')]
         if recover_plan:
             assert operator.main(args) == 1
             previous = window.recovery.progress('profile:' + RUN)
@@ -188,6 +210,10 @@ def test_actor_writes_new_tree_and_restart_never_publishes_it(tmp_path, monkeypa
         assert result['stop_reason'] == 'candidate_requires_it_review'
         assert window.recovery.progress('operator-edits:'+RUN) == dict(zip(PATHS,['generated watcher','generated test']))
         expected = ['plan','plan','implement'] if recover_plan else ['plan','implement']
+        if second_budget:
+            expected = ['plan'] + ['implement'] * 4
+            assert store.progress('budget-1:profile:' + RUN) == previous
+            assert store.progress('profile:' + RUN)['claim'] == claim
         assert remote.effects == ['claim'] and effects == expected
         if recover_plan:
             assert window.recovery.progress(window.key) == start
