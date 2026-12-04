@@ -1,6 +1,8 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+import subprocess
+import sys
 from unittest.mock import Mock, patch
 
 from tools import orbita_operator_recovery as resume
@@ -80,3 +82,17 @@ class SecondBudgetTests(unittest.TestCase):
         self.db.progress(profile_key, self.db.progress(profile_key) | dict(stop_reason='implementation_blocked'))
         enter()
         self.assertEqual(self.db.progress(profile_key)['stop_reason'], 'implementation_blocked')
+
+    def test_changed_clock_does_not_roll_over_budget(self):
+        self.db.progress(self.window.key, dict(boot='another-boot', start=10))
+        with self.assertRaisesRegex(worker.PilotStop, 'pilot_clock_unconfirmed'):
+            self.bind()
+        self.assertIsNone(self.db.progress('budget-2-launch:' + self.run))
+        self.reconcile.assert_not_called()
+
+    def test_replay_refuses_optimized_python_before_opening_inputs(self):
+        result = subprocess.run([sys.executable, '-O', '-B', '-m', 'tools.verify_orbita_second_budget',
+                                 '--state', self.temp.name, '--packet', self.temp.name],
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('offline replay requires enabled assertions', result.stderr)

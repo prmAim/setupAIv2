@@ -13,6 +13,8 @@ from tools.orbita_pilot_worker import MAX_REPAIRS, PilotWindow
 
 
 def replay(state, root):
+    if not __debug__:
+        raise RuntimeError('offline replay requires enabled assertions')
     run = recovery.RUN
     closed = checked_packet(root, run, authorized=False)
     recovery.check_journal(state, closed['owner'], run)

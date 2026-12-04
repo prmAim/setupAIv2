@@ -116,6 +116,16 @@ class PacketRecoveryTests(unittest.TestCase):
                 with self.assertRaises(ReachedWorkerCreate):
                     launch()
                 self.assertEqual(recovery.progress(window.return_value.key)['start'],4000)
+                spent = recovery.progress(key)
+                exhausted = dict(stop_reason='repair_budget_exhausted')
+                recovery.progress('profile:'+RUN, exhausted)
+                packet.update(implementation_budget=2, live_authorized=True)
+                window.return_value.new_interval.return_value = {'start':8000,'boot':'fixture'}
+                with patch.object(resume,'EXHAUSTED_PROFILE',fingerprint(exhausted)), patch.object(resume,'EXHAUSTED_LAUNCH',spent):
+                    with self.assertRaises(ReachedWorkerCreate):
+                        launch()
+                    self.assertEqual(recovery.progress('budget-2-launch:'+RUN)['packet'], fingerprint(packet))
+                    self.assertEqual(recovery.progress(window.return_value.key)['start'],8000)
 
     def test_separate_window_grant_reopens_once_and_keeps_ci_usage_on_restart(self):
         from tools import orbita_operator_recovery as resume

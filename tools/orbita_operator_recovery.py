@@ -119,6 +119,11 @@ def bind_second_budget(recovery, run, binding, prior, reconcile, *, window, pack
                 or _progress(db, 'operator-edits:' + run) is not None
                 or _progress(db, window.key + ':ci') is not None):
             raise PilotStop('recovery_source_changed')
+        try:
+            window.remaining()
+        except PilotStop as exc:
+            if str(exc) != 'pilot_deadline_exceeded':
+                raise
         reconcile(current)
         if db.execute('UPDATE progress SET run=? WHERE run=?',
                       ('budget-1:' + window.key, window.key)).rowcount != 1:
@@ -183,22 +188,18 @@ def resume_plan(recovery, run, packet, approval, window):
     with closing(sqlite3.connect(recovery.path)) as db, db:
         db.execute('BEGIN IMMEDIATE')
 
-        def get(name):
-            row = db.execute('SELECT payload FROM progress WHERE run=?', (name,)).fetchone()
-            return json.loads(row[0]) if row else None
-
-        profile = get(profile_key)
+        profile = _progress(db, profile_key)
         if not profile or profile.get('claim') != dict(repo=packet['repository'], number=64,
                 run_id=run, owner=packet['owner'], claim_id=CLAIM_ID):
             raise PilotStop('recovery_claim_changed')
-        receipt = get(key)
+        receipt = _progress(db, key)
         if receipt:
             if receipt['target'] != target or profile['binding']['orbita_approval'] != approval:
                 raise PilotStop('recovery_target_changed')
             return
-        engineering = get(engineering_key)
+        engineering = _progress(db, engineering_key)
         if (fingerprint(profile) != STOPPED_PROFILE or engineering != profile['engineering_checkpoint']
-                or get('operator-edits:' + run) is not None):
+                or _progress(db, 'operator-edits:' + run) is not None):
             raise PilotStop('recovery_source_changed')
         operation = engineering_key + ':role:plan:0'
         plan = engineering['records']['role:plan:0']
