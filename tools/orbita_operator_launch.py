@@ -10,7 +10,7 @@ import sys
 import tarfile
 import tempfile
 
-from tools.orbita_pilot_worker import PilotStop, RUN_SECONDS
+from tools.orbita_pilot_worker import PilotStop, PilotWindow, RUN_SECONDS
 from tools.cycle_recovery import Recovery, fingerprint
 from tools.claim_issue import locked
 
@@ -73,7 +73,18 @@ def launch_locked(args, packet, root, state):
         python = '/app/backend/.venv/bin/python'
         name = 'setupai-orbita-worker-' + args.run
         binding = fingerprint([args.run, packet, str(root), str(state), str(secret)])
-        if Recovery(state/'window.sqlite').initial_progress('operator-launch:'+args.run,binding) != binding:
+        recovery = Recovery(state/'window.sqlite')
+        if packet.get('issue_claimed'):
+            from tools.orbita_operator import checked_packet
+            from tools import orbita_operator_recovery as resume
+            old_root = state.parent / 'packet'
+            previous = checked_packet(old_root, args.run, authorized=False) | dict(live_authorized=True)
+            prior = fingerprint([args.run, previous, str(old_root), str(state), str(secret)])
+            resume.check_journal(state, packet['owner'], args.run)
+            PilotWindow(recovery, args.run).remaining()
+            resume.bind_launch(recovery, args.run, binding, prior,
+                               lambda old: reconcile_worker(docker, name, old, image))
+        elif recovery.initial_progress('operator-launch:'+args.run,binding) != binding:
             raise PilotStop('operator_launch_changed')
         digest = fingerprint(packet)
         reconcile_worker(docker, name, binding, image)
