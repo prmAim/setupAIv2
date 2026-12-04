@@ -8,6 +8,43 @@ from tools.engineering_resume import resume_engineering
 from test_engineering_pass import arithmetic_fixture
 
 
+@pytest.mark.parametrize('detail, expected_reason', [
+    ('codex_request_deadline; remote outcome unknown', 'codex_request_deadline'),
+    ('codex_request_deadline; private-fixture-detail', None),
+])
+def test_native_codex_failure_survives_restart_without_resending(tmp_path, monkeypatch, detail, expected_reason):
+    from setupaiv2_deerflow.codex import CodexStopped
+
+    fixture = arithmetic_fixture(tmp_path)
+    original = type(fixture.model)._generate
+    requests = []
+
+    def timeout_on_implement(self, messages, *args, **kwargs):
+        if any('"phase":"implement"' in str(m.content) for m in messages):
+            requests.append('implement')
+            raise CodexStopped(detail)
+        return original(self, messages, *args, **kwargs)
+
+    monkeypatch.setattr(type(fixture.model), '_generate', timeout_on_implement)
+    path = tmp_path / 'state.sqlite'
+    def enter():
+        return resume_engineering(Recovery(path), 'run', fixture.role, dict(criteria=['addition']),
+                                  fixture.tools, fixture.snapshot, fixture.check, profile_revision='v1')
+
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
+            patch('tools.project_gate.isolated', side_effect=fixture.broker):
+        with pytest.raises(ValueError):
+            enter()
+        with pytest.raises(ValueError, match='phase_unconfirmed'):
+            enter()
+    state = Recovery(path).progress('engineering:run')
+    record = state['records']['role:implement:0']
+    assert state['stop_reason'] == 'phase_unconfirmed' and record['status'] == 'started'
+    assert record.get('failure_reason') == expected_reason
+    assert detail not in json.dumps(state)
+    assert 'result' not in record and requests == ['implement']
+
+
 def test_confirmed_native_pass_is_not_reexecuted_by_new_controller(tmp_path):
     fixture = arithmetic_fixture(tmp_path)
     path = tmp_path / 'state.sqlite'

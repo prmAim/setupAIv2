@@ -1,0 +1,127 @@
+diff --git a/tests/test_verification_tools.py b/tests/test_verification_tools.py
+index fd5f5c3..c18b429 100644
+--- a/tests/test_verification_tools.py
++++ b/tests/test_verification_tools.py
+@@ -193,7 +193,7 @@ class WatchCiTests(unittest.TestCase):
+         def end(conclusion):
+             return {**pending, "status": "completed", "conclusion": conclusion, "url": "run-url"}
+         found = [{"headSha": sha, "databaseId": 1}]
+-        responses = [found, pending, [], pending, found, end("success"), end("failure")]
++        responses = [found, pending, [], pending, found, end("success"), end("failure"), end("success")]
+         with (patch.object(watch_ci, "gh", side_effect=responses), patch.object(watch_ci.time, "sleep"), contextlib.redirect_stdout(io.StringIO()) as out):
+             self.assertEqual(1, watch_ci.watch(sha, "pull_request", None, 60, 100))
+         self.assertEqual(1, out.getvalue().count("compile"))
+@@ -202,16 +202,22 @@ class WatchCiTests(unittest.TestCase):
+
+     def test_refreshes_pinned_workflows_and_fails_if_latest_attempt_fails(self):
+         sha = "a" * 40
+-        def result(workflow, status, conclusion=None, database_id=1):
+-            return {"headSha": sha, "event": "push", "databaseId": database_id, "status": status, "conclusion": conclusion, "jobs": [], "url": f"{workflow}-{database_id}"}
+-        def listing(workflow, attempt):
+-            return [{"headSha": sha, "databaseId": attempt}]
+-        responses = []
+-        for attempt, java, python in [(1, "success", "in_progress"), (2, "failure", "success")]:
+-            for workflow, outcome in (("java.yml", java), ("ci.yml", python)):
+-                responses.extend([listing(workflow, attempt), result(workflow, "in_progress" if outcome == "in_progress" else "completed", None if outcome == "in_progress" else outcome, attempt)])
+-        # On final completion, verify both pinned workflow listings once more.
+-        responses.extend([listing("java.yml", 2), listing("ci.yml", 2)])
+-        with (patch.object(watch_ci, "gh", side_effect=responses), patch.object(watch_ci.time, "sleep") as sleep, contextlib.redirect_stdout(io.StringIO())):
++        listed, viewed = [], []
++        outcomes = {"17": iter(["success", "failure"]), "29": iter([None, "success"])}
++
++        def gh(action, *args):
++            if action == "list":
++                workflow = args[args.index("--workflow") + 1]
++                listed.append(workflow)
++                return [{"headSha": sha, "databaseId": {"java.yml": 17, "ci.yml": 29}[workflow]}]
++            self.assertEqual(action, "view")
++            viewed.append(args[0])
++            outcome = next(outcomes[args[0]])
++            return {"headSha": sha, "event": "push", "jobs": [], "url": "fixture",
++                    "status": "completed" if outcome else "in_progress", "conclusion": outcome}
++
++        with (patch.object(watch_ci, "gh", side_effect=gh), patch.object(watch_ci.time, "sleep") as sleep, contextlib.redirect_stdout(io.StringIO())):
+             self.assertEqual(1, watch_ci.watch(sha, "push", "main", 30, 100))
+         self.assertEqual(1, sleep.call_count)
++        self.assertEqual(listed, ["java.yml", "ci.yml"])
++        self.assertEqual(viewed, ["17", "29", "17", "29"])
+diff --git a/tools/watch_ci.py b/tools/watch_ci.py
+index a769b03..d512b20 100644
+--- a/tools/watch_ci.py
++++ b/tools/watch_ci.py
+@@ -32,55 +32,36 @@ def stage(run):
+ def watch(sha, event, branch, interval, timeout):
+     deadline = time.monotonic() + timeout
+     states = {}
+-    observed = {}
++    run_ids = {}
++    filters = ["--branch", branch] if branch else []
+     while True:
++        conclusions = {}
+         for workflow in WORKFLOWS:
+-            filters = ["--branch", branch] if branch else []
+-            runs = gh(
+-                "list", "--workflow", workflow, "--commit", sha, "--event", event,
+-                *filters, "--limit", "2", "--json", "databaseId,headSha",
+-            )
+-            if len(runs) > 1:
+-                raise ValueError(f"ambiguous runs for {workflow} at {sha}, specify --branch")
+-            if not runs:
+-                current = "waiting for run"
+-                observed.pop(workflow, None)
+-            else:
+-                if runs[0]["headSha"] != sha:
+-                    raise ValueError("run identity changed")
+-                run_id = str(runs[0]["databaseId"])
+-                run = gh("view", run_id, "--json", "headSha,event,status,conclusion,jobs,url")
++            if workflow not in run_ids:
++                runs = gh(
++                    "list", "--workflow", workflow, "--commit", sha, "--event", event,
++                    *filters, "--limit", "2", "--json", "databaseId,headSha",
++                )
++                if len(runs) > 1:
++                    raise ValueError(f"ambiguous runs for {workflow} at {sha}, specify --branch")
++                if runs:
++                    if runs[0]["headSha"] != sha:
++                        raise ValueError("run identity changed")
++                    run_ids[workflow] = str(runs[0]["databaseId"])
++            current = "waiting for run"
++            if workflow in run_ids:
++                run = gh("view", run_ids[workflow], "--json", "headSha,event,status,conclusion,jobs,url")
+                 if (run["headSha"], run["event"]) != (sha, event):
+                     raise ValueError("run identity changed")
+                 current = stage(run)
+                 if run["status"] == "completed":
+                     current += " " + run["url"]
+-                    observed[workflow] = (run_id, run["conclusion"])
+-                else:
+-                    observed.pop(workflow, None)
++                    conclusions[workflow] = run["conclusion"]
+             if states.get(workflow) != current:
+                 print(f"{workflow}: {current}", flush=True)
+                 states[workflow] = current
+-        if len(observed) == len(WORKFLOWS):
+-            # Ensure listings for both workflows still identify these exact latest runs
+-            # before treating the results as final; a newer retry may have appeared.
+-            latest = {}
+-            for workflow in WORKFLOWS:
+-                filters = ["--branch", branch] if branch else []
+-                runs = gh(
+-                    "list", "--workflow", workflow, "--commit", sha, "--event", event,
+-                    *filters, "--limit", "2", "--json", "databaseId,headSha",
+-                )
+-                if len(runs) > 1:
+-                    raise ValueError(f"ambiguous runs for {workflow} at {sha}, specify --branch")
+-                if not runs:
+-                    latest[workflow] = None
+-                    continue
+-                if runs[0]["headSha"] != sha:
+-                    raise ValueError("run identity changed")
+-                latest[workflow] = str(runs[0]["databaseId"])
+-            if all(latest[w] == observed[w][0] for w in WORKFLOWS):
+-                return int(any(observed[w][1] != "success" for w in WORKFLOWS))
++        if len(conclusions) == len(WORKFLOWS):
++            return int(any(result != "success" for result in conclusions.values()))
+         remaining = deadline - time.monotonic()
+         if remaining <= 0:
+             raise TimeoutError(f"CI did not finish for {sha} ({event})")
