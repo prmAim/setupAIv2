@@ -4,7 +4,7 @@ import re
 
 from tools.cycle_closeout_https import _request
 from tools.cycle_recovery import fingerprint
-from tools.deerflow_engineering import CodexRequestDeadline
+from tools.deerflow_engineering import CodexRequestDeadline, ModelPermissionMissing
 from tools.orbita_pilot_worker import PilotStop
 from tools.select_issue import Diagnostic, unique_object
 
@@ -195,6 +195,9 @@ def review_exact_head(context, recovery, run, authorize, load_role):
         checkpoint('role_execution', 'published_review_outcome_unknown')
         try:
             artifact = role.execute('review-published', 'code-review', context, [])
+        except ModelPermissionMissing:
+            checkpoint('role_execution', 'orbita_model_permission_missing')
+            raise PilotStop('orbita_model_permission_missing') from None
         except CodexRequestDeadline:
             checkpoint('role_execution', 'codex_request_deadline')
             raise PilotStop('codex_request_deadline') from None

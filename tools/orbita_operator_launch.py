@@ -53,11 +53,29 @@ def launch(args, packet):
         return status
 
 
-def launch_locked(args, packet, root, state):
-    repo = Path(__file__).resolve().parents[1]
+def model_worker_args(root, run, packet, worker_args):
+    """The provider rechecks this operator-owned mount and both bindings on each turn."""
+    from tools.orbita_operator import require_current
+
     if (set(p.name for p in root.iterdir()) != {'approval.json','snapshot.json','base.json','issue.md'}
             or any(not p.is_file() or p.is_symlink() for p in root.iterdir())):
         raise PilotStop('unexpected_operator_inputs')
+    if not root.is_absolute() or ',' in str(root):
+        raise PilotStop('invalid_mount_path')
+    require_current(root, run, packet)
+    return ['--mount', f'type=bind,source={root},target=/operator,readonly',
+            '--env=SETUPAIV2_OPERATOR_RUN=' + run,
+            '--env=SETUPAIV2_OPERATOR_PACKET=' + fingerprint(packet),
+            '--entrypoint', '/app/backend/.venv/bin/python', packet['candidate_runtime_image'],
+            '-B', *worker_args]
+
+
+def launch_locked(args, packet, root, state):
+    repo = Path(__file__).resolve().parents[1]
+    python = '/app/backend/.venv/bin/python'
+    runtime = model_worker_args(root, args.run, packet, [
+        '-m','tools.orbita_pilot_worker','/state/window.sqlite',args.run,
+        python,'-B','-m','tools.orbita_operator','worker','--run',args.run])
     secret = args.github_token_file.resolve(strict=True)
     if (not secret.is_file() or secret.is_relative_to(state) or root.is_relative_to(state)
             or state.is_relative_to(root) or secret.is_relative_to(root)):
@@ -84,7 +102,6 @@ def launch_locked(args, packet, root, state):
             if ',' in str(path):
                 raise PilotStop('invalid_mount_path')
             return f'type=bind,source={path},target={target}' + ('' if writable else ',readonly')
-        python = '/app/backend/.venv/bin/python'
         name = 'setupai-orbita-worker-' + args.run
         binding = fingerprint([args.run, packet, str(root), str(state), str(secret)])
         recovery = Recovery(state/'window.sqlite')
@@ -109,14 +126,11 @@ def launch_locked(args, packet, root, state):
         worker = ['create','-i','--name',name,'--label','setupai.orbita.pilot='+binding,
             '--pull=never','--read-only','--cap-drop=ALL',
             '--security-opt=no-new-privileges','--pids-limit=128','--memory=1g','--tmpfs=/tmp:rw,nosuid,nodev,size=256m',
-            '--env=SETUPAIV2_OPERATOR_PACKET='+digest,'--env=SETUPAIV2_OPERATOR_RUN='+args.run,
             '--env=CODEX_HOME=/run/codex','--env=DEER_FLOW_HOME=/tmp/deerflow',
             '--env=PYTHONPATH=/probe:/opt/setupaiv2-runtime',
             '--mount',bind(source/'tools','/probe/tools'),'--mount',bind(source/'infra/deerflow/engineering-skills','/bundle'),
-            '--mount',bind(root,'/operator'),'--mount',bind(state,'/state',True),'--mount',bind(secret,'/run/secrets/orbita-github'),
-            '--mount',f'type=volume,source={volume},target=/run/codex','--entrypoint',python,image,
-            '-B','-m','tools.orbita_pilot_worker','/state/window.sqlite',args.run,
-            python,'-B','-m','tools.orbita_operator','worker','--run',args.run]
+            '--mount',bind(state,'/state',True),'--mount',bind(secret,'/run/secrets/orbita-github'),
+            '--mount',f'type=volume,source={volume},target=/run/codex',*runtime]
         cid = subprocess.check_output(docker + worker, text=True).strip()
         if not re.fullmatch('[0-9a-f]{64}',cid):
             raise PilotStop('worker_identity_unconfirmed')

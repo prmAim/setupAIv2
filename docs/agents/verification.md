@@ -157,3 +157,21 @@ uv run --locked python tools/check_plan_tracker.py --github
 ```text
 python -m unittest discover -s tests -p test_orbita_pr_gate.py
 ```
+
+Для отдельного worker хост собирает команду тем же способом, что и основной
+launcher. К аргументам изоляции Docker добавляется результат
+`model_worker_args(packet_root, run, packet, worker_args)` из
+`tools.orbita_operator_launch`. Функция сверяет пакет с действующим допуском
+контроллера, подключает его каталог в `/operator` только для чтения,
+передаёт `SETUPAIV2_OPERATOR_RUN` и `SETUPAIV2_OPERATOR_PACKET`, выбирает
+закреплённый образ и интерпретатор. Код отдельного worker по-прежнему
+проверяет разрешение на конкретный head и binding, окно и бюджет. Этот путь
+используется только с действующим пакетом согласованного запуска.
+
+При `orbita_model_permission_missing` проверка провайдера отказала для
+конкретного обращения. В checkpoint сохраняется стадия `role_execution`.
+Проверить наличие read-only mount, совпадение run и digest с пакетом.
+Для диагностики использовать временный синтетический пакет в контейнере с
+`--network=none`, искусственный auth и HTTP-транспорт в памяти. Исходный
+журнал сохраняется. Этот код ошибки сам по себе не устанавливает историю
+всех возможных предшествующих обращений внутри роли.
