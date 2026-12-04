@@ -84,16 +84,22 @@ class OperatorCommandTests(unittest.TestCase):
             root = Path(folder).resolve()
             for name in ('approval.json', 'snapshot.json', 'base.json', 'issue.md'):
                 (root / name).touch()
-            packet = {'live_authorized': True, 'candidate_runtime_image': 'fixture-image'}
+            revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+            packet = dict(live_authorized=True, candidate_runtime_image='fixture-image', setupai_commit=revision)
             run = 'a' * 32
+            def prepare():
+                return model_worker_args(root, run, packet, ['-m', 'fixture_review'])
             with patch.object(operator, 'granted_packet', return_value=packet) as check:
-                options = model_worker_args(root, run, packet, ['-m', 'fixture_review'])
-                check.assert_called_once_with(root, run)
-            self.assertEqual(options, ['--mount', f'type=bind,source={root},target=/operator,readonly',
-                                            '--env=SETUPAIV2_OPERATOR_RUN=' + run,
-                                            '--env=SETUPAIV2_OPERATOR_PACKET=' + fingerprint(packet),
-                                            '--entrypoint', '/app/backend/.venv/bin/python', 'fixture-image',
-                                            '-B', '-m', 'fixture_review'])
+                with prepare() as (source, options):
+                    check.assert_called_once_with(root, run)
+                    self.assertTrue((source / 'tools/orbita_operator_model.py').is_file())
+                    self.assertIn(f'type=bind,source={root},target=/operator,readonly', options)
+                    self.assertIn('--env=SETUPAIV2_OPERATOR_RUN=' + run, options)
+                    self.assertIn('--env=SETUPAIV2_OPERATOR_PACKET=' + fingerprint(packet), options)
+                    self.assertEqual(options[-4:], ['fixture-image', '-B', '-m', 'fixture_review'])
+                packet['setupai_commit'] = '0' * 40
+                with self.assertRaisesRegex(PilotStop, 'operator_revision_changed'), prepare():
+                    self.fail('unexpected worker arguments')
             with patch.object(operator, 'granted_packet', return_value={}):
-                with self.assertRaisesRegex(PilotStop, 'orbita_scope_changed'):
-                    model_worker_args(root, run, packet, ['-m', 'fixture_review'])
+                with self.assertRaisesRegex(PilotStop, 'orbita_scope_changed'), prepare():
+                    self.fail('unexpected worker arguments')

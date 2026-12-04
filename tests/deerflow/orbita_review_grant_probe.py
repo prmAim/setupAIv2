@@ -46,15 +46,15 @@ if __name__ == '__main__':
     from orbita_grant_fixture import sample_packet
 
     image = json.loads((repo/'.scratch/deerflow-codex/image.json').read_bytes())['image']
-    packet = json.loads(json.dumps(sample_packet() | dict(live_authorized=True, candidate_runtime_image=image)))
+    revision = subprocess.check_output(['git', '-C', repo, 'rev-parse', 'HEAD'], text=True).strip()
+    packet = json.loads(json.dumps(sample_packet() | dict(live_authorized=True, candidate_runtime_image=image,
+                                                          setupai_commit=revision)))
     run = 'a' * 32
     options = ['docker','run','--rm','--network=none','--pull=never','--read-only','--cap-drop=ALL',
                '--security-opt=no-new-privileges','--pids-limit=128','--memory=1g',
                '--tmpfs=/tmp:rw,nosuid,nodev,size=256m','--env=DEER_FLOW_HOME=/tmp/deerflow',
                '--env=PYTHONPATH=/probe:/tests:/opt/setupaiv2-runtime']
-    for folder, mount in [('tools','/probe/tools'),('tests/deerflow','/tests'),
-                          ('infra/deerflow/engineering-skills','/bundle')]:
-        options.extend(['--mount',f'type=bind,source={repo/folder},target={mount},readonly'])
+    options.extend(['--mount', f'type=bind,source={repo}/tests/deerflow,target=/tests,readonly'])
     with TemporaryDirectory() as temp:
         root = Path(temp)
         for name, value in [('approval.json',dict(run=run, packet=fingerprint(packet), authorized=True)),
@@ -62,8 +62,8 @@ if __name__ == '__main__':
             (root/name).write_text(json.dumps(value))
         root.chmod(0o755)
         with patch.object(operator,'CRITERIA_DIGEST',fingerprint(['fixture'])):
-            runtime = model_worker_args(root, run, packet, ['-m','pytest','/tests/orbita_review_grant_probe.py',
-                                        '-q','-p','no:cacheprovider'])
-        subprocess.run(options + runtime, check=True, timeout=150)
+            with model_worker_args(root, run, packet, ['-m','pytest','/tests/orbita_review_grant_probe.py',
+                                        '-q','-p','no:cacheprovider']) as (_, runtime):
+                subprocess.run(options + runtime, check=True, timeout=150)
 else:
     from test_managed_codex import home

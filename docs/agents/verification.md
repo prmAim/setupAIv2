@@ -159,9 +159,9 @@ python -m unittest discover -s tests -p test_orbita_pr_gate.py
 ```
 
 Для отдельного worker хост собирает команду тем же способом, что и основной
-launcher. К аргументам изоляции Docker добавляется результат
+launcher. К аргументам изоляции Docker добавляются параметры из контекстного менеджера
 `model_worker_args(packet_root, run, packet, worker_args)` из
-`tools.orbita_operator_launch`. Функция сверяет пакет с действующим допуском
+`tools.orbita_operator_launch`. Команда выполняется внутри блока `with ... as (source, runtime)`, пока доступен архив исходников и skills из точного setupai_commit. Функция сверяет пакет с действующим допуском
 контроллера, подключает его каталог в `/operator` только для чтения,
 передаёт `SETUPAIV2_OPERATOR_RUN` и `SETUPAIV2_OPERATOR_PACKET`, выбирает
 закреплённый образ и интерпретатор. Код отдельного worker по-прежнему

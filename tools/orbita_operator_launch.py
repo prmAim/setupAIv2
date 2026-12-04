@@ -1,5 +1,5 @@
 """Linux host launcher. The Docker endpoint stays with the broker."""
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import io
 import json
 import os
@@ -48,14 +48,19 @@ def launch(args, packet):
     with locked(state):
         status = launch_locked(args, packet, root, state)
         if 'owner_tree' in packet:
-            from tools.orbita_operator import require_current
             for interruption in (75, 76):
                 if status == interruption:
-                    require_current(root, args.run, packet)
                     status = launch_locked(args, packet, root, state)
         return status
 
 
+def bind(path, target, writable=False):
+    if not path.is_absolute() or ',' in str(path):
+        raise PilotStop('invalid_mount_path')
+    return f'type=bind,source={path},target={target}' + ('' if writable else ',readonly')
+
+
+@contextmanager
 def model_worker_args(root, run, packet, worker_args):
     """The provider rechecks this operator-owned mount and both bindings on each turn."""
     from tools.orbita_operator import require_current
@@ -63,25 +68,8 @@ def model_worker_args(root, run, packet, worker_args):
     if (set(p.name for p in root.iterdir()) != {'approval.json','snapshot.json','base.json','issue.md'}
             or any(not p.is_file() or p.is_symlink() for p in root.iterdir())):
         raise PilotStop('unexpected_operator_inputs')
-    if not root.is_absolute() or ',' in str(root):
-        raise PilotStop('invalid_mount_path')
     require_current(root, run, packet)
-    return ['--mount', f'type=bind,source={root},target=/operator,readonly',
-            '--env=SETUPAIV2_OPERATOR_RUN=' + run,
-            '--env=SETUPAIV2_OPERATOR_PACKET=' + fingerprint(packet),
-            '--entrypoint', WORKER_PYTHON, packet['candidate_runtime_image'],
-            '-B', *worker_args]
-
-
-def launch_locked(args, packet, root, state):
     repo = Path(__file__).resolve().parents[1]
-    runtime = model_worker_args(root, args.run, packet, [
-        '-m','tools.orbita_pilot_worker','/state/window.sqlite',args.run,
-        WORKER_PYTHON,'-B','-m','tools.orbita_operator','worker','--run',args.run])
-    secret = args.github_token_file.resolve(strict=True)
-    if (not secret.is_file() or secret.is_relative_to(state) or root.is_relative_to(state)
-            or state.is_relative_to(root) or secret.is_relative_to(root)):
-        raise PilotStop('operator_mounts_overlap')
     revision = subprocess.check_output(['git','-C',repo,'rev-parse','HEAD'], text=True).strip()
     if revision != packet['setupai_commit']:
         raise PilotStop('operator_revision_changed')
@@ -92,7 +80,24 @@ def launch_locked(args, packet, root, state):
             if any(not (member.isfile() or member.isdir()) for member in tar.getmembers()):
                 raise PilotStop('unexpected_operator_source')
             tar.extractall(source, filter='data')
-        docker = ['docker','--host','unix:///var/run/docker.sock','--config',temp]
+        yield source, ['--mount', bind(source/'tools', '/probe/tools'),
+                       '--mount', bind(source/'infra/deerflow/engineering-skills', '/bundle'),
+                       '--mount', bind(root, '/operator'),
+                '--env=SETUPAIV2_OPERATOR_RUN=' + run,
+                '--env=SETUPAIV2_OPERATOR_PACKET=' + fingerprint(packet),
+                '--entrypoint', WORKER_PYTHON, packet['candidate_runtime_image'],
+                '-B', *worker_args]
+
+
+def launch_locked(args, packet, root, state):
+    secret = args.github_token_file.resolve(strict=True)
+    if (not secret.is_file() or secret.is_relative_to(state) or root.is_relative_to(state)
+            or state.is_relative_to(root) or secret.is_relative_to(root)):
+        raise PilotStop('operator_mounts_overlap')
+    worker_args = ['-m','tools.orbita_pilot_worker','/state/window.sqlite',args.run,
+                   WORKER_PYTHON,'-B','-m','tools.orbita_operator','worker','--run',args.run]
+    with model_worker_args(root, args.run, packet, worker_args) as (source, runtime):
+        docker = ['docker','--host','unix:///var/run/docker.sock','--config',str(source)]
         image = packet['candidate_runtime_image']
         # The Gateway has exclusive use of its own managed-login volume.
         volume = 'setupai-orbita64-pilot-codex-auth'
@@ -100,10 +105,6 @@ def launch_locked(args, packet, root, state):
                                   (['volume','inspect','--format','{{.Name}}',volume], volume)]:
             if subprocess.check_output(docker + command, text=True).strip() != expected:
                 raise PilotStop('operator_dependency_changed')
-        def bind(path, target, writable=False):
-            if ',' in str(path):
-                raise PilotStop('invalid_mount_path')
-            return f'type=bind,source={path},target={target}' + ('' if writable else ',readonly')
         name = 'setupai-orbita-worker-' + args.run
         binding = fingerprint([args.run, packet, str(root), str(state), str(secret)])
         recovery = Recovery(state/'window.sqlite')
@@ -130,7 +131,6 @@ def launch_locked(args, packet, root, state):
             '--security-opt=no-new-privileges','--pids-limit=128','--memory=1g','--tmpfs=/tmp:rw,nosuid,nodev,size=256m',
             '--env=CODEX_HOME=/run/codex','--env=DEER_FLOW_HOME=/tmp/deerflow',
             '--env=PYTHONPATH=/probe:/opt/setupaiv2-runtime',
-            '--mount',bind(source/'tools','/probe/tools'),'--mount',bind(source/'infra/deerflow/engineering-skills','/bundle'),
             '--mount',bind(state,'/state',True),'--mount',bind(secret,'/run/secrets/orbita-github'),
             '--mount',f'type=volume,source={volume},target=/run/codex',*runtime]
         cid = subprocess.check_output(docker + worker, text=True).strip()
