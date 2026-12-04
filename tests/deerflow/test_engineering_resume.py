@@ -1,5 +1,5 @@
 """Checkpoint-to-native-executor boundary, without live credentials."""
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 import json
 import pytest
 
@@ -8,21 +8,25 @@ from tools.engineering_resume import resume_engineering
 from test_engineering_pass import arithmetic_fixture
 
 
-@pytest.mark.parametrize('detail, expected_reason', [
-    ('codex_request_deadline; remote outcome unknown', 'codex_request_deadline'),
-    ('codex_request_deadline; private-fixture-detail', None),
-])
-def test_native_codex_failure_survives_restart_without_resending(tmp_path, monkeypatch, detail, expected_reason):
-    from setupaiv2_deerflow.codex import CodexStopped
+@pytest.mark.parametrize('deadline', [True, False])
+def test_native_codex_failure_survives_restart_without_resending(tmp_path, monkeypatch, deadline):
+    from setupaiv2_deerflow.codex import CodexChatModel, CodexStopped, ManagedCodexChatModel
+    from test_managed_codex import write_auth
 
     fixture = arithmetic_fixture(tmp_path)
     original = type(fixture.model)._generate
     requests = []
+    write_auth(tmp_path / 'codex')
+    monkeypatch.setenv('CODEX_HOME', str(tmp_path / 'codex'))
+    upstream = AsyncMock(side_effect=TimeoutError)
+    monkeypatch.setattr(CodexChatModel, '_agenerate', upstream)
 
     def timeout_on_implement(self, messages, *args, **kwargs):
         if any('"phase":"implement"' in str(m.content) for m in messages):
             requests.append('implement')
-            raise CodexStopped(detail)
+            if deadline:
+                return ManagedCodexChatModel()._generate(messages)
+            raise CodexStopped('codex_request_deadline; private-fixture-detail')
         return original(self, messages, *args, **kwargs)
 
     monkeypatch.setattr(type(fixture.model), '_generate', timeout_on_implement)
@@ -40,8 +44,9 @@ def test_native_codex_failure_survives_restart_without_resending(tmp_path, monke
     state = Recovery(path).progress('engineering:run')
     record = state['records']['role:implement:0']
     assert state['stop_reason'] == 'phase_unconfirmed' and record['status'] == 'started'
-    assert record.get('failure_reason') == expected_reason
-    assert detail not in json.dumps(state)
+    assert record.get('failure_reason') == ('codex_request_deadline' if deadline else None)
+    assert upstream.await_count == int(deadline)
+    assert 'private-fixture-detail' not in json.dumps(state)
     assert 'result' not in record and requests == ['implement']
 
 
