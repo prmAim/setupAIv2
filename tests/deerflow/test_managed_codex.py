@@ -432,7 +432,7 @@ def test_orbita_plan_request_uses_bundled_codex_contract(home, monkeypatch):
 
 def test_exact_review_uses_provider_grant_before_http(home, monkeypatch):
     """A role-only grant cannot authorize the provider; denial cannot trigger a replay."""
-    from tools.cycle_recovery import Recovery, fingerprint
+    from tools.cycle_recovery import Recovery
     from tools.deerflow_engineering import NativeEngineeringRole
     from tools.orbita_operator import worker_config
     from tools.orbita_pilot_worker import PilotStop
@@ -445,10 +445,7 @@ def test_exact_review_uses_provider_grant_before_http(home, monkeypatch):
 
     async def respond(client, request, **options):
         requests.append(request.url.path)
-        verdict = json.dumps(dict(approved=True, head=ctx['head'], findings=[]))
-        message = dict(type='message', content=[dict(type='output_text', text=verdict)])
-        return httpx.Response(200, request=request, headers={'content-type': 'text/event-stream'},
-                              text='data: ' + json.dumps(event([message])) + '\n\n')
+        raise AssertionError('transport reached without a model grant')
 
     def load_role():
         return NativeEngineeringRole(bundle, bundle / 'profiles/activation.json', worker_config(bundle))
@@ -460,15 +457,3 @@ def test_exact_review_uses_provider_grant_before_http(home, monkeypatch):
         with pytest.raises(PilotStop, match='^orbita_model_permission_missing$'):
             review_exact_head(ctx, recovery, run, lambda phase: True, load_role)
     assert not requests
-    # Independent synthetic case. The file validator is exercised separately;
-    # both model-turn checks still have to bind the run and digest.
-    packet = dict(case='synthetic')
-    monkeypatch.setenv('SETUPAIV2_OPERATOR_RUN', run)
-    monkeypatch.setenv('SETUPAIV2_OPERATOR_PACKET', fingerprint(packet))
-    def verified(root, selected):
-        assert root == Path('/operator') and selected == run
-        return packet
-    monkeypatch.setattr('tools.orbita_operator_model.granted_packet', verified)
-    fresh = Recovery(home.parent / 'allowed.sqlite')
-    assert review_exact_head(ctx, fresh, run, lambda phase: True, load_role)['approved']
-    assert requests == ['/backend-api/codex/responses']

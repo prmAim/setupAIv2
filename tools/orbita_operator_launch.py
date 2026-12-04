@@ -15,6 +15,9 @@ from tools.cycle_recovery import Recovery, fingerprint
 from tools.claim_issue import locked
 
 
+WORKER_PYTHON = '/app/backend/.venv/bin/python'
+
+
 def reconcile_worker(docker, name, binding, image):
     found = subprocess.check_output(docker + ['ps','-aq','--no-trunc','--filter',f'name=^/{name}$'],text=True).strip()
     if not found:
@@ -66,16 +69,15 @@ def model_worker_args(root, run, packet, worker_args):
     return ['--mount', f'type=bind,source={root},target=/operator,readonly',
             '--env=SETUPAIV2_OPERATOR_RUN=' + run,
             '--env=SETUPAIV2_OPERATOR_PACKET=' + fingerprint(packet),
-            '--entrypoint', '/app/backend/.venv/bin/python', packet['candidate_runtime_image'],
+            '--entrypoint', WORKER_PYTHON, packet['candidate_runtime_image'],
             '-B', *worker_args]
 
 
 def launch_locked(args, packet, root, state):
     repo = Path(__file__).resolve().parents[1]
-    python = '/app/backend/.venv/bin/python'
     runtime = model_worker_args(root, args.run, packet, [
         '-m','tools.orbita_pilot_worker','/state/window.sqlite',args.run,
-        python,'-B','-m','tools.orbita_operator','worker','--run',args.run])
+        WORKER_PYTHON,'-B','-m','tools.orbita_operator','worker','--run',args.run])
     secret = args.github_token_file.resolve(strict=True)
     if (not secret.is_file() or secret.is_relative_to(state) or root.is_relative_to(state)
             or state.is_relative_to(root) or secret.is_relative_to(root)):

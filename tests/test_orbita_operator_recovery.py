@@ -75,7 +75,8 @@ class PacketRecoveryTests(unittest.TestCase):
             recovery.progress(key, prior)
             with (patch.object(resume, 'OLD_LAUNCH', prior),
                   patch.object(resume, 'STOPPED_PROFILE', fingerprint(profile)),
-                  patch('tools.orbita_operator.checked_packet', return_value=old),
+                  patch('tools.orbita_operator.checked_packet',
+                        side_effect=lambda path, run, *, authorized: packet if authorized and path == root else old),
                   patch.object(launcher.subprocess,'check_output',side_effect=checked_output),
                   patch.object(launcher,'reconcile_worker') as reconcile,
                   patch.object(launcher,'PilotWindow') as window):
