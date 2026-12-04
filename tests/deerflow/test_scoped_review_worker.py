@@ -69,6 +69,8 @@ def test_bound_review_worker(package, home, tmp_path, monkeypatch):
     receipt = invoke()
     assert receipt['approved'] and receipt['head']==ctx['head'] and receipt['binding']==fingerprint(ctx)
     assert invoke()==receipt
+    grant.unlink()
+    assert worker.readback(package,state)==dict(status='recorded', authorized=False, receipt=receipt)
     assert len(calls)==1
 
 
@@ -98,3 +100,11 @@ def test_revocation_between_model_checks(package, home, tmp_path, monkeypatch):
         worker.run_review(package,grant,state,Path('/bundle'))
     assert len(refreshes)==1 and requests==[]
     assert Recovery(state/'exact-review.sqlite').progress(spec['run']+':published-review')['reason']=='orbita_model_permission_missing'
+
+def test_unopenable_ledger_stops_before_loading_role(package, tmp_path, monkeypatch):
+    now=int(time.time())
+    grant=tmp_path/'fixture-grant.json'
+    grant.write_text(json.dumps(dict(authorized=True,action='review-published',packet=worker.INPUT_DIGEST,
+                                     start=now,expires=now+3600,worker_commit='b'*40)))
+    with pytest.raises(worker.PayloadLedgerUnavailable):
+        worker.run_review(package,grant,tmp_path/'missing',Path('/bundle'))

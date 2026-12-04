@@ -1,8 +1,10 @@
 """One detached review of the sealed Orbita #65 input. The input never grants permission."""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import json
 import os
 import re
+import sqlite3
+import sys
 from pathlib import Path
 import time
 
@@ -60,7 +62,7 @@ def load_input(root):
 
 
 @contextmanager
-def container_args(root, grant_dir, state, revision, *, offline=True):
+def container_args(root, grant_dir, state, revision, *, claim_state):
     """Arguments for docker run. Keep the pinned archive alive until the worker exits."""
     from tools.orbita_operator_launch import WORKER_PYTHON, archived_worker_source, bind
     from tools.orbita_operator_recovery import check_journal
@@ -73,18 +75,10 @@ def container_args(root, grant_dir, state, revision, *, offline=True):
                    for j,b in enumerate(directories) if i != j)
             or {p.name for p in grant_dir.iterdir()} != {'approval.json'}):
         raise ValueError('invalid review mounts')
-    if offline:
-        access = ['--network=none']
-    else:
-        home = Path.home()/'setupai-orbita64'
-        if state != home/'review-ledger-65-9d9a2a5':
-            raise ValueError('invalid review ledger')
-        check_journal(home/spec['run']/'state',35400207,spec['run'])
-        read_grant(grant_dir/'approval.json', revision=revision)
-        access = ['--mount','type=volume,source=setupai-orbita64-pilot-codex-auth,target=/run/codex']
+    check_journal(claim_state,35400207,spec['run'])
     with archived_worker_source(revision) as source:
         yield ['--rm','--pull=never','--read-only','--cap-drop=ALL','--security-opt=no-new-privileges',
-               '--pids-limit=128','--memory=1g','--tmpfs=/tmp:rw,nosuid,nodev,size=256m',*access,
+               '--pids-limit=128','--memory=1g','--tmpfs=/tmp:rw,nosuid,nodev,size=256m','--network=none',
                '--env=CODEX_HOME=/run/codex','--env=DEER_FLOW_HOME=/tmp/deerflow',
                '--env=PYTHONPATH=/probe:/opt/setupaiv2-runtime','--env=SETUPAIV2_REVIEW_REVISION='+revision,
                '--mount',bind(source/'tools','/probe/tools'),'--mount',bind(source/'infra/deerflow/engineering-skills','/bundle'),
@@ -103,7 +97,10 @@ def run_review(root, grant_path, state, bundle):
     grant_digest = read_grant(grant_path)
     # The host mounts only this packet's review ledger writable. The old claim,
     # execution database and GitHub credentials are not given to the role.
-    recovery = Recovery(state/'exact-review.sqlite')
+    try:
+        recovery = Recovery(state/'exact-review.sqlite')
+    except sqlite3.Error:
+        raise PayloadLedgerUnavailable from None
     def load_role():
         from tools.orbita_review_provider import ScopedReviewRole
         return ScopedReviewRole(bundle, grant_path, grant_digest)
@@ -111,10 +108,39 @@ def run_review(root, grant_path, state, bundle):
                              lambda phase: phase == 'review' and read_grant(grant_path) == grant_digest, load_role)
 
 
+class PayloadLedgerUnavailable(Exception):
+    """The worker could not open its dedicated ledger before role execution."""
+
+
+def readback(root, state):
+    """Report persisted evidence without reopening the grant or writing the ledger."""
+    spec, ctx = load_input(root)
+    path = state/'exact-review.sqlite'
+    if path.is_symlink() or not path.is_file():
+        raise ValueError('review_receipt_unavailable')
+    with closing(sqlite3.connect(path.as_uri()+'?mode=ro', uri=True)) as db:
+        row = db.execute('SELECT payload FROM progress WHERE run=?', (spec['run']+':published-review',)).fetchone()
+    receipt = json.loads(row[0], object_pairs_hook=unique_object) if row else {}
+    if receipt.get('binding') != fingerprint(ctx) or receipt.get('head') != ctx['head']:
+        raise ValueError('review_receipt_changed')
+    return dict(status='recorded', authorized=False, receipt=receipt)
+
+
 def main():
     from tools.orbita_pilot_worker import PilotStop
     try:
-        receipt = run_review(Path('/review-input'), GRANT, Path('/state'), Path('/bundle'))
+        if sys.argv[1:] == ['--readback']:
+            receipt = readback(Path('/review-input'), Path('/state'))
+        elif not sys.argv[1:]:
+            receipt = run_review(Path('/review-input'), GRANT, Path('/state'), Path('/bundle'))
+        else:
+            raise ValueError('invalid worker action')
+    except PayloadLedgerUnavailable:
+        print(json.dumps(dict(status='stopped', reason='review_ledger_open_failed')))
+        return 1
+    except sqlite3.Error:
+        print(json.dumps(dict(status='stopped', reason='review_ledger_unconfirmed')))
+        return 1
     except (ValueError, OSError, KeyError, TypeError, Diagnostic, PilotStop) as exc:
         reason = str(exc) if isinstance(exc, PilotStop) else 'review_input_or_permission_unconfirmed'
         print(json.dumps(dict(status='stopped', reason=reason)))

@@ -38,3 +38,32 @@ class ScopedReviewTests(unittest.TestCase):
                     ('review-published','code-review',ctx | dict(pr=66),[]),
                     ('review-published','code-review',ctx | dict(head='a'*40),[])]:
                 self.assertFalse(valid_invocation(role,skill,other,tools))
+
+    def test_host_builds_only_isolated_worker_and_requires_existing_claim(self):
+        from unittest.mock import patch
+        import subprocess
+        from tools.orbita_review_worker import container_args
+        from tools.orbita_operator_recovery import RUN, CLAIM_ID
+        from tools.orbita_pilot_worker import PilotStop
+        revision = subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+        with TemporaryDirectory() as temp:
+            root, grant, state, prior = [Path(temp).resolve()/name for name in ('input','grant','ledger','prior')]
+            for path in (root,grant,state,prior):
+                path.mkdir()
+            (grant/'approval.json').write_text('{"authorized":false}')
+            claims = prior/'claims'
+            claims.mkdir()
+            spec = dict(run=RUN,runtime_image='pinned-image')
+            with patch('tools.orbita_review_worker.load_input', return_value=(spec, {})):
+                def command():
+                    return container_args(root,grant,state,revision,claim_state=prior)
+                with self.assertRaisesRegex(PilotStop,'claim_journal_changed'), command():
+                    self.fail('missing claim admitted')
+                (claims/f'64.{RUN}.35400207.{CLAIM_ID}').touch()
+                with command() as argv:
+                    self.assertIn('--network=none',argv)
+                    self.assertIn(f'type=bind,source={root},target=/review-input,readonly',argv)
+                    self.assertIn(f'type=bind,source={grant},target=/review-grant,readonly',argv)
+                    self.assertIn(f'type=bind,source={state},target=/state',argv)
+                    self.assertEqual(argv[-4:],['pinned-image','-B','-m','tools.orbita_review_worker'])
+                    self.assertFalse(any('type=volume' in a or 'docker.sock' in a for a in argv))
