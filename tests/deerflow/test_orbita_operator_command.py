@@ -34,7 +34,8 @@ def test_model_rechecks_permission_between_refresh_and_inference(monkeypatch):
         inference.assert_not_called()
 
 
-def test_actor_writes_new_tree_and_restart_never_publishes_it(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize('recover_plan', [False, True])
+def test_actor_writes_new_tree_and_restart_never_publishes_it(tmp_path, monkeypatch, capsys, recover_plan):
     cycle, fixture, remote, _ = pilot(tmp_path, issue_number=64)
     project = cycle.project
     root = tmp_path / 'operator'
@@ -83,6 +84,8 @@ def test_actor_writes_new_tree_and_restart_never_publishes_it(tmp_path, monkeypa
     def role(_, phase, skill, context, tools):
         effects.append(phase)
         if phase == 'plan':
+            if recover_plan and len(effects) == 1:
+                raise ValueError('synthetic unconfirmed model response')
             value = dict(plan={'addition':['regression']})
         else:
             assert phase == 'implement'
@@ -100,11 +103,32 @@ def test_actor_writes_new_tree_and_restart_never_publishes_it(tmp_path, monkeypa
           patch('setupaiv2_deerflow.auth.inspect_auth',new_callable=AsyncMock),
           patch('tools.deerflow_engineering.NativeEngineeringRole.execute',role),
           patch.object(operator,'message',reply)):
+        if recover_plan:
+            assert operator.main(args) == 1
+            previous = window.recovery.progress('profile:' + RUN)
+            assert previous['stop_reason'] == 'phase_unconfirmed'
+            start = window.recovery.progress(window.key)
+            claim = previous['claim']
+            monkeypatch.setattr(operator.resume, 'CLAIM_ID', claim['claim_id'])
+            monkeypatch.setattr(operator.resume, 'STOPPED_PROFILE', fingerprint(previous))
+            packet.update(issue_claimed=True)
+            monkeypatch.setenv('SETUPAIV2_OPERATOR_PACKET', fingerprint(packet))
+            expiring = Mock()
+            expiring.remaining.side_effect = [1, operator.PilotStop('pilot_deadline_exceeded')]
+            with pytest.raises(operator.PilotStop, match='pilot_deadline_exceeded'):
+                operator.resume.resume_plan(window.recovery, RUN, packet, 'fixture', expiring)
+            assert window.recovery.progress('profile:' + RUN) == previous
+            assert window.recovery.progress('plan-recovery:' + RUN) is None
         assert operator.main(args) == 1
         result = json.loads(capsys.readouterr().err.strip().splitlines()[-1])
         assert result['stop_reason'] == 'candidate_requires_it_review'
         assert window.recovery.progress('operator-edits:'+RUN) == dict(zip(PATHS,['generated watcher','generated test']))
-        assert remote.effects == ['claim'] and effects == ['plan','implement']
+        expected = ['plan','plan','implement'] if recover_plan else ['plan','implement']
+        assert remote.effects == ['claim'] and effects == expected
+        if recover_plan:
+            assert window.recovery.progress(window.key) == start
+            assert window.recovery.progress('profile:' + RUN)['claim'] == claim
+            assert window.recovery.progress('plan-recovery:' + RUN)['prior_profile'] == previous
         assert operator.main(args) == 1
         assert window.recovery.progress('profile:'+RUN)['stop_reason'] == 'candidate_requires_it_review'
-        assert remote.effects == ['claim'] and effects == ['plan','implement']
+        assert remote.effects == ['claim'] and effects == expected
