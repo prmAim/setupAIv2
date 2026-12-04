@@ -1,0 +1,127 @@
+"""One detached review of the sealed Orbita #65 input. The input never grants permission."""
+from contextlib import contextmanager
+import json
+import os
+import re
+from pathlib import Path
+import time
+
+from tools.cycle_recovery import fingerprint
+from tools.select_issue import Diagnostic, unique_object
+
+INPUT_DIGEST = 'ebe6eaff064bda41c268388150ca50779cd1229772809804157ce9de52401a2c'
+GRANT = Path('/review-grant/approval.json')
+
+
+def read_object(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError('invalid review input')
+    return json.loads(path.read_bytes(), object_pairs_hook=unique_object)
+
+
+def read_grant(path, *, revision=None, now=None):
+    try:
+        grant = read_object(path)
+        start, expires = grant['start'], grant['expires']
+        now = time.time() if now is None else now
+        revision = os.environ.get('SETUPAIV2_REVIEW_REVISION', '') if revision is None else revision
+        if (re.fullmatch('[0-9a-f]{40}', revision) and type(start) is int and type(expires) is int and expires == start + 3600
+                and start <= now < expires and grant['authorized'] is True
+                and grant == dict(authorized=True, packet=INPUT_DIGEST, action='review-published',
+                                  start=start, expires=expires, worker_commit=revision)):
+            return fingerprint(grant)
+    except (OSError, TypeError, KeyError, ValueError, Diagnostic, RecursionError):
+        pass
+    raise PermissionError('orbita_model_permission_missing')
+
+
+CONTEXT_DIGEST = '390c9f6c905da7f4e73f6ac62b8b2f50615b73848188e2c2cc46120b00c2a129'
+
+
+def valid_invocation(role, skill, context, tools):
+    return (role == 'review-published' and skill == 'code-review' and not tools
+            and fingerprint(context) == CONTEXT_DIGEST)
+
+
+def load_input(root):
+    names = {'snapshot.json', 'approval.json', 'context.json', 'history.json', 'runner.json'}
+    if root.is_symlink() or {p.name for p in root.iterdir()} != names:
+        raise ValueError('review_package_changed')
+    spec = read_object(root/'snapshot.json')
+    ctx = read_object(root/'context.json')
+    if (fingerprint(spec) != INPUT_DIGEST or spec['context_digest'] != CONTEXT_DIGEST
+            or not valid_invocation('review-published','code-review',ctx,[])
+            or fingerprint(read_object(root/'history.json')) != spec['history_digest']
+            or fingerprint(read_object(root/'runner.json')) != spec['runner_digest']
+            or fingerprint(read_object(root/'approval.json')) != fingerprint(
+                dict(authorized=False, run=spec['run'], packet=INPUT_DIGEST))):
+        raise ValueError('review_package_changed')
+    return spec, ctx
+
+
+@contextmanager
+def container_args(root, grant_dir, state, revision, *, offline=True):
+    """Arguments for docker run. Keep the pinned archive alive until the worker exits."""
+    from tools.orbita_operator_launch import WORKER_PYTHON, archived_worker_source, bind
+    from tools.orbita_operator_recovery import check_journal
+
+    spec, _ = load_input(root)
+    directories = [root, grant_dir, state]
+    if (not re.fullmatch('[0-9a-f]{40}', revision)
+            or any(p != p.resolve(strict=True) or not p.is_dir() for p in directories)
+            or any(a.is_relative_to(b) for i,a in enumerate(directories)
+                   for j,b in enumerate(directories) if i != j)
+            or {p.name for p in grant_dir.iterdir()} != {'approval.json'}):
+        raise ValueError('invalid review mounts')
+    if offline:
+        access = ['--network=none']
+    else:
+        home = Path.home()/'setupai-orbita64'
+        if state != home/'review-ledger-65-9d9a2a5':
+            raise ValueError('invalid review ledger')
+        check_journal(home/spec['run']/'state',35400207,spec['run'])
+        read_grant(grant_dir/'approval.json', revision=revision)
+        access = ['--mount','type=volume,source=setupai-orbita64-pilot-codex-auth,target=/run/codex']
+    with archived_worker_source(revision) as source:
+        yield ['--rm','--pull=never','--read-only','--cap-drop=ALL','--security-opt=no-new-privileges',
+               '--pids-limit=128','--memory=1g','--tmpfs=/tmp:rw,nosuid,nodev,size=256m',*access,
+               '--env=CODEX_HOME=/run/codex','--env=DEER_FLOW_HOME=/tmp/deerflow',
+               '--env=PYTHONPATH=/probe:/opt/setupaiv2-runtime','--env=SETUPAIV2_REVIEW_REVISION='+revision,
+               '--mount',bind(source/'tools','/probe/tools'),'--mount',bind(source/'infra/deerflow/engineering-skills','/bundle'),
+               '--mount',bind(root,'/review-input'),'--mount',bind(grant_dir,'/review-grant'),'--mount',bind(state,'/state',True),
+               '--entrypoint',WORKER_PYTHON,spec['runtime_image'],'-B','-m','tools.orbita_review_worker']
+
+
+def run_review(root, grant_path, state, bundle):
+    from tools.cycle_recovery import Recovery
+    from tools.deerflow_skills import bundle_digest
+    from tools.orbita_pr_gate import review_exact_head
+
+    spec, ctx = load_input(root)
+    if bundle_digest(bundle) != spec['skills_bundle']:
+        raise ValueError('skill_admission_revoked')
+    grant_digest = read_grant(grant_path)
+    # The host mounts only this packet's review ledger writable. The old claim,
+    # execution database and GitHub credentials are not given to the role.
+    recovery = Recovery(state/'exact-review.sqlite')
+    def load_role():
+        from tools.orbita_review_provider import ScopedReviewRole
+        return ScopedReviewRole(bundle, grant_path, grant_digest)
+    return review_exact_head(ctx, recovery, spec['run'],
+                             lambda phase: phase == 'review' and read_grant(grant_path) == grant_digest, load_role)
+
+
+def main():
+    from tools.orbita_pilot_worker import PilotStop
+    try:
+        receipt = run_review(Path('/review-input'), GRANT, Path('/state'), Path('/bundle'))
+    except (ValueError, OSError, KeyError, TypeError, Diagnostic, PilotStop) as exc:
+        reason = str(exc) if isinstance(exc, PilotStop) else 'review_input_or_permission_unconfirmed'
+        print(json.dumps(dict(status='stopped', reason=reason)))
+        return 1
+    print(json.dumps(receipt, sort_keys=True))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -26,6 +26,7 @@ on:
       - 'tools/docker_gate.py'
       - 'tools/orbita_project.py'
       - 'tools/orbita_operator*.py'
+      - 'tools/orbita_review_*.py'
       - 'tools/orbita_profile_check.py'
       - 'tools/verify_orbita_profile_check.py'
       - 'tools/verify_orbita_owner_patch.py'
