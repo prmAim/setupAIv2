@@ -256,7 +256,9 @@ def run_worker(root, state, run, packet, exchange):
         target = PacketIssue(packet['issue_number'], packet['issue_node_id'], packet['body_digest'])
         second_budget = packet.get('implementation_budget') == 2
         receipt_key = 'budget-2-worker:' if second_budget else 'plan-recovery:'
-        if owner_patch is not None or recovery.progress(receipt_key + run) is None:
+        if owner_patch is not None:
+            receipt_key = 'budget-2:profile:'
+        if recovery.progress(receipt_key + run) is None:
             resume.verify_marker(target, source.read, selection, packet['owner'], run)
         permission()
         if owner_patch is not None:

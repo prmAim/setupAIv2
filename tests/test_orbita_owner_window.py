@@ -10,6 +10,21 @@ from tools.verify_orbita_owner_patch import TARGET
 
 
 class OwnerWindowTests(unittest.TestCase):
+    def test_host_resumes_only_the_two_ordered_publication_interruptions(self):
+        from contextlib import nullcontext
+        from types import SimpleNamespace
+        from tools import orbita_operator_launch as launcher
+        with TemporaryDirectory() as tmp:
+            args = SimpleNamespace(root=Path(tmp), state=Path(tmp), run=RUN, github_token_file=Path('fixture'))
+            packet = dict(owner_tree=TARGET)
+            for statuses, expected in [([75, 76, 0], 0), ([75, 124], 124), ([76], 76), ([75, 75], 75)]:
+                with (patch.object(launcher.sys, 'platform', 'linux'),
+                      patch.object(launcher, 'locked', return_value=nullcontext()),
+                      patch('tools.orbita_operator.require_current', return_value=True),
+                      patch.object(launcher, 'launch_locked', side_effect=statuses) as once):
+                    self.assertEqual(launcher.launch(args, packet), expected)
+                    self.assertEqual(once.call_count, len(statuses))
+
     def test_publication_rehearsal_interrupts_only_after_successful_create(self):
         from tools.orbita_owner_window import interrupt_publication_response
         from unittest.mock import Mock

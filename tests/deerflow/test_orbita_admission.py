@@ -252,11 +252,12 @@ def test_orbita64_broker_without_deadline_is_rejected_before_claim(tmp_path):
 
 @pytest.mark.parametrize('merge,number,external,operator', [
     (False, 1, False, False), (True, 1, False, False), (True, 64, False, False),
-    (True, 64, True, False), (True, 64, False, True), (True, 64, False, 'alternative')])
+    (True, 64, True, False), (True, 64, False, True), (True, 64, False, 'alternative'),
+    (True, 64, False, 'owner')])
 def test_single_issue_pilot(tmp_path, merge, number, external, operator, monkeypatch):
     from pathlib import Path
     import os
-    alternative = operator == 'alternative'
+    alternative = operator in ('alternative', 'owner')
     packet = os.getenv('ORBITA_OFFLINE_RECEIPTS') if alternative else None
     cycle, fixture, remote, task = pilot(tmp_path, merge=merge, issue_number=number, alternative=alternative,
         recorded=Path(packet) if packet else None,
@@ -348,7 +349,7 @@ def test_single_issue_pilot(tmp_path, merge, number, external, operator, monkeyp
 
     if operator:
         from operator_fixture import use_operator_command
-        use_operator_command(tmp_path, cycle, fixture, remote, tested, git_request, https, monkeypatch)
+        continue_owner = use_operator_command(tmp_path, cycle, fixture, remote, tested, git_request, https, monkeypatch)
         if alternative:
             monkeypatch.setattr('tools.orbita_runner.CURRENCY_TREE', profile.project_tree)
             monkeypatch.setattr('tools.orbita_operator.CI_WATCHER_TREE', '1' * 40)
@@ -362,6 +363,23 @@ def test_single_issue_pilot(tmp_path, merge, number, external, operator, monkeyp
           patch('tools.cycle_closeout_https._request', side_effect=dispatch if operator else https),
           patch('tools.orbita_pr_gate._request', side_effect=lambda token, *args: review_request(*args))):
         remote.followup = True
+        if operator == 'owner':
+            from tools.deerflow_engineering import NativeEngineeringRole
+            original = NativeEngineeringRole.execute
+            class Stopped(BaseException):
+                pass
+            def stop_at_implementation(role, phase, *args):
+                if phase == 'implement':
+                    raise Stopped
+                return original(role, phase, *args)
+            with patch.object(NativeEngineeringRole, 'execute', stop_at_implementation), pytest.raises(Stopped):
+                cycle.run(RUN, task=task)
+            continue_owner()
+            for code, effects in [(75, ['claim','ref']), (76, ['claim','ref','pr'])]:
+                with pytest.raises(SystemExit) as lost:
+                    cycle.run(RUN, task=task)
+                assert lost.value.code == code and remote.effects == effects
+            assert 'implement' not in fixture.seen
         if external:
             for _ in range(2):
                 assert cycle.run(RUN, task=task)['stop_reason'] == 'github_review_required'
@@ -391,10 +409,14 @@ def test_single_issue_pilot(tmp_path, merge, number, external, operator, monkeyp
         resumed = cycle.run(RUN, task=task)
         assert resumed['next_action'] == result['next_action']
         if operator:
-            assert cycle.recovery.progress('operator-edits:'+RUN) == {p: candidate[p].decode() for p in PATHS}
+            key = 'owner-edits:' if operator == 'owner' else 'operator-edits:'
+            assert cycle.recovery.progress(key+RUN) == {p: candidate[p].decode() for p in PATHS}
         else:
             assert project.files() == candidate
         assert (fixture.seen, remote.effects) == before
+        if operator == 'owner':
+            assert fixture.owner_broker_trees == [tested]
+            assert sorted(fixture.seen) == sorted(['plan', 'review-standards', 'review-spec', 'pr', 'review-published'])
         if merge:
             completion = result['completion']
             if number == 64:

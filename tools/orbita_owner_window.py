@@ -1,14 +1,48 @@
 """One owner-approved, runner-first continuation of the stopped Orbita #64 run."""
 from contextlib import closing
+from pathlib import Path
 import sqlite3
+import subprocess
 
 from tools.cycle_recovery import canonical, fingerprint
-from tools.orbita_operator_recovery import RUN, _progress
-from tools.orbita_pilot_worker import PilotStop
+from tools.orbita_operator_recovery import RUN, _progress, check_journal
+from tools.orbita_pilot_worker import PilotStop, PilotWindow
 from tools.verify_orbita_owner_patch import TARGET, accepted_edits, check_history
 from tools.verify_orbita_profile_check import PROFILE, load_bundle
 
 STOPPED_PROFILE = '05ad8735096b5fe0309bcae94ba635019a96af2a7a2d2e403d2b70b5f2a79f3b'
+
+
+def preview(root, state):
+    """Host-side, closed-grant checks; remote marker readback uses operator preflight."""
+    from tools.orbita_operator import checked_packet
+    from tools.cycle_recovery import Recovery
+    from tempfile import TemporaryDirectory
+    packet = checked_packet(root, RUN, authorized=False)
+    if packet.get('owner_tree') != TARGET:
+        raise PilotStop('orbita_scope_changed')
+    repo = Path(__file__).resolve().parents[1]
+    def output(*args):
+        return subprocess.check_output(args, cwd=repo, text=True, timeout=30).strip()
+    if (output('git','rev-parse','HEAD') != packet['setupai_commit']
+            or output('git','status','--porcelain')):
+        raise PilotStop('operator_revision_changed')
+    docker = ['docker','--host','unix:///var/run/docker.sock']
+    for image in (packet['candidate_runtime_image'], packet['runner_image']):
+        if output(*docker,'image','inspect','--format','{{.Id}}',image) != image:
+            raise PilotStop('operator_dependency_changed')
+    if output(*docker,'ps','-q','--filter','name=^/setupai-orbita-worker-' + RUN + '$'):
+        raise PilotStop('prior_worker_active')
+    check_journal(state, packet['owner'], RUN)
+    with TemporaryDirectory() as tmp, closing(sqlite3.connect(
+            (state / 'window.sqlite').resolve().as_uri() + '?mode=ro', uri=True)) as source:
+        path = Path(tmp) / 'copy.sqlite'
+        with closing(sqlite3.connect(path)) as db:
+            source.backup(db)
+        store = Recovery(path)
+        probe = packet | dict(live_authorized=True)
+        bind_owner_window(store, probe, 'offline', lambda _: None, PilotWindow(store, RUN), root)
+    return dict(authorized=False, tree=TARGET, packet=fingerprint(packet), status='verified_only')
 
 
 def interrupt_publication_response(send):
@@ -84,3 +118,12 @@ def resume_owner_window(store, packet, approval, window):
         profile['binding']['orbita_approval'] = approval
         profile.update(next_action='continue', stop_reason=None, failure_stage=None)
         db.execute('UPDATE progress SET payload=? WHERE run=?', (canonical(profile), key))
+
+
+if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser(description=preview.__doc__)
+    parser.add_argument('--root', required=True, type=Path)
+    parser.add_argument('--state', required=True, type=Path)
+    args = parser.parse_args()
+    print(canonical(preview(args.root, args.state)))

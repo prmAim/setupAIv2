@@ -36,7 +36,15 @@ def launch(args, packet):
     if sys.platform != 'linux' or not state.is_dir() or args.github_token_file is None:
         raise PilotStop('operator_host_unprepared')
     with locked(state):
-        return launch_locked(args, packet, root, state)
+        status = launch_locked(args, packet, root, state)
+        if 'owner_tree' in packet:
+            from tools.orbita_operator import require_current
+            for interruption in (75, 76):
+                if status != interruption:
+                    break
+                require_current(root, args.run, packet)
+                status = launch_locked(args, packet, root, state)
+        return status
 
 
 def launch_locked(args, packet, root, state):
