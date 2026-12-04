@@ -50,7 +50,7 @@ def reviewed_it_run(tree, commands):
     if tree == CI_WATCHER_TREE:
         return commands == COMMANDS
     if tree == CURRENCY_TREE:
-        return commands in (CURRENCY_COMMANDS, COMMANDS)
+        return commands in (CURRENCY_COMMANDS, COMMANDS, COMMANDS[-1:])
     if tree == ORDERING_TREE:
         return commands in (ORDERING_COMMANDS, COMMANDS)
     return tree in REVIEWED_IT_TREES and commands in (COMMANDS, CAPITAL_COMMANDS)

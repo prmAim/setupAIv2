@@ -103,6 +103,12 @@ class Draft:
                     or tree_id(baseline | {r['path']: r['content'].encode('utf-8') for r in entries}, modes) != tree):
                 raise ValueError('publisher tree differs from runner')
             prepared.update(data=data, evidence=dict(tree=tree, runs=runner), paths=tuple(baseline))
+            if 'candidate_reproduction' in runner:
+                from tools.draft_orbita import PATHS
+                from tools.orbita_profile_check import regression_extension
+                if not regression_extension(baseline[PATHS[1]], files[PATHS[1]]):
+                    raise ValueError('regression suite changed')
+                prepared['red_tree'] = tree_id(baseline | {PATHS[1]: files[PATHS[1]]}, modes)
         else:
             prepared['data'] = files[self.profile.source]
         return replace(self, prepared=prepared)
@@ -147,7 +153,7 @@ class Draft:
                     self.prepared = self.prepared | dict(evidence=evidence | dict(runs=runs))
                     if self.binding(claim) != row[0]:
                         raise ValueError('Orbita admission changed')
-        if not self.profile.publication_evidence(runs, tree, self.prepared['paths']):
+        if not self.profile.publication_evidence(runs, tree, self.prepared['paths'], red_tree=self.prepared.get('red_tree')):
             return False
         binding = self.binding(claim)
         receipt = json.dumps(runs['full'], sort_keys=True)
