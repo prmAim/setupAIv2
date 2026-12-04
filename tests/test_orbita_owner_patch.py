@@ -1,11 +1,15 @@
 from pathlib import Path
 from contextlib import closing
 import sqlite3
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 from tools.cycle_recovery import Recovery
+from tools import verify_orbita_owner_patch as verifier
+from tools.draft_orbita import PATHS
+from tools.project_gate import tree_id
 from tools.verify_orbita_owner_patch import TARGET, checkpoint_copy, history_digest, runner_once
 
 
@@ -64,3 +68,39 @@ class OwnerRunnerRecoveryTests(unittest.TestCase):
             self.assertEqual(original.progress('claim'), {'id': 17})
             with closing(sqlite3.connect(source)) as db:
                 self.assertEqual(history_digest(db, copy=False), digest)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux broker rehearsal')
+    def test_replay_applies_patch_and_rechecks_evidence_after_restart(self):
+        root = self.path.parent
+        state = root / 'state'
+        state.mkdir()
+        source = state / 'window.sqlite'
+        Recovery(source).progress('operator-edits:' + verifier.RUN, dict.fromkeys(PATHS, 'old\n'))
+        with closing(sqlite3.connect(source)) as db:
+            digest = history_digest(db, copy=False)
+        base = dict.fromkeys(PATHS, b'base\n')
+        modes = dict.fromkeys(PATHS, '100644')
+        patch_file = root / 'reviewed.patch'
+        patch_file.write_text(''.join(f'--- a/{p}\n+++ b/{p}\n@@ -1 +1 @@\n-old\n+new\n' for p in PATHS))
+        packet = {'owner': 17}
+        target = tree_id(dict.fromkeys(PATHS, b'new\n'), modes)
+        with (
+            patch.multiple(verifier, HISTORY=digest, PATCH=patch_file,
+                           SOURCE=tree_id(dict.fromkeys(PATHS, b'old\n'), modes),
+                           TARGET=target, PACKET=verifier.fingerprint(packet)),
+            patch.object(verifier, 'checked_packet', return_value=packet),
+            patch.object(verifier, 'check_journal'),
+            patch.object(verifier, 'load_bundle', return_value=(base, modes)),
+            patch.object(verifier, 'broker_checks', return_value={'candidate_reproduction': {}}) as broker,
+            patch.object(type(verifier.PROFILE), 'changed_candidate_evidence', side_effect=[True, False]),
+        ):
+            self.assertEqual(verifier.replay(state, root, root / 'offline'), ['candidate_reproduction'])
+            with self.assertRaisesRegex(ValueError, 'evidence incomplete'):
+                verifier.replay(state, root, root / 'offline')
+            broker.assert_called_once()
+            self.assertEqual(broker.call_args.args[3:], (target, dict.fromkeys(PATHS, 'new\n')))
+            broker.return_value = {'build': {'status': 'failed'}}
+            for _ in range(2):
+                with self.assertRaisesRegex(ValueError, 'runner stage failed: build'):
+                    verifier.replay(state, root, root / 'failed-replay')
+            self.assertEqual(broker.call_count, 2)

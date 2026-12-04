@@ -5,6 +5,7 @@ from pathlib import Path
 import os
 import sqlite3
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 from tools.cycle_recovery import Recovery, canonical, fingerprint
@@ -105,6 +106,8 @@ def runner_once(store, tree, runner):
 
 
 def replay(state, packet, directory):
+    if sys.platform != 'linux':
+        raise ValueError('offline broker requires Linux and a private replay directory')
     closed = checked_packet(packet, RUN, authorized=False)
     if fingerprint(closed) != PACKET:
         raise ValueError('unexpected offline packet')
@@ -112,15 +115,16 @@ def replay(state, packet, directory):
     store = checkpoint_copy(state / 'window.sqlite', directory)
     base, modes = load_bundle(packet / 'base.json', PROFILE.project_tree)
     edits = accepted_edits(store, base, modes)
-    red_tree = tree_id(PROFILE.baseline_with_tests(base, base | edits), modes)
 
     def run(tree):
         return broker_checks(PROFILE, base, modes, tree, {p: v.decode() for p, v in edits.items()},
                              deadline=RunnerDeadline(_clock_id(), _now() + 2400))
 
     reports = runner_once(store, TARGET, run)
-    if 'candidate_reproduction' not in reports or not PROFILE.publication_evidence(
-            reports, TARGET, base, red_tree=red_tree):
+    for stage, report in reports.items():
+        if report.get('status') == 'failed':
+            raise ValueError(f'runner stage failed: {stage}')
+    if not PROFILE.changed_candidate_evidence(reports, TARGET, base, base | edits, modes):
         raise ValueError('runner evidence incomplete')
     with closing(sqlite3.connect(store.path)) as db:
         check_history(db, copy=True)
