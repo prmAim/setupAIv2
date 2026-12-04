@@ -113,6 +113,12 @@ def test_actor_writes_new_tree_and_restart_never_publishes_it(tmp_path, monkeypa
             monkeypatch.setattr(operator.resume, 'STOPPED_PROFILE', fingerprint(previous))
             packet.update(issue_claimed=True)
             monkeypatch.setenv('SETUPAIV2_OPERATOR_PACKET', fingerprint(packet))
+            expiring = Mock()
+            expiring.remaining.side_effect = [1, operator.PilotStop('pilot_deadline_exceeded')]
+            with pytest.raises(operator.PilotStop, match='pilot_deadline_exceeded'):
+                operator.resume.resume_plan(window.recovery, RUN, packet, 'fixture', expiring)
+            assert window.recovery.progress('profile:' + RUN) == previous
+            assert window.recovery.progress('plan-recovery:' + RUN) is None
         assert operator.main(args) == 1
         result = json.loads(capsys.readouterr().err.strip().splitlines()[-1])
         assert result['stop_reason'] == 'candidate_requires_it_review'
