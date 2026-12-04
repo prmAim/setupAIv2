@@ -15,6 +15,10 @@ from tools.cycle_recovery import Recovery, fingerprint
 from tools.claim_issue import locked
 
 
+WORKER_LIMITS = ('--pull=never','--read-only','--cap-drop=ALL',
+            '--security-opt=no-new-privileges','--pids-limit=128','--memory=1g','--tmpfs=/tmp:rw,nosuid,nodev,size=256m',
+            '--env=CODEX_HOME=/run/codex','--env=DEER_FLOW_HOME=/tmp/deerflow',
+            '--env=PYTHONPATH=/probe:/opt/setupaiv2-runtime')
 WORKER_PYTHON = '/app/backend/.venv/bin/python'
 
 
@@ -133,10 +137,7 @@ def launch_locked(args, packet, root, state):
         digest = fingerprint(packet)
         reconcile_worker(docker, name, binding, image)
         worker = ['create','-i','--name',name,'--label','setupai.orbita.pilot='+binding,
-            '--pull=never','--read-only','--cap-drop=ALL',
-            '--security-opt=no-new-privileges','--pids-limit=128','--memory=1g','--tmpfs=/tmp:rw,nosuid,nodev,size=256m',
-            '--env=CODEX_HOME=/run/codex','--env=DEER_FLOW_HOME=/tmp/deerflow',
-            '--env=PYTHONPATH=/probe:/opt/setupaiv2-runtime',
+            *WORKER_LIMITS,
             '--mount',bind(state,'/state',True),'--mount',bind(secret,'/run/secrets/orbita-github'),
             '--mount',f'type=volume,source={volume},target=/run/codex',*runtime]
         cid = subprocess.check_output(docker + worker, text=True).strip()

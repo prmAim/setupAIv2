@@ -46,10 +46,12 @@ class ScopedReviewTests(unittest.TestCase):
         from tools.orbita_operator_recovery import RUN, CLAIM_ID
         from tools.orbita_pilot_worker import PilotStop
         revision = subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
-        with TemporaryDirectory() as temp:
-            root, grant, state, prior = [Path(temp).resolve()/name for name in ('input','grant','ledger','prior')]
+        with TemporaryDirectory() as temp, patch.object(Path, 'home', return_value=Path(temp).resolve()):
+            root, grant = Path.home()/'input', Path.home()/'grant'
+            run_dir = Path.home()/'setupai-orbita64'/RUN
+            prior, state = run_dir/'state', run_dir/'review-ledger-65-9d9a2a5'
             for path in (root,grant,state,prior):
-                path.mkdir()
+                path.mkdir(parents=True)
             (grant/'approval.json').write_text('{"authorized":false}')
             claims = prior/'claims'
             claims.mkdir()
@@ -67,3 +69,17 @@ class ScopedReviewTests(unittest.TestCase):
                     self.assertIn(f'type=bind,source={state},target=/state',argv)
                     self.assertEqual(argv[-4:],['pinned-image','-B','-m','tools.orbita_review_worker'])
                     self.assertFalse(any('type=volume' in a or 'docker.sock' in a for a in argv))
+
+                with container_args(root,None,state,revision,claim_state=prior,readback=True) as argv:
+                    self.assertEqual(argv[-1],'--readback')
+                    self.assertIn(f'type=bind,source={state},target=/state,readonly',argv)
+                    self.assertFalse(any('/review-grant' in a for a in argv))
+                alternate = run_dir/'alternate'
+                alternate.mkdir()
+                for unsafe_state in (alternate, prior, claims, Path(temp).resolve()):
+                    with self.assertRaisesRegex(ValueError,'invalid review mounts'):
+                        with container_args(root,grant,unsafe_state,revision,claim_state=prior):
+                            self.fail('historical state exposed')
+                (state/'history.sqlite').touch()
+                with self.assertRaisesRegex(ValueError,'invalid review mounts'), command():
+                    self.fail('unrelated ledger exposed')

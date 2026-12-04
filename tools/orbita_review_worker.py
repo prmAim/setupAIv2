@@ -62,28 +62,34 @@ def load_input(root):
 
 
 @contextmanager
-def container_args(root, grant_dir, state, revision, *, claim_state):
+def container_args(root, grant_dir, state, revision, *, claim_state, readback=False):
     """Arguments for docker run. Keep the pinned archive alive until the worker exits."""
-    from tools.orbita_operator_launch import WORKER_PYTHON, archived_worker_source, bind
+    from tools.orbita_operator_launch import WORKER_PYTHON, WORKER_LIMITS, archived_worker_source, bind
     from tools.orbita_operator_recovery import check_journal
 
     spec, _ = load_input(root)
-    directories = [root, grant_dir, state]
+    run_dir = Path.home()/'setupai-orbita64'/spec['run']
+    directories = [root, state, claim_state]
+    if not readback and grant_dir is not None:
+        directories.append(grant_dir)
     if (not re.fullmatch('[0-9a-f]{40}', revision)
+            or claim_state != run_dir/'state' or state != run_dir/'review-ledger-65-9d9a2a5'
+            or readback != (grant_dir is None)
             or any(p != p.resolve(strict=True) or not p.is_dir() for p in directories)
             or any(a.is_relative_to(b) for i,a in enumerate(directories)
                    for j,b in enumerate(directories) if i != j)
-            or {p.name for p in grant_dir.iterdir()} != {'approval.json'}):
+            or (not readback and {p.name for p in grant_dir.iterdir()} != {'approval.json'})
+            or any(p.name not in {'exact-review.sqlite', 'exact-review.sqlite-wal', 'exact-review.sqlite-shm',
+                                  'exact-review.sqlite-journal'} or p.is_symlink() or not p.is_file()
+                   or p.stat().st_nlink != 1 for p in state.iterdir())):
         raise ValueError('invalid review mounts')
     check_journal(claim_state,35400207,spec['run'])
     with archived_worker_source(revision) as source:
-        yield ['--rm','--pull=never','--read-only','--cap-drop=ALL','--security-opt=no-new-privileges',
-               '--pids-limit=128','--memory=1g','--tmpfs=/tmp:rw,nosuid,nodev,size=256m','--network=none',
-               '--env=CODEX_HOME=/run/codex','--env=DEER_FLOW_HOME=/tmp/deerflow',
-               '--env=PYTHONPATH=/probe:/opt/setupaiv2-runtime','--env=SETUPAIV2_REVIEW_REVISION='+revision,
+        grant_mount = [] if readback else ['--mount',bind(grant_dir,'/review-grant')]
+        yield ['--rm',*WORKER_LIMITS,'--network=none','--env=SETUPAIV2_REVIEW_REVISION='+revision,
                '--mount',bind(source/'tools','/probe/tools'),'--mount',bind(source/'infra/deerflow/engineering-skills','/bundle'),
-               '--mount',bind(root,'/review-input'),'--mount',bind(grant_dir,'/review-grant'),'--mount',bind(state,'/state',True),
-               '--entrypoint',WORKER_PYTHON,spec['runtime_image'],'-B','-m','tools.orbita_review_worker']
+               '--mount',bind(root,'/review-input'),*grant_mount,'--mount',bind(state,'/state',not readback),
+               '--entrypoint',WORKER_PYTHON,spec['runtime_image'],'-B','-m','tools.orbita_review_worker',*(['--readback'] if readback else [])]
 
 
 def run_review(root, grant_path, state, bundle):

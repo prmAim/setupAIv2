@@ -1,6 +1,7 @@
 """Offline worker integration. Optional real sealed input is mounted read-only under /review-input."""
 import json
 import time
+import os
 from pathlib import Path
 
 import httpx
@@ -15,7 +16,8 @@ from tools.orbita_pilot_worker import PilotStop
 
 @pytest.fixture
 def package(tmp_path, monkeypatch):
-    monkeypatch.setenv('SETUPAIV2_REVIEW_REVISION','b'*40)
+    if 'SETUPAIV2_REVIEW_REVISION' not in os.environ:
+        monkeypatch.setenv('SETUPAIV2_REVIEW_REVISION','b'*40)
     root = Path('/review-input')
     if not root.exists():
         root = tmp_path/'review-input'
@@ -42,7 +44,7 @@ def test_bound_review_worker(package, home, tmp_path, monkeypatch):
     grant = tmp_path/'fixture-grant.json'
     start = int(time.time())
     active = dict(authorized=True, action='review-published', packet=worker.INPUT_DIGEST,
-                  start=start, expires=start+3600, worker_commit='b'*40)
+                  start=start, expires=start+3600, worker_commit=os.environ['SETUPAIV2_REVIEW_REVISION'])
     calls = []
     async def respond(client, request, **kwargs):
         assert str(request.url) == 'https://chatgpt.com/backend-api/codex/responses'
@@ -68,6 +70,7 @@ def test_bound_review_worker(package, home, tmp_path, monkeypatch):
     assert not calls
     receipt = invoke()
     assert receipt['approved'] and receipt['head']==ctx['head'] and receipt['binding']==fingerprint(ctx)
+    grant.write_text(json.dumps(active | dict(start=start-1, expires=start+3599)))
     assert invoke()==receipt
     grant.unlink()
     assert worker.readback(package,state)==dict(status='recorded', authorized=False, receipt=receipt)
@@ -82,7 +85,7 @@ def test_revocation_between_model_checks(package, home, tmp_path, monkeypatch):
     grant=tmp_path/'fixture-grant.json'
     start=int(time.time())
     grant.write_text(json.dumps(dict(authorized=True,action='review-published',packet=worker.INPUT_DIGEST,
-                                     start=start,expires=start+3600,worker_commit='b'*40)))
+                                     start=start,expires=start+3600,worker_commit=os.environ['SETUPAIV2_REVIEW_REVISION'])))
     original=codex.fresh_credential
     refreshes=[]
     async def revoke():
@@ -105,6 +108,6 @@ def test_unopenable_ledger_stops_before_loading_role(package, tmp_path, monkeypa
     now=int(time.time())
     grant=tmp_path/'fixture-grant.json'
     grant.write_text(json.dumps(dict(authorized=True,action='review-published',packet=worker.INPUT_DIGEST,
-                                     start=now,expires=now+3600,worker_commit='b'*40)))
+                                     start=now,expires=now+3600,worker_commit=os.environ['SETUPAIV2_REVIEW_REVISION'])))
     with pytest.raises(worker.PayloadLedgerUnavailable):
         worker.run_review(package,grant,tmp_path/'missing',Path('/bundle'))
