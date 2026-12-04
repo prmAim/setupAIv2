@@ -20,6 +20,12 @@ EXHAUSTED_PROFILE = 'a018a07ed9efe1b32f9ddc32bb393f12d063913099f6ab5826eea0b3cee
 
 
 def recovery_packet(packet, run):
+    if 'owner_tree' in packet:
+        from tools.verify_orbita_owner_patch import TARGET
+        if (packet['owner_tree'] != TARGET or packet.get('issue_claimed') is not True
+                or packet.get('new_window') is not True or 'implementation_budget' in packet
+                or type(packet.get('max_repairs')) != int or packet['max_repairs'] != 0):
+            raise PilotStop('orbita_scope_changed')
     if 'implementation_budget' in packet and (type(packet['implementation_budget']) is not int
             or packet['implementation_budget'] != 2 or packet.get('new_window') is not True):
         raise PilotStop('orbita_scope_changed')
@@ -30,6 +36,9 @@ def recovery_packet(packet, run):
     template = packet | dict(setupai_commit=SOURCE_SHA, live_authorized=False)
     template.pop('new_window', None)
     template.pop('implementation_budget', None)
+    if 'owner_tree' in template:
+        del template['owner_tree']
+        template['max_repairs'] = 2
     if run != RUN or fingerprint(template) != PACKET_DIGEST:
         raise PilotStop('orbita_scope_changed')
     return True

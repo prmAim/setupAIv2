@@ -83,7 +83,10 @@ def launch_locked(args, packet, root, state):
             resume.check_journal(state, packet['owner'], args.run)
             reconcile = lambda old: reconcile_worker(docker, name, old, image)
             window = PilotWindow(recovery, args.run)
-            if packet.get('implementation_budget') == 2:
+            if 'owner_tree' in packet:
+                from tools.orbita_owner_window import bind_owner_window
+                bind_owner_window(recovery, packet, binding, reconcile, window, root)
+            elif packet.get('implementation_budget') == 2:
                 resume.bind_second_budget(recovery, args.run, binding, prior, reconcile, window=window, packet=packet)
             else:
                 resume.bind_launch(recovery, args.run, binding, prior, reconcile,

@@ -65,6 +65,8 @@ class ProfileCycle:
 
         project = self.project
         pilot = isinstance(project, OrbitaProject)
+        owner_patch = project.owner_patch if pilot else None
+        engineering_run = run if owner_patch is None else run + ':owner-patch-88'
         window = None
         stage = 'admission'
 
@@ -264,10 +266,11 @@ class ProfileCycle:
                         authorize('engineering')
                         return project.role.execute(*args)
 
-                engineering = resume_engineering(self.recovery, run, Role(), goal,
+                engineering = resume_engineering(self.recovery, engineering_run, Role(), goal,
                     tools, snapshot, check, profile_revision=self.revision,
-                    requirements=getattr(project, 'requirements', None), max_repairs=MAX_REPAIRS if pilot else 3)
-                checkpoint = self.recovery.progress('engineering:' + run)
+                    requirements=getattr(project, 'requirements', None), owner_patch=owner_patch,
+                    max_repairs=0 if owner_patch is not None else MAX_REPAIRS if pilot else 3)
+                checkpoint = self.recovery.progress('engineering:' + engineering_run)
                 save(engineering=engineering, engineering_checkpoint=checkpoint,
                      counters={name: record['status'] for name, record in checkpoint['records'].items()})
             engineering = state['engineering']
@@ -400,7 +403,7 @@ class ProfileCycle:
         except OSError:
             return save(next_action='stop', stop_reason='profile_io_failed', failure_stage=stage)
         except (ValueError, KeyError, TypeError):
-            checkpoint = self.recovery.progress('engineering:' + run) if stage == 'engineering' else None
+            checkpoint = self.recovery.progress('engineering:' + engineering_run) if stage == 'engineering' else None
             reason = (checkpoint or {}).get('stop_reason')
             if reason not in {'phase_unconfirmed', 'candidate_changed', 'binding_changed',
                               'phase_binding_changed', 'skill_admission_revoked'}:

@@ -66,7 +66,8 @@ def checked_packet(root, run, *, authorized):
             or packet['base'] != PROFILE.revision or packet['tree'] != PROFILE.project_tree
             or packet['runner_image'] != PROFILE.image or packet['paths'] != list(PATHS)
             or packet['prior_runner_tree'] != CI_WATCHER_TREE or packet['next_issue_enabled'] is not False
-            or packet['max_repairs'] != 2 or packet['total_seconds'] != RUN_SECONDS or packet['ci_seconds'] != 1800
+            or packet['max_repairs'] != (0 if 'owner_tree' in packet else 2)
+            or packet['total_seconds'] != RUN_SECONDS or packet['ci_seconds'] != 1800
             or packet['full_check_commands'] != json.loads(json.dumps(COMMANDS))
             or set(packet['pr_required_checks']) != set(CHECKS) or packet['integration_id'] != 15368
             or packet['main_ci'] != {'411235444': '.github/workflows/ci.yml', '420351990': '.github/workflows/java.yml'}):
@@ -200,11 +201,21 @@ def run_worker(root, state, run, packet, exchange):
         permission()
         window.remaining()
     request = guarded_github(token, guard)
+    if 'owner_tree' in packet:
+        from tools.orbita_owner_window import interrupt_publication_response
+        request = interrupt_publication_response(request)
     source = OperatorGitHub(request, packet['owner'])
     parent = request('GET', source.repo + '/git/commits/' + PROFILE.revision)
     if parent['sha'] != PROFILE.revision or parent['tree']['sha'] != PROFILE.project_tree:
         raise PilotStop('baseline_tree_changed')
     candidate = Candidate(base, modes, recovery, run, parent['committer']['date'])
+    owner_patch = None
+    if 'owner_tree' in packet:
+        from tools.orbita_owner_window import owner_artifact
+        candidate.key = 'owner-edits:' + run
+        if candidate.snapshot()['tree'] != packet['owner_tree']:
+            raise PilotStop('candidate_changed')
+        owner_patch = owner_artifact(recovery, packet['owner_tree'])
     config = worker_config(bundle)
     role = NativeEngineeringRole(bundle, bundle / 'profiles/activation.json', config)
     selection = selection_profile(packet)
@@ -234,7 +245,7 @@ def run_worker(root, state, run, packet, exchange):
         goal=goal, identity={k: packet[k] for k in ('repository_id','issue_node_id')}, issue_body=body, checked=[],
         token=token, journal=state / 'draft.sqlite', baseline=base, file_modes=modes, role=role,
         tools=candidate.tools(), files=candidate.files, snapshot=candidate.snapshot, check_broker=exchange,
-        review=None, remote=None, workflows={int(k):v for k,v in packet['main_ci'].items()},
+        review=None, remote=None, owner_patch=owner_patch, workflows={int(k):v for k,v in packet['main_ci'].items()},
         ci_request=lambda path: request('GET', path), evidence=evidence, permission=permission, github_request=request)
     claims, execution = state / 'claims', state / 'execution'
     for directory in (claims, execution):
@@ -245,11 +256,15 @@ def run_worker(root, state, run, packet, exchange):
         target = PacketIssue(packet['issue_number'], packet['issue_node_id'], packet['body_digest'])
         second_budget = packet.get('implementation_budget') == 2
         receipt_key = 'budget-2-worker:' if second_budget else 'plan-recovery:'
-        if recovery.progress(receipt_key + run) is None:
+        if owner_patch is not None or recovery.progress(receipt_key + run) is None:
             resume.verify_marker(target, source.read, selection, packet['owner'], run)
         permission()
-        transition = resume.resume_second_budget if second_budget else resume.resume_plan
-        transition(recovery, run, packet, project.approval, window)
+        if owner_patch is not None:
+            from tools.orbita_owner_window import resume_owner_window
+            resume_owner_window(recovery, packet, project.approval, window)
+        else:
+            transition = resume.resume_second_budget if second_budget else resume.resume_plan
+            transition(recovery, run, packet, project.approval, window)
         post = resume.no_claim
     cycle = ProfileCycle(recovery, 'orbita', selection, revision=PROFILE.revision, policy=policy,
         owner=packet['owner'], github=source.read, post=post, claim_state=claims, execution_state=execution,
@@ -317,6 +332,8 @@ def main(argv=None, *, protocol=None):
                     raise PilotStop('repair_budget_exhausted')
                 if (set(req) != {'run','tree','edits','deadline'} or req['run'] != args.run
                         or not re.fullmatch('[a-f0-9]{40}',req['tree'])):
+                    raise PilotStop('broker_request_changed')
+                if 'owner_tree' in packet and (index != 0 or req['tree'] != packet['owner_tree'] or req['edits'] is None):
                     raise PilotStop('broker_request_changed')
                 deadline = RunnerDeadline(**req['deadline'])
                 if deadline.timeout(RUN_SECONDS+1) > RUN_SECONDS or original not in (None, deadline):

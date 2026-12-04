@@ -60,6 +60,7 @@ class OrbitaProject:
     published_pr: PublishedOrbitaPR | None = None
     workspace: Path | None = None
     full_runner_evidence: dict | None = None
+    owner_patch: dict | None = None
     candidate_runner = True
 
     def goal(self, claim):
@@ -91,7 +92,9 @@ class OrbitaProject:
             **(dict(selection_mode='packet_issue') if self.packet_issue is not None else {}),
             **(dict(published_review="deerflow-exact-head-v1") if self.published_pr else {}),
             **(dict(runner_check='orbita64-broker-v1') if isinstance(self.check, OrbitaCheck) else {}),
-            limits=[MAX_REPAIRS, RUN_SECONDS, CI_SECONDS], repo=profile.repo, base=profile.base, tree=profile.project_tree, image=profile.image,
+            **(dict(owner_patch=fingerprint(self.owner_patch)) if self.owner_patch is not None else {}),
+            limits=[0 if self.owner_patch is not None else MAX_REPAIRS, RUN_SECONDS, CI_SECONDS],
+            repo=profile.repo, base=profile.base, tree=profile.project_tree, image=profile.image,
             paths=PATHS, issue_snapshot=self.issue_snapshot, goal=self.target, identity=self.identity,
             workflows=self.ci.workflows if self.ci else None,
             skills=self.role.profile_digest,
@@ -149,7 +152,7 @@ class OrbitaProject:
 def assemble_orbita(*, profile, selection, policy, owner, goal, identity, issue_body, checked,
                     token, journal, baseline, file_modes, role, tools, files, snapshot, check=None, check_broker=None,
                     review, remote, workflows, ci_request, evidence, permission, workspace=None, full_runner_evidence=None,
-                    github_request=None):
+                    github_request=None, owner_patch=None):
     """Trusted inputs only. Permission queries with claim=None check grants, never take a claim."""
     try:
         if (not isinstance(profile, OrbitaProfile) or selection['repo'] != profile.repo
@@ -177,7 +180,7 @@ def assemble_orbita(*, profile, selection, policy, owner, goal, identity, issue_
             identity=identity, body_digest=fingerprint(issue_body), issue_snapshot=fingerprint([issue_body, checked]),
             published_pr=PublishedOrbitaPR(token, transport=github_request) if goal['issue_number'] == 64 else None,
             approval='', verify_actor=lambda: verify_token_owner(token, owner, transport=github_request),
-            workspace=workspace, full_runner_evidence=full_runner_evidence)
+            workspace=workspace, full_runner_evidence=full_runner_evidence, owner_patch=owner_patch)
         return replace(project, approval=project.scope(selection, policy, owner, profile.revision))
     except (ValueError, KeyError, TypeError, OSError, AttributeError):
         return UnavailableOrbitaProject('orbita_dependency_missing')
