@@ -86,10 +86,13 @@ class PilotWindow:
         self.boot = _clock_id()
         self.worker = canonical([str(Path(recovery.path).resolve()), run])
 
+    def new_interval(self):
+        return dict(boot=self.boot, start=_now())
+
     def start(self):
         if self.recovery.initial_progress('orbita-pilot:worker', self.worker) != self.worker:
             raise PilotStop('pilot_run_changed')
-        self.recovery.initial_progress(self.key, dict(boot=self.boot, start=_now()))
+        self.recovery.initial_progress(self.key, self.new_interval())
 
     def remaining(self):
         state = self.recovery.progress(self.key)

@@ -19,6 +19,7 @@ from tools.deerflow_skills import bundle_digest
 from tools.draft_orbita import PATHS
 from tools.draft_github import draft_commit
 from tools.orbita_operator_github import OperatorGitHub
+from tools import orbita_operator_recovery as resume
 from tools.orbita_pilot_worker import PilotStop, PilotWindow, RunnerDeadline, RUN_SECONDS
 from tools.orbita_pr_gate import CHECKS
 from tools.orbita_profile_check import broker_checks
@@ -53,7 +54,7 @@ def checked_packet(root, run, *, authorized):
         raise PilotStop('orbita_permission_missing')
     packet = read_json(root / 'snapshot.json')
     if (grant != dict(authorized=authorized, run=run, packet=fingerprint(packet))
-            or packet['live_authorized'] is not authorized or packet.get('selection_mode') != 'packet_issue' or packet['issue_claimed'] is not False
+            or packet['live_authorized'] is not authorized or packet.get('selection_mode') != 'packet_issue'
             or not re.fullmatch('[0-9a-f]{40}', packet['setupai_commit'])
             or not re.fullmatch('sha256:[0-9a-f]{64}', packet['candidate_runtime_image'])
             or packet['body_digest'] != '7efe9f46a543109aa083c28af0c324817afc7f94d34427a1f8f307b6882ec600'
@@ -70,6 +71,7 @@ def checked_packet(root, run, *, authorized):
             or set(packet['pr_required_checks']) != set(CHECKS) or packet['integration_id'] != 15368
             or packet['main_ci'] != {'411235444': '.github/workflows/ci.yml', '420351990': '.github/workflows/java.yml'}):
         raise PilotStop('orbita_scope_changed')
+    resume.recovery_packet(packet, run)
     return packet
 
 
@@ -103,9 +105,14 @@ def preview_selection(root, run, token_path):
         raise PilotStop('packet_repository_changed')
     number = packet['issue_number']
     target = PacketIssue(number, packet['issue_node_id'], packet['body_digest'])
-    target.read(source.read, selection_profile(packet), packet['owner'])
+    status = 'selected'
+    if packet.get('issue_claimed'):
+        resume.verify_marker(target, source.read, selection_profile(packet), packet['owner'], run)
+        status = 'verified_only'
+    else:
+        target.read(source.read, selection_profile(packet), packet['owner'])
     guard()
-    return dict(status='selected', repository=packet['repository'], number=number,
+    return dict(status=status, repository=packet['repository'], number=number,
                 issue_node_id=packet['issue_node_id'], packet=fingerprint(packet), authorized=False)
 
 
@@ -223,8 +230,17 @@ def run_worker(root, state, run, packet, exchange):
     claims, execution = state / 'claims', state / 'execution'
     for directory in (claims, execution):
         directory.mkdir(exist_ok=True)
+    post = source.claim
+    if packet.get('issue_claimed'):
+        resume.check_journal(state, packet['owner'], run)
+        target = PacketIssue(packet['issue_number'], packet['issue_node_id'], packet['body_digest'])
+        if recovery.progress('plan-recovery:' + run) is None:
+            resume.verify_marker(target, source.read, selection, packet['owner'], run)
+        permission()
+        resume.resume_plan(recovery, run, packet, project.approval, window)
+        post = resume.no_claim
     cycle = ProfileCycle(recovery, 'orbita', selection, revision=PROFILE.revision, policy=policy,
-        owner=packet['owner'], github=source.read, post=source.claim, claim_state=claims, execution_state=execution,
+        owner=packet['owner'], github=source.read, post=post, claim_state=claims, execution_state=execution,
         project=project)
     task = dict(ready=True, repository=packet['repository'], issue_number=packet['issue_number'], run_id=run)
     while True:
