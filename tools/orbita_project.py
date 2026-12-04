@@ -80,9 +80,10 @@ class OrbitaProject:
         if len(models) != 1:
             raise ValueError('one Codex model required')
         model = models[0]
-        approved = codex_model_config(model.model)
         if isinstance(self.check, OrbitaCheck) and model.use == PILOT_CODEX_USE:
             approved = pilot_codex_config()
+        else:
+            approved = codex_model_config(model.model)
         if (model.model_dump(exclude_unset=True) != approved
                 or self.role.app_config.llm_call.retry_max_attempts != 1):
             raise ValueError('invalid Codex provider configuration')
