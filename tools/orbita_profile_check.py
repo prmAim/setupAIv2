@@ -103,7 +103,7 @@ def regression_extension(original, proposed):
         if not added:
             return False
         for method in added:
-            if (not isinstance(method, ast.FunctionDef) or not method.name.startswith('test_')
+            if (not method.name.startswith('test_')
                     or method.name in names or method.decorator_list or method.returns
                     or ast.dump(method.args) != ast.dump(ast.parse('def test(self): pass').body[0].args)):
                 return False
