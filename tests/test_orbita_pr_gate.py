@@ -58,3 +58,51 @@ class OrbitaGateTests(unittest.TestCase):
         for value in ('1', '1.0', '"true"', 'false'):
             self.assertFalse(approved_result('{"approved":' + value + ',"head":"sha","findings":[]}', 'sha'))
         self.assertFalse(approved_result('{"approved":true,"head":"older","findings":[]}', 'sha'))
+
+class PublishedReviewRecoveryTests(unittest.TestCase):
+    def exercise_failure(self, stage, reason, failure, calls):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from tools.cycle_recovery import Recovery
+        from tools.orbita_pr_gate import published_review
+
+        profile = Mock()
+        profile.pack.return_value = '{"example":"after"}'
+        role = Mock()
+        if stage == 'role_admission':
+            role.validate_phase.side_effect = failure
+        elif stage == 'role_response':
+            role.execute.return_value = dict(head='a' * 40, result='private diagnostic')
+        else:
+            role.execute.side_effect = failure
+        project = SimpleNamespace(draft=SimpleNamespace(profile=profile), baseline={'example': b'before'},
+                                  files=dict, file_modes={}, role=role)
+        expected = dict(head='a' * 40, tree='b' * 40)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'state.sqlite'
+            for _ in range(2):
+                with self.assertRaisesRegex(PilotStop, '^' + reason + '$'):
+                    published_review(project, Recovery(path), 'run', expected, {'criteria': ['criterion']}, Mock())
+            receipt = Recovery(path).progress('run:published-review')
+            self.assertEqual((receipt['stage'], receipt['reason'], receipt['head']),
+                             (stage, reason, expected['head']))
+            self.assertNotIn('private diagnostic', str(receipt))
+            self.assertEqual(role.execute.call_count, calls)
+
+    def test_unknown_execution_is_durable_and_never_reissued(self):
+        self.exercise_failure('role_execution', 'published_review_outcome_unknown',
+                              TimeoutError('private diagnostic'), 1)
+
+    def test_provider_deadline_is_recognizable_after_restart(self):
+        from tools.deerflow_engineering import CodexRequestDeadline
+        self.exercise_failure('role_execution', 'codex_request_deadline',
+                              CodexRequestDeadline('private diagnostic'), 1)
+
+    def test_admission_failure_precedes_model_call(self):
+        self.exercise_failure('role_admission', 'published_review_admission_unconfirmed',
+                              ValueError('private diagnostic'), 0)
+
+    def test_malformed_response_is_distinct_from_unknown_delivery(self):
+        self.exercise_failure('role_response', 'published_review_response_invalid', None, 1)
