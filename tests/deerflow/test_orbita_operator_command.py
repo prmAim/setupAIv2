@@ -18,6 +18,70 @@ from tools.orbita_pilot_worker import PilotWindow
 from tools.orbita_profile_check import REPRODUCTION
 
 
+def test_implement_receives_complete_candidate_in_native_tool_message(tmp_path, monkeypatch):
+    import os
+    from langchain_core.language_models import BaseChatModel
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+    from tools.deerflow_engineering import NativeEngineeringRole
+    from tools.verify_orbita_profile_check import load_bundle
+
+    if root := os.getenv('ORBITA_OFFLINE_RECEIPTS'):
+        base, modes = load_bundle(Path(root) / 'base.json', operator.PROFILE.project_tree)
+    else:
+        base = {p: (p.encode() + b'\n') * 500 for p in PATHS}
+        modes = dict.fromkeys(base, '100644')
+    candidate = operator.Candidate(base, modes, Recovery(tmp_path / 'state.sqlite'), RUN, '2026-12-03T00:00:00Z')
+    bundle = Path('/bundle')
+    role = NativeEngineeringRole(bundle, bundle / 'profiles/activation.json', operator.worker_config(bundle))
+    received = []
+
+    class Reader(BaseChatModel):
+        @property
+        def _llm_type(self):
+            return 'offline-reader'
+
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            output = next((m for m in messages if m.type == 'tool' and m.name == 'read_candidate'), None)
+            if output is None:
+                reply = AIMessage(content='', tool_calls=[dict(name='read_candidate', args={}, id='read')])
+            else:
+                received.append(output.content)
+                reply = AIMessage(content='{"status":"blocked"}')
+            return ChatResult(generations=[ChatGeneration(message=reply)])
+
+    monkeypatch.setattr('deerflow.subagents.executor.create_chat_model', lambda *a, **kw: Reader())
+    role.execute('implement', 'implement', candidate.snapshot() | dict(criteria=['Read both files']), candidate.tools())
+    assert len(received) == 1
+    assert json.loads(received[0]) == candidate.snapshot() | dict(files={p: base[p].decode() for p in PATHS})
+
+
+@pytest.mark.parametrize('changed', [False, True])
+def test_blocked_implementation_consumes_no_repair_for_unchanged_tree(changed):
+    from tools.deerflow_engineering import engineering_pass
+    position = dict(head='a'*40, tree='b'*40)
+    def execute(phase, skill, context, tools):
+        if phase == 'plan':
+            value = dict(plan={'criterion':['regression']})
+        else:
+            assert phase == 'implement'
+            if changed:
+                position.update(head='c'*40, tree='d'*40)
+            value = dict(status='blocked', reason='could not finish')
+        return dict(result=json.dumps(value))
+    role = Mock()
+    role.execute.side_effect = execute
+    check = Mock(side_effect=lambda: position | dict(status='failure', checks=['regression']))
+    result = engineering_pass(role, dict(criteria=['criterion']), [], position.copy, check, max_repairs=2)
+    assert result['stop_reason'] == 'implementation_blocked'
+    assert role.execute.call_count == (3 if changed else 2)
+    assert check.call_count == (2 if changed else 1)
+    assert json.loads(result['artifacts'][-1]['result'])['reason'] == 'could not finish'
+
+
 def test_model_rechecks_permission_between_refresh_and_inference(monkeypatch):
     from tools import orbita_operator_model as provider
     packet = {'run':RUN}

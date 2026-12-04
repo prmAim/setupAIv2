@@ -1,5 +1,6 @@
 """Checkpoint-to-native-executor boundary, without live credentials."""
 from unittest.mock import patch
+import json
 import pytest
 
 from tools.cycle_recovery import Recovery
@@ -49,6 +50,83 @@ def test_resume_after_confirmed_implementation_keeps_native_progress(tmp_path):
     state = Recovery(path).progress('engineering:run')
     assert state['binding']['goal'] == goal
     assert state['records']['role:implement:0']['result']['activated_skills'] == ['implement', 'tdd']
+
+
+def test_blocked_replay_uses_historical_checks_after_tree_was_restored(tmp_path, monkeypatch):
+    class Crash(BaseException):
+        pass
+
+    class AfterSecondImplementation(Recovery):
+        def progress(self, run, update=None):
+            saved = super().progress(run, update)
+            record = (update or {}).get('records', {}).get('role:implement:1', {})
+            if record.get('status') == 'completed':
+                raise Crash()
+            return saved
+
+    fixture = arithmetic_fixture(tmp_path)
+    original, changed = 'a' * 40, 'b' * 40
+    candidate = dict(head='c' * 40, tree=original)
+    implementations, checks = [], []
+
+    def execute(phase, skill, context, tools):
+        if phase == 'plan':
+            return dict(result=json.dumps(dict(plan={'addition': ['regression']})))
+        assert phase == 'implement'
+        implementations.append(candidate['tree'])
+        candidate['tree'] = changed if len(implementations) == 1 else original
+        return dict(result=json.dumps(dict(status='blocked')))
+
+    def check():
+        checks.append(candidate['tree'])
+        return candidate | dict(status='failure', checks=['regression'])
+
+    monkeypatch.setattr(fixture.role, 'execute', execute)
+    path = tmp_path / 'state.sqlite'
+    args = ('run', fixture.role, dict(criteria=['addition']), fixture.tools, candidate.copy, check)
+    with pytest.raises(Crash):
+        resume_engineering(AfterSecondImplementation(path), *args, profile_revision='v1', max_repairs=2)
+    saved = Recovery(path).progress('engineering:run')
+    assert saved['records']['check:1']['result']['tree'] == changed
+    assert saved['records']['snapshot:2']['result']['tree'] == changed
+    assert 'snapshot:3' not in saved['records']
+    assert saved['candidate']['tree'] == original
+    result = resume_engineering(Recovery(path), *args, profile_revision='v1', max_repairs=2)
+    assert result['stop_reason'] == 'implementation_blocked'
+    assert implementations == checks == [original, changed, original]
+
+
+def test_legacy_check_on_unchanged_blocked_tree_cannot_start_fresh_repair(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from tools.deerflow_engineering import engineering_pass
+
+    class Crash(BaseException):
+        pass
+
+    class AfterHistoricalCheck(Recovery):
+        def progress(self, run, update=None):
+            saved = super().progress(run, update)
+            if (update or {}).get('records', {}).get('check:1', {}).get('status') == 'completed':
+                raise Crash()
+            return saved
+
+    fixture = arithmetic_fixture(tmp_path)
+    execute = Mock(side_effect=[dict(result='{"plan":{"addition":["regression"]}}'),
+                                dict(result='{"status":"blocked"}')])
+    monkeypatch.setattr(fixture.role, 'execute', execute)
+    candidate = dict(head='c' * 40, tree='a' * 40)
+    check = Mock(return_value=candidate | dict(status='failure', checks=['regression']))
+    args = ('run', fixture.role, dict(criteria=['addition']), fixture.tools, candidate.copy, check)
+    path = tmp_path / 'state.sqlite'
+
+    def legacy_pass(*args, **kwargs):
+        return engineering_pass(*args, **(kwargs | dict(blocked_unchanged=lambda *_: False)))
+
+    with patch('tools.deerflow_engineering.engineering_pass', legacy_pass), pytest.raises(Crash):
+        resume_engineering(AfterHistoricalCheck(path), *args, profile_revision='v1')
+    result = resume_engineering(Recovery(path), *args, profile_revision='v1')
+    assert result['stop_reason'] == 'implementation_blocked'
+    assert execute.call_count == check.call_count == 2
 
 
 def test_disabled_skill_revokes_completed_checkpoint_admission(tmp_path):

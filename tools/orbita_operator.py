@@ -160,10 +160,22 @@ class Candidate:
         return [read_candidate, write_candidate]
 
 
-def run_worker(root, state, run, packet, exchange):
+def worker_config(bundle):
     from deerflow.config.app_config import AppConfig
+    from tools.orbita_project import pilot_codex_config
+
+    config = AppConfig.model_validate(dict(models=[pilot_codex_config()], llm_call=dict(retry_max_attempts=1),
+        skills=dict(path=str(bundle / 'skills'), container_path='/bundle/skills'),
+        sandbox=dict(use='deerflow.sandbox.local:LocalSandboxProvider')))
+    # The tool reads only the two bounded pilot files. Skill resources cannot
+    # resolve the external artifact that a budgeted tool result would reference.
+    config.tool_output.exempt_tools.append('read_candidate')
+    return config
+
+
+def run_worker(root, state, run, packet, exchange):
     from tools.deerflow_engineering import NativeEngineeringRole
-    from tools.orbita_project import assemble_orbita, pilot_codex_config
+    from tools.orbita_project import assemble_orbita
     from setupaiv2_deerflow.auth import AuthStopped, inspect_auth
     if Path('/var/run/docker.sock').exists():
         raise PilotStop('worker_has_daemon_access')
@@ -193,9 +205,7 @@ def run_worker(root, state, run, packet, exchange):
     if parent['sha'] != PROFILE.revision or parent['tree']['sha'] != PROFILE.project_tree:
         raise PilotStop('baseline_tree_changed')
     candidate = Candidate(base, modes, recovery, run, parent['committer']['date'])
-    config = AppConfig.model_validate(dict(models=[pilot_codex_config()], llm_call=dict(retry_max_attempts=1),
-        skills=dict(path='/bundle/skills', container_path='/bundle/skills'),
-        sandbox=dict(use='deerflow.sandbox.local:LocalSandboxProvider')))
+    config = worker_config(bundle)
     role = NativeEngineeringRole(bundle, bundle / 'profiles/activation.json', config)
     selection = selection_profile(packet)
     policy = dict(merge=True, budget=1, required_checks=list(CHECKS))

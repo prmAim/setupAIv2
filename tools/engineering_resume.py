@@ -151,6 +151,13 @@ def resume_engineering(recovery, run, role, goal, tools, snapshot, check, *, pro
         raise
     if any(record['status'] != 'completed' for record in checkpoint.state['records'].values()):
         checkpoint.block('phase_unconfirmed')
+    def verify_saved_candidate():
+        if 'candidate' in checkpoint.state and snapshot() != checkpoint.state['candidate']:
+            checkpoint.block('candidate_changed')
+
+    if checkpoint.state['stop_reason'] == 'implementation_blocked':
+        verify_saved_candidate()
+        return checkpoint.state['outcome']
     try:
         answers = checkpoint.require_decisions(requirements or {})
     except ValueError:
@@ -158,8 +165,7 @@ def resume_engineering(recovery, run, role, goal, tools, snapshot, check, *, pro
             return dict(next_action='wait_human', stop_reason='human_required',
                         questions=checkpoint.state['questions'])
         raise
-    if 'candidate' in checkpoint.state and snapshot() != checkpoint.state['candidate']:
-        checkpoint.block('candidate_changed')
+    verify_saved_candidate()
     counters = {}
 
     def record(kind, parameters, action):
@@ -173,9 +179,18 @@ def resume_engineering(recovery, run, role, goal, tools, snapshot, check, *, pro
             return record('role:' + phase, dict(skill=skill, context=context),
                           lambda: role.execute(phase, skill, context, capabilities))
 
+    def blocked_unchanged(attempt, before_tree):
+        # Replay already executed repairs. For the last implementation use
+        # its own observed tree, including in journals predating this guard.
+        records = checkpoint.state['records']
+        if f'role:implement:{attempt + 1}' in records:
+            return False
+        return checkpoint.state['candidate']['tree'] == before_tree
+
     context = goal | (dict(owner_decisions=answers) if answers else {})
     result = engineering_pass(DurableRole(), context, tools,
-        lambda: record('snapshot', {}, snapshot), lambda: record('check', {}, check), max_repairs=max_repairs)
+        lambda: record('snapshot', {}, snapshot), lambda: record('check', {}, check),
+        max_repairs=max_repairs, blocked_unchanged=blocked_unchanged)
     if result.get('head') is not None and any(result.get(k) != value for k, value in snapshot().items()):
         checkpoint.block('candidate_changed')
     checkpoint.transition(outcome=result, next_action=result['next_action'], stop_reason=result.get('stop_reason'))
