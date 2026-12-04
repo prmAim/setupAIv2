@@ -65,6 +65,12 @@ class OrbitaProfile:
         for stage, (directory, argv) in zip(stages, commands):
             verify_stage(stage, directory, argv)
 
+    def changed_candidate_evidence(self, evidence, tree, base, candidate, modes):
+        if not {'regression', 'build', 'candidate_reproduction', 'added_test_red', 'full'} <= evidence.keys():
+            return False
+        red_tree = tree_id(self.baseline_with_tests(base, candidate), modes)
+        return self.publication_evidence(evidence, tree, base, red_tree=red_tree)
+
     def publication_evidence(self, evidence, tree, files, *, red_tree=None):
         self.check_run(evidence['regression'], REGRESSION, tree)
         self.check_run(evidence['build'], COMMANDS[:-1], tree)
