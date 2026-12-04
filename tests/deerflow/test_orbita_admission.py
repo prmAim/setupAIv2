@@ -432,6 +432,20 @@ def test_model_change_revokes_existing_approval(tmp_path):
     assert cycle.run(RUN, task=task)['stop_reason'] == 'orbita_scope_changed'
     assert remote.effects == fixture.seen == []
 
+def test_pilot_preserves_blocked_result_without_retrying(tmp_path, monkeypatch):
+    cycle, fixture, remote, task = pilot(tmp_path, issue_number=64)
+    replies = [dict(plan={'addition': ['regression']}), dict(status='blocked', reason='incomplete input')]
+    execute = Mock(side_effect=[dict(result=json.dumps(reply)) for reply in replies])
+    monkeypatch.setattr(fixture.role, 'execute', execute)
+    for _ in range(2):
+        result = cycle.run(RUN, task=task)
+        assert result['next_action'] == 'stop' and result['stop_reason'] == 'implementation_blocked'
+        assert [call.args[0] for call in execute.call_args_list] == ['plan', 'implement']
+        assert len(result['engineering']['checks']) == 1
+        assert json.loads(result['engineering']['artifacts'][-1]['result']) == replies[-1]
+        assert remote.effects == ['claim']
+
+
 def test_pilot_exhausts_only_two_repairs(tmp_path):
     cycle, fixture, remote, task = pilot(tmp_path)
     project = cycle.project

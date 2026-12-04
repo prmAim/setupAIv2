@@ -137,13 +137,13 @@ def engineering_pass(role, goal, tools, snapshot, check, *, max_repairs=3):
         raise ValueError('invalid_repair_budget')
     artifacts, checks = [], []
 
-    def execute(phase, skill):
-        context = goal | snapshot() | dict(phase=phase, artifacts=list(artifacts), checks=list(checks))
+    def execute(phase, skill, candidate):
+        context = goal | candidate | dict(phase=phase, artifacts=list(artifacts), checks=list(checks))
         artifact = role.execute(phase, skill, context, tools)
         artifacts.append(artifact)
         return json.loads(artifact['result'])
 
-    plan = execute('plan', 'tdd')['plan']
+    plan = execute('plan', 'tdd', snapshot())['plan']
     if (not isinstance(plan, dict) or not plan or set(plan) != set(goal['criteria'])
             or any(not isinstance(value, list) or not value
                    or any(not isinstance(name, str) or not name.strip() for name in value)
@@ -154,7 +154,11 @@ def engineering_pass(role, goal, tools, snapshot, check, *, max_repairs=3):
     if checks[-1]['status'] != 'failure':
         return dict(next_action='stop', stop_reason='red_not_observed', artifacts=artifacts, checks=checks)
     for _ in range(1 + max_repairs):
-        execute('implement', 'implement')
+        before = snapshot()
+        implementation = execute('implement', 'implement', before)
+        if (isinstance(implementation, dict) and implementation.get('status') == 'blocked'
+                and snapshot()['tree'] == before['tree']):
+            return dict(next_action='stop', stop_reason='implementation_blocked', artifacts=artifacts, checks=checks)
         checks.append(check())
         if checks[-1]['status'] != 'success':
             continue
@@ -179,7 +183,7 @@ def engineering_pass(role, goal, tools, snapshot, check, *, max_repairs=3):
             break
     else:
         return dict(next_action='stop', stop_reason='repair_budget_exhausted', artifacts=artifacts, checks=checks)
-    body = execute('pr', 'pr')['body']
+    body = execute('pr', 'pr', snapshot())['body']
     if snapshot() != expected or not isinstance(body, str) or not body.strip():
         raise ValueError('pr_preparation_changed')
     if any(marker not in body for marker in (
