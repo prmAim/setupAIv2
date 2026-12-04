@@ -437,6 +437,15 @@ def test_pilot_preserves_blocked_result_without_retrying(tmp_path, monkeypatch):
     replies = [dict(plan={'addition': ['regression']}), dict(status='blocked', reason='incomplete input')]
     execute = Mock(side_effect=[dict(result=json.dumps(reply)) for reply in replies])
     monkeypatch.setattr(fixture.role, 'execute', execute)
+    progress = cycle.recovery.progress
+    class Interrupted(BaseException):
+        pass
+    def interrupt_profile_save(key, update=None):
+        if key == 'profile:' + RUN and update and 'engineering' in update:
+            raise Interrupted()
+        return progress(key, update)
+    with patch.object(cycle.recovery, 'progress', side_effect=interrupt_profile_save), pytest.raises(Interrupted):
+        cycle.run(RUN, task=task)
     for _ in range(2):
         result = cycle.run(RUN, task=task)
         assert result['next_action'] == 'stop' and result['stop_reason'] == 'implementation_blocked'

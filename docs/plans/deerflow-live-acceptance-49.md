@@ -320,6 +320,10 @@ worker `read_candidate` возвращает оба текста непосре�
 вернула `status=blocked` и Git-дерево осталось прежним, контроллер сохраняет
 ответ и останавливается с `implementation_blocked` до повторного прогона runner.
 Изменённое дерево проходит обычные проверки.
+Для повтора на исходных файлах смонтируйте каталог квитанций с `base.json`
+в `/receipts` только для чтения, задайте `ORBITA_OFFLINE_RECEIPTS=/receipts`
+и выполните `pytest /tests/test_orbita_operator_command.py -k implement_receives_complete_candidate`
+в офлайн-контейнере worker с синтетической моделью.
 
 Worker предоставляет роли чтение двух разрешённых файлов и атомарную запись пары
 в SQLite. Начальный RED использует исходное дерево. Для альтернативного патча

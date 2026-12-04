@@ -126,7 +126,7 @@ class NativeEngineeringRole:
                     context_digest=fingerprint(context), result=result.result)
 
 
-def engineering_pass(role, goal, tools, snapshot, check, *, max_repairs=3):
+def engineering_pass(role, goal, tools, snapshot, check, *, max_repairs=3, blocked_unchanged=None):
     """Prepare evidence for the existing publisher, never publish here.
 
     snapshot/check are trusted project runner capabilities, not model tools.
@@ -153,12 +153,14 @@ def engineering_pass(role, goal, tools, snapshot, check, *, max_repairs=3):
     checks.append(check())
     if checks[-1]['status'] != 'failure':
         return dict(next_action='stop', stop_reason='red_not_observed', artifacts=artifacts, checks=checks)
-    for _ in range(1 + max_repairs):
+    for attempt in range(1 + max_repairs):
         before = snapshot()
         implementation = execute('implement', 'implement', before)
-        if (isinstance(implementation, dict) and implementation.get('status') == 'blocked'
-                and snapshot()['tree'] == before['tree']):
-            return dict(next_action='stop', stop_reason='implementation_blocked', artifacts=artifacts, checks=checks)
+        if isinstance(implementation, dict) and implementation.get('status') == 'blocked':
+            unchanged = (blocked_unchanged(attempt, before['tree']) if blocked_unchanged is not None
+                         else snapshot()['tree'] == before['tree'])
+            if unchanged:
+                return dict(next_action='stop', stop_reason='implementation_blocked', artifacts=artifacts, checks=checks)
         checks.append(check())
         if checks[-1]['status'] != 'success':
             continue

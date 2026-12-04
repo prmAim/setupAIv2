@@ -151,6 +151,10 @@ def resume_engineering(recovery, run, role, goal, tools, snapshot, check, *, pro
         raise
     if any(record['status'] != 'completed' for record in checkpoint.state['records'].values()):
         checkpoint.block('phase_unconfirmed')
+    if checkpoint.state['stop_reason'] == 'implementation_blocked':
+        if snapshot() != checkpoint.state['candidate']:
+            checkpoint.block('candidate_changed')
+        return checkpoint.state['outcome']
     try:
         answers = checkpoint.require_decisions(requirements or {})
     except ValueError:
@@ -173,9 +177,17 @@ def resume_engineering(recovery, run, role, goal, tools, snapshot, check, *, pro
             return record('role:' + phase, dict(skill=skill, context=context),
                           lambda: role.execute(phase, skill, context, capabilities))
 
+    def blocked_unchanged(attempt, before_tree):
+        # A recorded candidate check (check:0 is the initial RED) must replay,
+        # even if a later repair restored the original tree. Keep snapshot
+        # numbering compatible with runs journaled before blocked was handled.
+        return (f'check:{attempt + 1}' not in checkpoint.state['records']
+                and checkpoint.state['candidate']['tree'] == before_tree)
+
     context = goal | (dict(owner_decisions=answers) if answers else {})
     result = engineering_pass(DurableRole(), context, tools,
-        lambda: record('snapshot', {}, snapshot), lambda: record('check', {}, check), max_repairs=max_repairs)
+        lambda: record('snapshot', {}, snapshot), lambda: record('check', {}, check),
+        max_repairs=max_repairs, blocked_unchanged=blocked_unchanged)
     if result.get('head') is not None and any(result.get(k) != value for k, value in snapshot().items()):
         checkpoint.block('candidate_changed')
     checkpoint.transition(outcome=result, next_action=result['next_action'], stop_reason=result.get('stop_reason'))
