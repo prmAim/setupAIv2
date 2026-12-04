@@ -118,7 +118,7 @@ class PacketSelection(unittest.TestCase):
                     grant = dict(run=op.resume.RUN, authorized=True, packet=fingerprint(signed))
                     (self.root/'approval.json').write_text(json.dumps(grant))
                     if signed == active:
-                        self.assertEqual(op.granted_packet(self.root,op.resume.RUN), active)
+                        self.assertEqual(fingerprint(op.granted_packet(self.root,op.resume.RUN)), fingerprint(active))
                     else:
                         with self.assertRaises(op.PilotStop):
                             op.granted_packet(self.root,op.resume.RUN)
