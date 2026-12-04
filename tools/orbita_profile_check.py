@@ -34,15 +34,32 @@ if status == 0 and tick == 1:
 assert status == 1 and tick == 1
 """
 REPRODUCTION = (('.', ('python3', '-B', '-c', REPRO)),)
-# Run only the newly supplied regression methods against the real baseline watcher.
-ADDED_TEST_RED = (('.', ('python3', '-B', '-c', """import runpy, unittest
+
+
+# A child that exits successfully before the final assertion must not create a PASS.
+def checked_python(script):
+    wrapper = """import secrets, subprocess, sys, tempfile
+marker = 'orbita64-finished-' + secrets.token_hex(16)
+program = sys.argv[1] + '\\nprint(' + repr(marker) + ', flush=True)'
+with tempfile.TemporaryFile() as output:
+    child = subprocess.run([sys.executable, '-B', '-c', program], stdout=output)
+    output.seek(max(0, output.tell()-128))
+    if child.returncode or output.read().splitlines()[-1:] != [marker.encode()]:
+        raise SystemExit('orbita64: check did not finish')
+"""
+    return (('.', ('python3', '-B', '-c', wrapper, script)),)
+
+
+ADDED_TESTS = """import runpy, unittest
 suite = runpy.run_path('tests/test_verification_tools.py')['WatchCiTests']
 names = unittest.defaultTestLoader.getTestCaseNames(suite)
 names.remove('test_waits_for_both_and_only_announces_changes')
 result = unittest.TestSuite(suite(name) for name in names).run(unittest.TestResult())
-assert result.testsRun == len(names) and result.failures and not result.errors and not result.skipped
-""")),)
-CANDIDATE_REPRODUCTION = (('.', ('python3', '-B', '-c', REPRO + """
+assert names and result.testsRun == len(names) and not result.errors and not result.skipped
+assert not result.expectedFailures and not result.unexpectedSuccesses
+"""
+ADDED_TEST_RED = checked_python(ADDED_TESTS + 'assert result.failures')
+CANDIDATE_REPRODUCTION = checked_python(ADDED_TESTS + 'assert result.wasSuccessful()\n' + REPRO + """
 from unittest import TestCase
 test = TestCase()
 def scenario(rows, *, bad_sha=False, bad_event=False, duplicate=False):
@@ -68,7 +85,7 @@ with test.assertRaises(TimeoutError):
 for changed in ('bad_sha','bad_event','duplicate'):
     with test.assertRaises(ValueError):
         scenario([('success','success')], **{changed:True})
-""")),)
+""")
 
 CANDIDATE_STAGES = (('regression', REGRESSION), ('build', orbita_runner.COMMANDS[:-1]))
 
@@ -82,7 +99,7 @@ def regression_extension(original, proposed):
         reference = next(n for n in old.body if isinstance(n, ast.ClassDef) and n.name == 'WatchCiTests')
         candidate = next(n for n in new.body if isinstance(n, ast.ClassDef) and n.name == reference.name)
         names = {getattr(n, 'name', None) for n in reference.body}
-        added = candidate.body[len(reference.body):]
+        added = [n for n in candidate.body if isinstance(n, ast.FunctionDef) and n.name not in names]
         if not added:
             return False
         for method in added:
@@ -91,7 +108,7 @@ def regression_extension(original, proposed):
                     or ast.dump(method.args) != ast.dump(ast.parse('def test(self): pass').body[0].args)):
                 return False
             names.add(method.name)
-        del candidate.body[len(reference.body):]
+        candidate.body = [n for n in candidate.body if n not in added]
         extended = original.replace(fixture + b']', fixture + b', end("success")]')
         return ast.dump(new) in (ast.dump(old), ast.dump(ast.parse(extended)))
     except (StopIteration, SyntaxError, ValueError, RecursionError):
@@ -129,7 +146,7 @@ class OrbitaCheck:
             stages = (*CANDIDATE_STAGES, ('candidate_reproduction', CANDIDATE_REPRODUCTION),
                       ('added_test_red', ADDED_TEST_RED),
                       ('full', orbita_runner.COMMANDS[-1:]))
-        red_tree = tree_id(self.baseline | {PATHS[1]: files[PATHS[1]]}, self.modes) if alternative else None
+        red_tree = tree_id(self.profile.baseline_with_tests(self.baseline, files), self.modes) if alternative else None
         for index, (name, commands) in enumerate(stages):
             row = reports[name]
             checked_tree = self.profile.project_tree if alternative and name == 'full' else tree
@@ -200,7 +217,7 @@ def broker_checks(profile, baseline, modes, tree, edits, *, deadline):
         if report['status'] != 'passed':
             return evidence
         profile.check_run(report, CANDIDATE_REPRODUCTION, tree)
-        red_files = baseline | {PATHS[1]: files[PATHS[1]]}
+        red_files = profile.baseline_with_tests(baseline, files)
         report = orbita_runner.run(red_files, modes, profile.image, commands=ADDED_TEST_RED, deadline=deadline)
         evidence['added_test_red'] = report
         if report['status'] != 'passed':

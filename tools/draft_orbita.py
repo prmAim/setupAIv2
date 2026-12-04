@@ -44,6 +44,10 @@ class OrbitaProfile:
             raise ValueError('invalid Orbita content')
         return {p: texts[p].encode('utf-8') for p in PATHS}
 
+    @staticmethod
+    def baseline_with_tests(baseline, candidate):
+        return baseline | {PATHS[1]: candidate[PATHS[1]]}
+
     def check_run_identity(self, report, commands, tree, *, full=False):
         network = report['network']
         valid_network = (isinstance(network, str) and re.fullmatch('orbita-it-[a-f0-9]{32}', network)

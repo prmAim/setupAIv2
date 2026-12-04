@@ -209,7 +209,7 @@ def run_worker(root, state, run, packet, exchange):
                     or check['status'] != 'success' or check['tree'] != expected['tree'] or check['head'] != expected['head']
                     or 'candidate_reproduction' not in check['evidence']
                     or not PROFILE.publication_evidence(check['evidence'], expected['tree'], base,
-                        red_tree=tree_id(base | {PATHS[1]: candidate.files()[PATHS[1]]}, modes))):
+                        red_tree=tree_id(PROFILE.baseline_with_tests(base, candidate.files()), modes))):
                 raise PilotStop('criteria_evidence_unconfirmed')
         urls = [f'https://github.com/{PROFILE.repo}/blob/{sha}/{p}' for p in PATHS]
         return {criterion: dict(met=True, sha=sha, urls=urls, remainder='') for criterion in goal['criteria']}

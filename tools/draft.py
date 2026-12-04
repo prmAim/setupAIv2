@@ -108,7 +108,7 @@ class Draft:
                 from tools.orbita_profile_check import regression_extension
                 if not regression_extension(baseline[PATHS[1]], files[PATHS[1]]):
                     raise ValueError('regression suite changed')
-                prepared['red_tree'] = tree_id(baseline | {PATHS[1]: files[PATHS[1]]}, modes)
+                prepared['red_tree'] = tree_id(self.profile.baseline_with_tests(baseline, files), modes)
         else:
             prepared['data'] = files[self.profile.source]
         return replace(self, prepared=prepared)
