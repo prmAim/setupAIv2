@@ -17,9 +17,12 @@ STOPPED_PROFILE = '789392e1d7ee6f0510b69701248a614bca6dedc2146c29750566734ea57b1
 
 
 def recovery_packet(packet, run):
+    if 'new_window' in packet and (packet.get('issue_claimed') is not True or packet['new_window'] is not True):
+        raise PilotStop('orbita_scope_changed')
     if packet.get('issue_claimed') is False:
         return False
     template = packet | dict(setupai_commit=SOURCE_SHA, live_authorized=False)
+    template.pop('new_window', None)
     if run != RUN or fingerprint(template) != PACKET_DIGEST:
         raise PilotStop('orbita_scope_changed')
     return True
@@ -42,17 +45,42 @@ def check_journal(state, owner, run):
         raise PilotStop('claim_journal_changed')
 
 
-def bind_launch(recovery, run, binding, prior, reconcile):
+def bind_launch(recovery, run, binding, prior, reconcile, *, window, new_window):
     """Called under the host state lock, using the canonical predecessor mount paths."""
     key = 'operator-launch:' + run
     current = recovery.progress(key)
     if prior != OLD_LAUNCH or current not in (prior, binding):
         raise PilotStop('operator_launch_changed')
+    if current == binding or not new_window:
+        window.remaining()
     if current == prior:
         if fingerprint(recovery.progress('profile:' + run)) != STOPPED_PROFILE:
             raise PilotStop('recovery_source_changed')
         reconcile(prior)
-        recovery.progress(key, binding)
+        if not new_window:
+            recovery.progress(key, binding)
+            return
+        try:
+            window.remaining()
+        except PilotStop as exc:
+            if str(exc) != 'pilot_deadline_exceeded':
+                raise
+        else:
+            raise PilotStop('prior_window_active')
+        # Only this exact pre-implementation stop can roll over. Archive the
+        # expired interval together with the change of launch binding.
+        with closing(sqlite3.connect(recovery.path)) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            if db.execute('SELECT 1 FROM progress WHERE run IN (?,?)',
+                          (window.key + ':ci', 'previous-window:' + run)).fetchone():
+                raise PilotStop('window_history_changed')
+            if db.execute('UPDATE progress SET payload=? WHERE run=? AND payload=?',
+                          (canonical(binding), key, canonical(prior))).rowcount != 1:
+                raise PilotStop('operator_launch_changed')
+            if db.execute('UPDATE progress SET run=? WHERE run=?',
+                          ('previous-window:' + run, window.key)).rowcount != 1:
+                raise PilotStop('pilot_clock_unconfirmed')
+            db.execute('INSERT INTO progress VALUES (?,?)', (window.key, canonical(window.new_interval())))
 
 
 def resume_plan(recovery, run, packet, approval, window):
