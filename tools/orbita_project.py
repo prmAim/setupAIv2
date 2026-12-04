@@ -20,6 +20,15 @@ from tools.draft_orbita import OrbitaProfile, PATHS
 PILOT_CODEX_USE = 'tools.orbita_operator_model:PilotCodexChatModel'
 
 
+def pilot_codex_config():
+    """Pin the subscription model and its lowest supported effort for native subagents."""
+    return codex_model_config('gpt-6-luna') | dict(
+        use=PILOT_CODEX_USE,
+        reasoning=dict(thinking='required', on_disable_request='keep_enabled', dialect='none',
+                       effort=dict(values=['low'], default='low')),
+    )
+
+
 @dataclass(frozen=True)
 class UnavailableOrbitaProject:
     """An incomplete operator configuration that the controller can checkpoint."""
@@ -71,9 +80,10 @@ class OrbitaProject:
         if len(models) != 1:
             raise ValueError('one Codex model required')
         model = models[0]
-        approved = codex_model_config(model.model)
         if isinstance(self.check, OrbitaCheck) and model.use == PILOT_CODEX_USE:
-            approved['use'] = PILOT_CODEX_USE
+            approved = pilot_codex_config()
+        else:
+            approved = codex_model_config(model.model)
         if (model.model_dump(exclude_unset=True) != approved
                 or self.role.app_config.llm_call.retry_max_attempts != 1):
             raise ValueError('invalid Codex provider configuration')

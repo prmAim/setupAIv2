@@ -156,8 +156,7 @@ class Candidate:
 def run_worker(root, state, run, packet, exchange):
     from deerflow.config.app_config import AppConfig
     from tools.deerflow_engineering import NativeEngineeringRole
-    from tools.deerflow_platform import codex_model_config
-    from tools.orbita_project import assemble_orbita, PILOT_CODEX_USE
+    from tools.orbita_project import assemble_orbita, pilot_codex_config
     from setupaiv2_deerflow.auth import AuthStopped, inspect_auth
     if Path('/var/run/docker.sock').exists():
         raise PilotStop('worker_has_daemon_access')
@@ -187,7 +186,7 @@ def run_worker(root, state, run, packet, exchange):
     if parent['sha'] != PROFILE.revision or parent['tree']['sha'] != PROFILE.project_tree:
         raise PilotStop('baseline_tree_changed')
     candidate = Candidate(base, modes, recovery, run, parent['committer']['date'])
-    config = AppConfig.model_validate(dict(models=[codex_model_config('gpt-5.4') | dict(use=PILOT_CODEX_USE)], llm_call=dict(retry_max_attempts=1),
+    config = AppConfig.model_validate(dict(models=[pilot_codex_config()], llm_call=dict(retry_max_attempts=1),
         skills=dict(path='/bundle/skills', container_path='/bundle/skills'),
         sandbox=dict(use='deerflow.sandbox.local:LocalSandboxProvider')))
     role = NativeEngineeringRole(bundle, bundle / 'profiles/activation.json', config)
