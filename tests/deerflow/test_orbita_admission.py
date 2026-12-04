@@ -58,6 +58,7 @@ def pilot(root, *, merge=True, issue_number=1, alternative=False, recorded=None,
     modes = dict.fromkeys(base, '100644')
     profile = OrbitaProfile(cycle.revision, tree_id(base, modes))
     candidate = base | dict.fromkeys(PATHS, b'new')
+    criteria = ['addition']
     if alternative:
         candidate[PATHS[1]] = base[PATHS[1]] + b'    def test_rerun(self): assert watch() == 1\n'
     if recorded:
@@ -65,6 +66,10 @@ def pilot(root, *, merge=True, issue_number=1, alternative=False, recorded=None,
         base, candidate, modes = probe_inputs(recorded, alternative=True)
         cycle.revision = PROFILE.revision
         profile = PROFILE
+        from tools.cycle_recovery import fingerprint
+        from tools.orbita_operator import CRITERIA_DIGEST
+        criteria = json.loads((recorded / 'snapshot.json').read_bytes())['criteria']
+        assert fingerprint(criteria) == CRITERIA_DIGEST
     fixture.candidate = candidate
     from tools.deerflow_platform import codex_model_config
     from deerflow.config.app_config import AppConfig
@@ -118,7 +123,7 @@ def pilot(root, *, merge=True, issue_number=1, alternative=False, recorded=None,
                 reply = AIMessage(content='', tool_calls=[dict(name='write_candidate',
                     args=getattr(fixture, 'write_args', {}), id='edit')])
             else:
-                answer = {'plan': {'addition': ['regression']}} if phase == 'plan' else (
+                answer = {'plan': {c: ['regression'] for c in criteria}} if phase == 'plan' else (
                     dict(approved=True, head=fixture.snapshot()['head']) if phase.startswith('review') else dict(body=PR_BODY))
                 if phase == 'review-published':
                     assert all(path in text for path in PATHS)
@@ -135,7 +140,8 @@ def pilot(root, *, merge=True, issue_number=1, alternative=False, recorded=None,
                                  evidence=runner_receipts(profile, snapshot()['tree']))
     fixture.profile, fixture.snapshot = profile, snapshot
     remote.issue.update(repository=profile.repo, issue_number=issue_number, url=f'https://github.com/{profile.repo}/issues/{issue_number}')
-    goal = cycle.project.goal(None) | dict(repository=profile.repo, issue_number=issue_number)
+    goal = cycle.project.goal(None) | dict(repository=profile.repo, issue_number=issue_number, criteria=criteria)
+    remote.issue['criteria'] = criteria
     if issue_number == 64:
         cycle.policy['required_checks'] = ['checks', 'verify', 'scope / scope']
     cycle.profile = cycle.profile | dict(repo=profile.repo)
