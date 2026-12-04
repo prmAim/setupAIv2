@@ -429,3 +429,31 @@ def test_orbita_plan_request_uses_bundled_codex_contract(home, monkeypatch):
     assert payload['reasoning']['effort'] in {level['effort'] for level in model['supported_reasoning_levels']}
     assert payload['stream'] is True and payload['store'] is False
     assert {tool['name'] for tool in payload['tools']} == {'read_file', 'read_candidate'}
+
+def test_exact_review_uses_provider_grant_before_http(home, monkeypatch):
+    """A role-only grant cannot authorize the provider; denial cannot trigger a replay."""
+    from tools.cycle_recovery import Recovery
+    from tools.deerflow_engineering import NativeEngineeringRole
+    from tools.orbita_operator import worker_config
+    from tools.orbita_pilot_worker import PilotStop
+    from tools.orbita_pr_gate import review_exact_head
+
+    bundle = Path('/bundle')
+    run = 'a' * 32
+    ctx = dict(criteria=['fixture'], head='b' * 40)
+    requests = []
+
+    async def respond(client, request, **options):
+        requests.append(request.url.path)
+        raise AssertionError('transport reached without a model grant')
+
+    def load_role():
+        return NativeEngineeringRole(bundle, bundle / 'profiles/activation.json', worker_config(bundle))
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    monkeypatch.delenv('SETUPAIV2_OPERATOR_RUN', raising=False)
+    recovery = Recovery(home.parent / 'denied.sqlite')
+    for _ in range(2):
+        with pytest.raises(PilotStop, match='^orbita_model_permission_missing$'):
+            review_exact_head(ctx, recovery, run, lambda phase: True, load_role)
+    assert not requests

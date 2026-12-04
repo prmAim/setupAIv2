@@ -179,3 +179,8 @@ review_exact_head({'head': 'sha'}, Recovery(sys.argv[1]), 'run', lambda _: True,
             role.validate_phase.side_effect = None
             self.assertTrue(review()['approved'])
             role.execute.assert_called_once()
+
+    def test_refused_model_grant_is_distinct_and_never_reissued(self):
+        from tools.deerflow_engineering import ModelPermissionMissing
+        self.exercise_failure('role_execution', 'orbita_model_permission_missing',
+                              ModelPermissionMissing('private diagnostic'), 1)

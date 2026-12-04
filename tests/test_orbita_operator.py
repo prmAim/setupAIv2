@@ -74,3 +74,32 @@ class OperatorCommandTests(unittest.TestCase):
                 else:
                     reconcile_worker(['docker'],name,'own','image')
                     self.assertEqual(remove.call_args.args[0],['docker','rm',cid])
+
+    def test_worker_model_options_require_current_readonly_packet(self):
+        from tools.orbita_operator_launch import model_worker_args
+        from tools.cycle_recovery import fingerprint
+        from tools import orbita_operator as operator
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            for name in ('approval.json', 'snapshot.json', 'base.json', 'issue.md'):
+                (root / name).touch()
+            revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+            packet = dict(live_authorized=True, candidate_runtime_image='fixture-image', setupai_commit=revision)
+            run = 'a' * 32
+            def prepare():
+                return model_worker_args(root, run, packet, ['-m', 'fixture_review'])
+            with patch.object(operator, 'granted_packet', return_value=packet) as check:
+                with prepare() as (source, options):
+                    check.assert_called_once_with(root, run)
+                    self.assertTrue((source / 'tools/orbita_operator_model.py').is_file())
+                    self.assertIn(f'type=bind,source={root},target=/operator,readonly', options)
+                    self.assertIn('--env=SETUPAIV2_OPERATOR_RUN=' + run, options)
+                    self.assertIn('--env=SETUPAIV2_OPERATOR_PACKET=' + fingerprint(packet), options)
+                    self.assertEqual(options[-4:], ['fixture-image', '-B', '-m', 'fixture_review'])
+                packet['setupai_commit'] = '0' * 40
+                with self.assertRaisesRegex(PilotStop, 'operator_revision_changed'), prepare():
+                    self.fail('unexpected worker arguments')
+            with patch.object(operator, 'granted_packet', return_value={}):
+                with self.assertRaisesRegex(PilotStop, 'orbita_scope_changed'), prepare():
+                    self.fail('unexpected worker arguments')

@@ -20,7 +20,6 @@ class OwnerWindowTests(unittest.TestCase):
             for statuses, expected in [([75, 76, 0], 0), ([75, 124], 124), ([76, 0], 0), ([75, 75], 75)]:
                 with (patch.object(launcher.sys, 'platform', 'linux'),
                       patch.object(launcher, 'locked', return_value=nullcontext()),
-                      patch('tools.orbita_operator.require_current', return_value=True),
                       patch.object(launcher, 'launch_locked', side_effect=statuses) as once):
                     self.assertEqual(launcher.launch(args, packet), expected)
                     self.assertEqual(once.call_count, len(statuses))

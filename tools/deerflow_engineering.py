@@ -41,6 +41,10 @@ class CodexRequestDeadline(ValueError):
     """The native executor reported the provider's deadline with an unknown outcome."""
 
 
+class ModelPermissionMissing(ValueError):
+    """The pilot provider explicitly refused a model turn at its grant boundary."""
+
+
 class NativeEngineeringRole:
     def __init__(self, bundle, profile, app_config):
         self.bundle = bundle
@@ -126,6 +130,8 @@ class NativeEngineeringRole:
         # persist arbitrary executor text (it can include request details).
         if result.status == SubagentStatus.FAILED and result.error == 'codex_request_deadline; remote outcome unknown':
             raise CodexRequestDeadline('codex_request_deadline')
+        if result.status == SubagentStatus.FAILED and result.error == 'orbita_model_permission_missing':
+            raise ModelPermissionMissing('orbita_model_permission_missing')
         if result.status != SubagentStatus.COMPLETED or result.stop_reason:
             raise ValueError('engineering_phase_incomplete')
         return dict(role=role, skill=skill, skill_digest=activated['bundle_digest'],

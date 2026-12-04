@@ -7,6 +7,7 @@ on:
     paths:
       - 'infra/deerflow/**'
       - 'tests/deerflow/**'
+      - 'tests/orbita_grant_fixture.py'
       - 'tools/build_deerflow_codex.py'
       - 'tools/deerflow_platform.py'
       - 'tools/deerflow_skills.py'
@@ -82,6 +83,8 @@ jobs:
             --mount "type=bind,source=$PWD/tests/deerflow,target=/tests,readonly" \
             --entrypoint /app/backend/.venv/bin/python "$IMAGE" \
             -B -m pytest /tests -q -p no:cacheprovider
+      - name: Verify detached review model grant in an isolated worker
+        run: PYTHONPATH=. python3 tests/deerflow/orbita_review_grant_probe.py
       - name: Verify Linux worker deadline and Orbita runner cleanup
         run: python3 -m tools.verify_orbita_deadline
       - name: Verify removal of the expired IT engine and internal network
