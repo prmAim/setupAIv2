@@ -68,11 +68,13 @@ def it_engine(deadline, *, command=docker_command):
         command(deadline, 'network', 'rm', name, cleanup=True)
 
 
-def verify(bundle, *, capital_only=False, ordering_only=False, currency_only=False, deadline=None):
+def verify(bundle, *, capital_only=False, ordering_only=False, currency_only=False, backend_only=False, deadline=None):
     files = {k: base64.b64decode(v, validate=True) for k, v in bundle['files'].items()}
     commands = ORDERING_COMMANDS if ordering_only else CAPITAL_COMMANDS if capital_only else COMMANDS
     if currency_only:
         commands = CURRENCY_COMMANDS
+    if backend_only:
+        commands = COMMANDS[-1:]
     if not reviewed_it_run(tree_id(files, bundle['modes']), commands):
         raise ValueError('reviewed Orbita tree required')
     with tempfile.TemporaryDirectory() as tmp:
@@ -83,7 +85,9 @@ def verify(bundle, *, capital_only=False, ordering_only=False, currency_only=Fal
                 docker_command(deadline, 'exec', '-i', name, 'docker', 'load', stdin=stream)
             result = run(files, bundle['modes'], IT_RUNNER_IMAGE, it_network=name,
                          commands=commands, deadline=deadline)
-            return check_it_coverage(result, files) if commands == COMMANDS else result
+            if result['status'] == 'passed' and (commands == COMMANDS or backend_only):
+                return check_it_coverage(result, files)
+            return result
 
 
 if __name__ == '__main__':

@@ -27,7 +27,7 @@ def use_operator_command(tmp_path, cycle, fixture, remote, tested, git_request, 
     (root/'base.json').write_text(json.dumps(dict(modes=project.file_modes,
         files={p:base64.b64encode(v).decode() for p,v in project.baseline.items()})))
     (root/'issue.md').write_bytes(b'')
-    packet = dict(repository=profile.repo, issue_number=64, criteria=['addition'], owner=cycle.owner, repository_id=7001, issue_node_id='issue-64',
+    packet = dict(repository=profile.repo, issue_number=64, criteria=project.target['criteria'], owner=cycle.owner, repository_id=7001, issue_node_id='issue-64',
         skills_bundle=bundle_digest(Path('/bundle')), body_digest=fingerprint(''),
         main_ci={'10':'.github/workflows/ci.yml','11':'.github/workflows/java.yml'})
     monkeypatch.setattr(operator,'granted_packet',lambda *args:packet)

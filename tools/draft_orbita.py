@@ -44,6 +44,10 @@ class OrbitaProfile:
             raise ValueError('invalid Orbita content')
         return {p: texts[p].encode('utf-8') for p in PATHS}
 
+    @staticmethod
+    def baseline_with_tests(baseline, candidate):
+        return baseline | {PATHS[1]: candidate[PATHS[1]]}
+
     def check_run_identity(self, report, commands, tree, *, full=False):
         network = report['network']
         valid_network = (isinstance(network, str) and re.fullmatch('orbita-it-[a-f0-9]{32}', network)
@@ -61,13 +65,21 @@ class OrbitaProfile:
         for stage, (directory, argv) in zip(stages, commands):
             verify_stage(stage, directory, argv)
 
-    def publication_evidence(self, evidence, tree, files):
+    def publication_evidence(self, evidence, tree, files, *, red_tree=None):
         self.check_run(evidence['regression'], REGRESSION, tree)
         self.check_run(evidence['build'], COMMANDS[:-1], tree)
         if 'full' not in evidence:
             return False
         from tools.verify_orbita_postgres import check_it_coverage
-        self.check_run(evidence['full'], COMMANDS, tree, full=True)
+        if 'candidate_reproduction' in evidence:
+            from tools.orbita_profile_check import ADDED_TEST_RED, CANDIDATE_REPRODUCTION
+            if not isinstance(red_tree, str) or not re.fullmatch('[a-f0-9]{40}', red_tree):
+                raise ValueError('missing baseline regression tree')
+            self.check_run(evidence['candidate_reproduction'], CANDIDATE_REPRODUCTION, tree)
+            self.check_run(evidence['added_test_red'], ADDED_TEST_RED, red_tree)
+            self.check_run(evidence['full'], COMMANDS[-1:], self.project_tree, full=True)
+        else:
+            self.check_run(evidence['full'], COMMANDS, tree, full=True)
         if check_it_coverage(dict(evidence['full']), files)['status'] != 'passed':
             raise ValueError('missing Orbita integration tests')
         return True

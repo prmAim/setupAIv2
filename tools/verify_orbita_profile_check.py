@@ -10,7 +10,7 @@ import sys
 import time
 
 from tools.cycle_recovery import Recovery, fingerprint
-from tools.draft_orbita import OrbitaProfile
+from tools.draft_orbita import OrbitaProfile, PATHS
 from tools.orbita_pilot_worker import PilotWindow, RunnerDeadline, RUN_SECONDS
 from tools.orbita_profile_check import broker_checks
 from tools.orbita_runner import CI_WATCHER_TREE
@@ -21,9 +21,9 @@ PROFILE = OrbitaProfile('59d4190d342a4d72dd58bb6f491ca248ffdf3ff0', '050488877f6
 DATABASE = '/tmp/profile-check.sqlite'
 
 
-def confirm_publication(green, evidence, files):
+def confirm_publication(green, evidence, files, *, red_tree=None):
     if (evidence['tree'] != green['tree'] or fingerprint(evidence['runs']) != fingerprint(green['evidence'])
-            or not PROFILE.publication_evidence(evidence['runs'], evidence['tree'], files)):
+            or not PROFILE.publication_evidence(evidence['runs'], evidence['tree'], files, red_tree=red_tree)):
         raise ValueError('publisher evidence differs from checked candidate')
 
 
@@ -62,14 +62,15 @@ def load_bundle(path, expected):
     return files, obj['modes']
 
 
-def broker(base, candidate, modes):
+def broker(base, candidate, modes, *, record=None):
     # Docker subprocess output must never become a protocol message.
     with os.fdopen(os.dup(1), 'w', encoding='utf8') as replies:
         os.dup2(2, 1)
         original = None
         expires = time.clock_gettime(time.CLOCK_BOOTTIME) + RUN_SECONDS
+        selected = tree_id(candidate, modes)
         for tree, edits in [(PROFILE.project_tree, None),
-                            (CI_WATCHER_TREE, json.loads(PROFILE.pack(base, candidate, modes, CI_WATCHER_TREE)))]:
+                            (selected, json.loads(PROFILE.pack(base, candidate, modes, selected)))]:
             request = broker_request(sys.stdin.buffer, expires)
             deadline = RunnerDeadline(**request['deadline'])
             if (set(request) != {'tree', 'edits', 'deadline'} or request['tree'] != tree or request['edits'] != edits
@@ -78,6 +79,10 @@ def broker(base, candidate, modes):
             original = deadline
             expires = min(expires, deadline.expires)
             reports = broker_checks(PROFILE, base, modes, tree, edits, deadline=deadline)
+            if record is not None:
+                name, data = ('red.json', reports['reproduction']) if edits is None else ('green.json', reports)
+                with (record / name).open('x', encoding='utf-8') as stream:
+                    json.dump(data, stream)
             print(json.dumps(dict(binding=fingerprint(request), reports=reports)), file=replies, flush=True)
 
 
@@ -97,6 +102,7 @@ def worker(root, run, base, candidate, modes, *, replay=False):
         sandbox=dict(use='deerflow.sandbox.local:LocalSandboxProvider')))
     role = NativeEngineeringRole(role_root, role_root / 'profiles/activation.json', config)
     files = base
+    selected = tree_id(candidate, modes)
 
     def snapshot():
         tree = tree_id(files, modes)
@@ -108,7 +114,7 @@ def worker(root, run, base, candidate, modes, *, replay=False):
             deadline.timeout(1)
             if tree == PROFILE.project_tree and edits is None:
                 return {'reproduction': json.loads((root / 'red.json').read_bytes())}
-            if tree != CI_WATCHER_TREE or edits != json.loads(PROFILE.pack(base, candidate, modes, tree)):
+            if tree != selected or edits != json.loads(PROFILE.pack(base, candidate, modes, tree)):
                 raise ValueError('unexpected replay request')
             return json.loads((root / 'green.json').read_bytes())
         request = dict(tree=tree, edits=edits, deadline=asdict(deadline))
@@ -130,12 +136,12 @@ def worker(root, run, base, candidate, modes, *, replay=False):
         raise ValueError('missing baseline RED')
     files = candidate
     green = project.check(deadline=window.runner_deadline())
-    if green['status'] != 'success' or green['tree'] != CI_WATCHER_TREE:
+    if green['status'] != 'success' or green['tree'] != selected:
         raise ValueError('missing candidate GREEN')
     draft = project.draft.with_candidate(base, candidate, modes,
         dict(tree=green['tree'], checks=[green], pr_body='offline probe'))
     evidence = draft.prepared['evidence']
-    confirm_publication(green, evidence, candidate)
+    confirm_publication(green, evidence, candidate, red_tree=draft.prepared.get('red_tree'))
     return dict(status='passed', mode='receipt_replay' if replay else 'linux_broker',
                 deadline=asdict(window.runner_deadline()), base=red['tree'], tree=evidence['tree'],
                 files=len(candidate), red=red['evidence']['reproduction']['container'],
@@ -143,19 +149,34 @@ def worker(root, run, base, candidate, modes, *, replay=False):
                           for k, v in evidence['runs'].items()}, publisher_accepted=True, live=False)
 
 
+def probe_inputs(root, *, alternative):
+    base, modes = load_bundle(root / 'base.json', PROFILE.project_tree)
+    candidate, current_modes = load_bundle(root / 'candidate.json', CI_WATCHER_TREE)
+    if current_modes != modes:
+        raise ValueError('file modes changed')
+    if alternative:
+        source = candidate[PATHS[0]]
+        candidate[PATHS[0]] = source.replace(b'    completed = {}\n    while True:',
+            b'    while True:\n        completed = {}').replace(b'            completed.pop(workflow, None)\n', b'')
+        if tree_id(candidate, modes) == CI_WATCHER_TREE:
+            raise ValueError('alternative fixture unchanged')
+    return base, candidate, modes
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=('worker', 'broker', 'replay'))
     parser.add_argument('--input', type=Path, required=True)
     parser.add_argument('--run')
+    parser.add_argument('--alternative', action='store_true', help='exercise a per-poll result dictionary')
+    parser.add_argument('--record', type=Path, help='broker only: save receipts in an existing output directory')
     args = parser.parse_args()
-    base, modes = load_bundle(args.input / 'base.json', PROFILE.project_tree)
-    candidate, current_modes = load_bundle(args.input / 'candidate.json', CI_WATCHER_TREE)
-    if current_modes != modes:
-        raise ValueError('file modes changed')
+    base, candidate, modes = probe_inputs(args.input, alternative=args.alternative)
     if args.mode == 'broker':
-        broker(base, candidate, modes)
+        broker(base, candidate, modes, record=args.record)
     else:
+        if args.record:
+            parser.error('--record requires broker mode')
         result = worker(args.input, args.run, base, candidate, modes, replay=args.mode == 'replay')
         print(json.dumps(result), file=sys.stderr if args.mode == 'worker' else sys.stdout, flush=True)
 

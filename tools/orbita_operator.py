@@ -207,10 +207,17 @@ def run_worker(root, state, run, packet, exchange):
         progress = recovery.progress('profile:' + run)
         expected = progress['expected']
         commit = request('GET', source.repo + '/git/commits/' + sha)
-        if (commit['sha'] != sha or expected['tree'] != CI_WATCHER_TREE or commit['tree']['sha'] != expected['tree']
+        if (commit['sha'] != sha or commit['tree']['sha'] != expected['tree']
                 or expected['goal'] != fingerprint(goal) or fingerprint(body) != packet['body_digest']):
             raise PilotStop('criteria_evidence_unconfirmed')
-        # Only the separately reviewed #64 solution has evidence for all three criteria.
+        if expected['tree'] != CI_WATCHER_TREE:
+            check = progress['engineering']['checks'][-1]
+            if (candidate.snapshot() != {k: expected[k] for k in ('head', 'tree')}
+                    or check['status'] != 'success' or check['tree'] != expected['tree'] or check['head'] != expected['head']
+                    or 'candidate_reproduction' not in check['evidence']
+                    or not PROFILE.publication_evidence(check['evidence'], expected['tree'], base,
+                        red_tree=tree_id(PROFILE.baseline_with_tests(base, candidate.files()), modes))):
+                raise PilotStop('criteria_evidence_unconfirmed')
         urls = [f'https://github.com/{PROFILE.repo}/blob/{sha}/{p}' for p in PATHS]
         return {criterion: dict(met=True, sha=sha, urls=urls, remainder='') for criterion in goal['criteria']}
 

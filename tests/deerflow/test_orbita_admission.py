@@ -8,7 +8,7 @@ from test_profile_cycle import fixture_cycle, RUN, MERGE
 from tools.draft_orbita import OrbitaProfile, PATHS, REGRESSION
 from tools.orbita_project import assemble_orbita
 from tools.orbita_runner import COMMANDS
-from tools.orbita_profile_check import REPRODUCTION
+from tools.orbita_profile_check import ADDED_TEST_RED, CANDIDATE_REPRODUCTION, REPRODUCTION
 from tools.project_gate import tree_id
 
 
@@ -22,7 +22,7 @@ def offline_account(monkeypatch):
         yield
 
 
-def runner_receipts(profile, tree):
+def runner_receipts(profile, tree, *, red_tree=None):
     def receipt(commands):
         stages = []
         for directory, argv in commands:
@@ -37,10 +37,15 @@ def runner_receipts(profile, tree):
     full['stages'][-1]['test_reports'] = [
         dict(kind=kind, name='TEST-p.' + name + '.xml', tests=1, failures=0, errors=0, skipped=0)
         for kind, name in [('surefire-reports', 'Unit'), ('failsafe-reports', 'PilotIT')]]
-    return dict(regression=receipt(REGRESSION), build=receipt(COMMANDS[:-1]), full=full)
+    evidence = dict(regression=receipt(REGRESSION), build=receipt(COMMANDS[:-1]), full=full)
+    if red_tree:
+        evidence['candidate_reproduction'] = receipt(CANDIDATE_REPRODUCTION)
+        evidence['added_test_red'] = receipt(ADDED_TEST_RED) | dict(tree=red_tree)
+        full.update(tree=profile.project_tree, stages=full['stages'][-1:])
+    return evidence
 
 
-def pilot(root, *, merge=True, issue_number=1, **changes):
+def pilot(root, *, merge=True, issue_number=1, alternative=False, recorded=None, **changes):
     cycle, fixture, remote = fixture_cycle(root, merge=merge)
     from tools.orbita_pilot_worker import PilotWindow
     import os
@@ -48,9 +53,24 @@ def pilot(root, *, merge=True, issue_number=1, **changes):
     window.start()
     os.environ['SETUPAIV2_ORBITA_WORKER'] = window.worker
     base = dict.fromkeys(PATHS, b'old') | {'backend/src/test/java/p/PilotIT.java': b'class PilotIT {}'}
+    if alternative:
+        base[PATHS[1]] = b'class WatchCiTests(unittest.TestCase):\n    def test_old(self): pass\n'
     modes = dict.fromkeys(base, '100644')
     profile = OrbitaProfile(cycle.revision, tree_id(base, modes))
     candidate = base | dict.fromkeys(PATHS, b'new')
+    criteria = ['addition']
+    if alternative:
+        candidate[PATHS[1]] = base[PATHS[1]] + b'    def test_rerun(self): assert watch() == 1\n'
+    if recorded:
+        from tools.verify_orbita_profile_check import PROFILE, probe_inputs
+        base, candidate, modes = probe_inputs(recorded, alternative=True)
+        cycle.revision = PROFILE.revision
+        profile = PROFILE
+        from tools.cycle_recovery import fingerprint
+        from tools.orbita_operator import CRITERIA_DIGEST
+        criteria = json.loads((recorded / 'snapshot.json').read_bytes())['criteria']
+        assert fingerprint(criteria) == CRITERIA_DIGEST
+    fixture.candidate = candidate
     from tools.deerflow_platform import codex_model_config
     from deerflow.config.app_config import AppConfig
     config = fixture.role.app_config.model_dump()
@@ -103,7 +123,7 @@ def pilot(root, *, merge=True, issue_number=1, **changes):
                 reply = AIMessage(content='', tool_calls=[dict(name='write_candidate',
                     args=getattr(fixture, 'write_args', {}), id='edit')])
             else:
-                answer = {'plan': {'addition': ['regression']}} if phase == 'plan' else (
+                answer = {'plan': {c: ['regression'] for c in criteria}} if phase == 'plan' else (
                     dict(approved=True, head=fixture.snapshot()['head']) if phase.startswith('review') else dict(body=PR_BODY))
                 if phase == 'review-published':
                     assert all(path in text for path in PATHS)
@@ -120,7 +140,8 @@ def pilot(root, *, merge=True, issue_number=1, **changes):
                                  evidence=runner_receipts(profile, snapshot()['tree']))
     fixture.profile, fixture.snapshot = profile, snapshot
     remote.issue.update(repository=profile.repo, issue_number=issue_number, url=f'https://github.com/{profile.repo}/issues/{issue_number}')
-    goal = cycle.project.goal(None) | dict(repository=profile.repo, issue_number=issue_number)
+    goal = cycle.project.goal(None) | dict(repository=profile.repo, issue_number=issue_number, criteria=criteria)
+    remote.issue['criteria'] = criteria
     if issue_number == 64:
         cycle.policy['required_checks'] = ['checks', 'verify', 'scope / scope']
     cycle.profile = cycle.profile | dict(repo=profile.repo)
@@ -155,13 +176,18 @@ def pilot(root, *, merge=True, issue_number=1, **changes):
             assert 0 < deadline.timeout(3600) <= 3600
             if edits is None:
                 assert tree == profile.project_tree
+                if recorded:
+                    return {'reproduction': json.loads((recorded/'red.json').read_bytes())}
                 directory, argv = REPRODUCTION[0]
                 red = dict(status='failed', tree=tree, image=profile.image, container='1'*64,
                     tracked_inputs_unchanged=True, network='none', stages=[dict(directory=directory,
                     command=list(argv), exit=1, diagnostic='orbita64: stale success')])
                 return {'reproduction': red}
             assert edits == json.loads(profile.pack(base, candidate, modes, tree))
-            return runner_receipts(profile, tree)
+            if recorded:
+                return json.loads((recorded/'green.json').read_bytes())
+            red_tree = tree_id(base | {PATHS[1]: candidate[PATHS[1]]}, modes) if alternative else None
+            return runner_receipts(profile, tree, red_tree=red_tree)
         options.pop('check')
         options['check_broker'] = broker
     cycle.project = assemble_orbita(**(options | changes))
@@ -226,13 +252,18 @@ def test_orbita64_broker_without_deadline_is_rejected_before_claim(tmp_path):
 
 @pytest.mark.parametrize('merge,number,external,operator', [
     (False, 1, False, False), (True, 1, False, False), (True, 64, False, False),
-    (True, 64, True, False), (True, 64, False, True)])
+    (True, 64, True, False), (True, 64, False, True), (True, 64, False, 'alternative')])
 def test_single_issue_pilot(tmp_path, merge, number, external, operator, monkeypatch):
-    cycle, fixture, remote, task = pilot(tmp_path, merge=merge, issue_number=number,
+    from pathlib import Path
+    import os
+    alternative = operator == 'alternative'
+    packet = os.getenv('ORBITA_OFFLINE_RECEIPTS') if alternative else None
+    cycle, fixture, remote, task = pilot(tmp_path, merge=merge, issue_number=number, alternative=alternative,
+        recorded=Path(packet) if packet else None,
         permission=lambda phase, scope, claim: merge or phase not in ('merge', 'closeout'))
     project = cycle.project
     profile = project.draft.profile
-    candidate = project.baseline | dict.fromkeys(PATHS, b'new')
+    candidate = fixture.candidate
     tested = tree_id(candidate, project.file_modes)
     prepared = []
     def git_request(path, body=None):
@@ -243,6 +274,8 @@ def test_single_issue_pilot(tmp_path, merge, number, external, operator, monkeyp
         if path == 'git/commits/' + profile.revision:
             return dict(sha=profile.revision, tree=dict(sha=profile.project_tree), committer=dict(date='now'))
         if path == 'git/trees':
+            if alternative:
+                remote.head = fixture.snapshot()['head']
             assert body['base_tree'] == profile.project_tree
             assert [r['path'] for r in body['tree']] == list(PATHS)
             rebuilt = project.baseline | {r['path']: r['content'].encode() for r in body['tree']}
@@ -316,10 +349,15 @@ def test_single_issue_pilot(tmp_path, merge, number, external, operator, monkeyp
     if operator:
         from operator_fixture import use_operator_command
         use_operator_command(tmp_path, cycle, fixture, remote, tested, git_request, https, monkeypatch)
+        if alternative:
+            monkeypatch.setattr('tools.orbita_runner.CURRENCY_TREE', profile.project_tree)
+            monkeypatch.setattr('tools.orbita_operator.CI_WATCHER_TREE', '1' * 40)
+            fixture.write_args['watcher'] = candidate[PATHS[0]].decode()
+            fixture.write_args['verification_tests'] = candidate[PATHS[1]].decode()
 
     from tools.cycle_closeout_https import _request as dispatch
     with (patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model),
-          patch('tools.orbita_runner.CI_WATCHER_TREE', tested),
+          patch('tools.orbita_runner.CI_WATCHER_TREE', '1' * 40 if alternative else tested),
           patch.object(project.draft.publisher, '_request', side_effect=git_request),
           patch('tools.cycle_closeout_https._request', side_effect=dispatch if operator else https),
           patch('tools.orbita_pr_gate._request', side_effect=lambda token, *args: review_request(*args))):
@@ -353,7 +391,7 @@ def test_single_issue_pilot(tmp_path, merge, number, external, operator, monkeyp
         resumed = cycle.run(RUN, task=task)
         assert resumed['next_action'] == result['next_action']
         if operator:
-            assert cycle.recovery.progress('operator-edits:'+RUN) == dict.fromkeys(PATHS, 'new')
+            assert cycle.recovery.progress('operator-edits:'+RUN) == {p: candidate[p].decode() for p in PATHS}
         else:
             assert project.files() == candidate
         assert (fixture.seen, remote.effects) == before
