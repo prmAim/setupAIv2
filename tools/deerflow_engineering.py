@@ -37,6 +37,10 @@ ROLE_CONTRACTS = {
 }
 
 
+class CodexRequestDeadline(ValueError):
+    """The native executor reported the provider's deadline with an unknown outcome."""
+
+
 class NativeEngineeringRole:
     def __init__(self, bundle, profile, app_config):
         self.bundle = bundle
@@ -118,6 +122,10 @@ class NativeEngineeringRole:
         for dependency in activations[1:]:
             task += '\nController-activated process ' + dependency['name'] + ':\n' + dependency['content']
         result = executor.execute(task)
+        # DeerFlow v2.2 returns str(exception) in the failed result. Never
+        # persist arbitrary executor text (it can include request details).
+        if result.status == SubagentStatus.FAILED and result.error == 'codex_request_deadline; remote outcome unknown':
+            raise CodexRequestDeadline('codex_request_deadline')
         if result.status != SubagentStatus.COMPLETED or result.stop_reason:
             raise ValueError('engineering_phase_incomplete')
         return dict(role=role, skill=skill, skill_digest=activated['bundle_digest'],

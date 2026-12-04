@@ -7,6 +7,7 @@ import json
 from threading import RLock
 
 from tools.deerflow_skills import bundle_digest
+from tools.deerflow_engineering import CodexRequestDeadline
 from tools.cycle_recovery import canonical, fingerprint
 
 
@@ -57,8 +58,10 @@ class EngineeringCheckpoint:
         try:
             result = action()
             candidate = readback() if readback else None
-        except Exception:
+        except Exception as error:
             with self.lock:
+                if isinstance(error, CodexRequestDeadline):
+                    self.state['records'][operation]['failure_reason'] = 'codex_request_deadline'
                 self.state.update(next_action='stop', stop_reason='phase_unconfirmed')
                 self._save()
             raise
