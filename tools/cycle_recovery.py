@@ -128,7 +128,7 @@ class Recovery:
             return db.execute('SELECT 1 FROM effect WHERE operation=? AND binding=?',
                               (operation, binding)).fetchone() is not None
 
-    def reserve_effect(self, operation, binding):
+    def reserve_effect(self, operation, binding, *, initial=None):
         """Commit intent before I/O; an uncertain intent is never automatically retried."""
         with closing(sqlite3.connect(self.path)) as db, db:
             row = db.execute('SELECT binding FROM effect WHERE operation=?', (operation,)).fetchone()
@@ -136,7 +136,10 @@ class Recovery:
                 if row[0] != binding:
                     raise ValueError('effect binding changed')
                 return False
-            return bool(db.execute('INSERT OR IGNORE INTO effect VALUES (?,?)', (operation, binding)).rowcount)
+            reserved = db.execute('INSERT OR IGNORE INTO effect VALUES (?,?)', (operation, binding)).rowcount
+            if reserved and initial is not None:
+                db.execute('INSERT INTO progress VALUES (?,?)', (operation, canonical(initial)))
+            return bool(reserved)
 
     def next_task(self, run, repository, candidates, *, merged):
         """Local synthetic queue only. An empty selection is durable as well."""

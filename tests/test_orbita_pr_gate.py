@@ -74,7 +74,7 @@ class PublishedReviewRecoveryTests(unittest.TestCase):
         if stage == 'role_admission':
             role.validate_phase.side_effect = failure
         elif stage == 'role_response':
-            role.execute.return_value = dict(head='a' * 40, result='private diagnostic')
+            role.execute.return_value = dict(head='a' * 40, result=failure or 'private diagnostic')
         else:
             role.execute.side_effect = failure
         project = SimpleNamespace(draft=SimpleNamespace(profile=profile), baseline={'example': b'before'},
@@ -106,3 +106,35 @@ class PublishedReviewRecoveryTests(unittest.TestCase):
 
     def test_malformed_response_is_distinct_from_unknown_delivery(self):
         self.exercise_failure('role_response', 'published_review_response_invalid', None, 1)
+
+    def test_duplicate_keys_yield_safe_error_on_first_read(self):
+        self.exercise_failure('role_response', 'published_review_response_invalid',
+                              '{"approved":true,"approved":false}', 1)
+
+    def test_worker_exit_during_role_keeps_last_stage(self):
+        import os
+        from pathlib import Path
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock
+        from tools.cycle_recovery import Recovery
+        from tools.orbita_pr_gate import review_exact_head
+
+        child = """
+import os, sys
+from unittest.mock import Mock
+from tools.cycle_recovery import Recovery
+from tools.orbita_pr_gate import review_exact_head
+role = Mock()
+role.execute.side_effect = lambda *args: os._exit(19)
+review_exact_head({'head': 'sha'}, Recovery(sys.argv[1]), 'run', lambda _: None, lambda: role)
+"""
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'review.sqlite'
+            worker = subprocess.run([sys.executable, '-c', child, os.fspath(path)], timeout=20)
+            self.assertEqual(worker.returncode, 19)
+            recovery = Recovery(path)
+            self.assertEqual(recovery.progress('run:published-review')['stage'], 'role_execution')
+            with self.assertRaisesRegex(PilotStop, '^published_review_outcome_unknown$'):
+                review_exact_head({'head': 'sha'}, recovery, 'run', self.fail, self.fail)

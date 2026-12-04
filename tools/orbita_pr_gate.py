@@ -6,7 +6,7 @@ from tools.cycle_closeout_https import _request
 from tools.cycle_recovery import fingerprint
 from tools.deerflow_engineering import CodexRequestDeadline
 from tools.orbita_pilot_worker import PilotStop
-from tools.select_issue import unique_object
+from tools.select_issue import Diagnostic, unique_object
 
 CHECKS = ('checks', 'verify', 'scope / scope')
 QUERY = """query($number:Int!) {
@@ -150,6 +150,12 @@ def published_review(project, recovery, run, expected, goal, authorize):
     context = dict(expected, criteria=goal['criteria'], phase='review-published',
                    change={path: dict(before=project.baseline[path].decode(), after=text)
                            for path, text in candidate.items()})
+    return review_exact_head(context, recovery, run, authorize, lambda: project.role)
+
+
+def review_exact_head(context, recovery, run, authorize, load_role):
+    """Run the controller-authorized published role, including initialization, under one durable intent."""
+    head = context['head']
     key = run + ':published-review'
     binding = fingerprint(context)
     receipt = recovery.progress(key)
@@ -159,21 +165,22 @@ def published_review(project, recovery, run, expected, goal, authorize):
         raise PilotStop(receipt['reason'])
     if receipt is None:
         authorize('review')
-        if not recovery.reserve_effect(key, binding):
+        initial = dict(binding=binding, head=head, stage='role_admission', reason='published_review_admission_unconfirmed')
+        if not recovery.reserve_effect(key, binding, initial=initial):
             raise PilotStop('published_review_unconfirmed')
 
         def checkpoint(stage, reason):
-            recovery.progress(key, dict(binding=binding, head=expected['head'], stage=stage, reason=reason))
+            recovery.progress(key, dict(binding=binding, head=head, stage=stage, reason=reason))
 
-        checkpoint('role_admission', 'published_review_admission_unconfirmed')
         try:
-            project.role.validate_phase('review-published', [])
+            role = load_role()
+            role.validate_phase('review-published', [])
         except Exception:
             raise PilotStop('published_review_admission_unconfirmed') from None
 
         checkpoint('role_execution', 'published_review_outcome_unknown')
         try:
-            artifact = project.role.execute('review-published', 'code-review', context, [])
+            artifact = role.execute('review-published', 'code-review', context, [])
         except CodexRequestDeadline:
             checkpoint('role_execution', 'codex_request_deadline')
             raise PilotStop('codex_request_deadline') from None
@@ -183,15 +190,16 @@ def published_review(project, recovery, run, expected, goal, authorize):
         checkpoint('role_response', 'published_review_response_invalid')
         try:
             receipt = dict(binding=binding, head=artifact['head'],
-                           approved=approved_result(artifact['result'], expected['head']),
+                           approved=approved_result(artifact['result'], head),
                            role=artifact['role'], skill_digest=artifact['skill_digest'])
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, Diagnostic, RecursionError):
             raise PilotStop('published_review_response_invalid') from None
         recovery.progress(key, receipt)
     else:
-        project.role.validate_phase('review-published', [])
+        role = load_role()
+        role.validate_phase('review-published', [])
     if (receipt['binding'] != binding or receipt['approved'] is not True
-            or receipt['head'] != expected['head'] or receipt['role'] != 'review-published'):
+            or receipt['head'] != head or receipt['role'] != 'review-published'):
         raise PilotStop('published_review_not_approved')
     return receipt
 
