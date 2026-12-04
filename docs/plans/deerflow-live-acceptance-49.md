@@ -436,7 +436,7 @@ Orbita #64 требуют отдельного допуска.
 маркер, исходный checkpoint и отсутствие активного worker. Владельцу предъявляется
 точный пакет до включения допуска.
 
-Локальная команда Linux — `python3 -m tools.orbita_owner_window --root PACKET --state STATE`.
+Локальная команда Linux — `python3 -m tools.orbita_owner_window --root PACKET --state STATE --github-token-file FILE`.
 Она сверяет исходный SHA, два образа и отсутствие активного worker, пробует открыть
 окно на временной копии checkpoint и выводит отпечаток выключенного пакета.
 Текущий удалённый маркер отдельно проверяет штатный `orbita_operator preflight` от worker.

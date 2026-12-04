@@ -5,7 +5,7 @@ import sqlite3
 import subprocess
 
 from tools.cycle_recovery import canonical, fingerprint
-from tools.orbita_operator_recovery import RUN, _progress, check_journal
+from tools.orbita_operator_recovery import RUN, OLD_LAUNCH, _progress, check_journal
 from tools.orbita_pilot_worker import PilotStop, PilotWindow
 from tools.verify_orbita_owner_patch import TARGET, accepted_edits, check_history
 from tools.verify_orbita_profile_check import PROFILE, load_bundle
@@ -13,9 +13,10 @@ from tools.verify_orbita_profile_check import PROFILE, load_bundle
 STOPPED_PROFILE = '05ad8735096b5fe0309bcae94ba635019a96af2a7a2d2e403d2b70b5f2a79f3b'
 
 
-def preview(root, state):
+def preview(root, state, secret):
     """Host-side, closed-grant checks; remote marker readback uses operator preflight."""
     from tools.orbita_operator import checked_packet
+    from tools.orbita_operator_launch import predecessor_binding
     from tools.cycle_recovery import Recovery
     from tempfile import TemporaryDirectory
     packet = checked_packet(root, RUN, authorized=False)
@@ -34,6 +35,7 @@ def preview(root, state):
     if output(*docker,'ps','-q','--filter','name=^/setupai-orbita-worker-' + RUN + '$'):
         raise PilotStop('prior_worker_active')
     check_journal(state, packet['owner'], RUN)
+    prior = predecessor_binding(state.resolve(strict=True), secret.resolve(strict=True), RUN)
     with TemporaryDirectory() as tmp, closing(sqlite3.connect(
             (state / 'window.sqlite').resolve().as_uri() + '?mode=ro', uri=True)) as source:
         path = Path(tmp) / 'copy.sqlite'
@@ -41,7 +43,7 @@ def preview(root, state):
             source.backup(db)
         store = Recovery(path)
         probe = packet | dict(live_authorized=True)
-        bind_owner_window(store, probe, 'offline', lambda _: None, PilotWindow(store, RUN), root)
+        bind_owner_window(store, probe, 'offline', lambda _: None, PilotWindow(store, RUN), root, prior=prior)
     return dict(authorized=False, tree=TARGET, packet=fingerprint(packet), status='verified_only')
 
 
@@ -57,12 +59,14 @@ def interrupt_publication_response(send):
     return request
 
 
-def bind_owner_window(store, packet, binding, reconcile, window, root):
+def bind_owner_window(store, packet, binding, reconcile, window, root, *, prior):
     """Called under the same host launch lock as worker reconciliation."""
-    if (packet.get('live_authorized') is not True or packet.get('owner_tree') != TARGET
+    if (prior != OLD_LAUNCH or packet.get('live_authorized') is not True or packet.get('owner_tree') != TARGET
             or packet.get('max_repairs') != 0 or window.key != 'orbita-window:' + RUN):
         raise PilotStop('recovery_target_changed')
     receipt = dict(binding=binding, packet=fingerprint(packet))
+    if fingerprint((root / 'issue.md').read_bytes().decode('utf-8')) != packet['body_digest']:
+        raise PilotStop('orbita_identity_changed')
     with closing(sqlite3.connect(store.path)) as db, db:
         db.execute('BEGIN IMMEDIATE')
         key = 'operator-launch:' + RUN
@@ -125,5 +129,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=preview.__doc__)
     parser.add_argument('--root', required=True, type=Path)
     parser.add_argument('--state', required=True, type=Path)
+    parser.add_argument('--github-token-file', required=True, type=Path)
     args = parser.parse_args()
-    print(canonical(preview(args.root, args.state)))
+    print(canonical(preview(args.root, args.state, args.github_token_file)))

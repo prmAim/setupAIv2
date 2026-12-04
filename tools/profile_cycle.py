@@ -6,7 +6,7 @@ from pathlib import Path
 
 from tools.deerflow_skills import bundle_digest
 from tools.cycle_recovery import canonical, fingerprint, finish_cycle, review_ready, checks_ready
-from tools.orbita_pilot_worker import MAX_REPAIRS, PilotWindow, PilotStop
+from tools.orbita_pilot_worker import PilotWindow, PilotStop
 from tools.project_gate import tree_id
 from tools.select_issue import Diagnostic, select
 
@@ -269,7 +269,7 @@ class ProfileCycle:
                 engineering = resume_engineering(self.recovery, engineering_run, Role(), goal,
                     tools, snapshot, check, profile_revision=self.revision,
                     requirements=getattr(project, 'requirements', None), owner_patch=owner_patch,
-                    max_repairs=0 if owner_patch is not None else MAX_REPAIRS if pilot else 3)
+                    max_repairs=project.max_repairs if pilot else 3)
                 checkpoint = self.recovery.progress('engineering:' + engineering_run)
                 save(engineering=engineering, engineering_checkpoint=checkpoint,
                      counters={name: record['status'] for name, record in checkpoint['records'].items()})

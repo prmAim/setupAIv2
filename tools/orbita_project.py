@@ -70,6 +70,10 @@ class OrbitaProject:
         return self.permission(phase, self.approval, claim) is True
 
     @property
+    def max_repairs(self):
+        return MAX_REPAIRS if self.owner_patch is None else 0
+
+    @property
     def packet_issue(self):
         if self.target['issue_number'] == 64:
             return PacketIssue(self.target['issue_number'], self.identity['issue_node_id'], self.body_digest)
@@ -93,7 +97,7 @@ class OrbitaProject:
             **(dict(published_review="deerflow-exact-head-v1") if self.published_pr else {}),
             **(dict(runner_check='orbita64-broker-v1') if isinstance(self.check, OrbitaCheck) else {}),
             **(dict(owner_patch=fingerprint(self.owner_patch)) if self.owner_patch is not None else {}),
-            limits=[0 if self.owner_patch is not None else MAX_REPAIRS, RUN_SECONDS, CI_SECONDS],
+            limits=[self.max_repairs, RUN_SECONDS, CI_SECONDS],
             repo=profile.repo, base=profile.base, tree=profile.project_tree, image=profile.image,
             paths=PATHS, issue_snapshot=self.issue_snapshot, goal=self.target, identity=self.identity,
             workflows=self.ci.workflows if self.ci else None,

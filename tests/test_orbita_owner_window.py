@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from tools.cycle_recovery import fingerprint
-from tools.orbita_operator_recovery import recovery_packet, RUN
+from tools.orbita_operator_recovery import recovery_packet, RUN, OLD_LAUNCH
 from tools.orbita_pilot_worker import PilotStop
 from tools.verify_orbita_owner_patch import TARGET
 
@@ -17,7 +17,7 @@ class OwnerWindowTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             args = SimpleNamespace(root=Path(tmp), state=Path(tmp), run=RUN, github_token_file=Path('fixture'))
             packet = dict(owner_tree=TARGET)
-            for statuses, expected in [([75, 76, 0], 0), ([75, 124], 124), ([76], 76), ([75, 75], 75)]:
+            for statuses, expected in [([75, 76, 0], 0), ([75, 124], 124), ([76, 0], 0), ([75, 75], 75)]:
                 with (patch.object(launcher.sys, 'platform', 'linux'),
                       patch.object(launcher, 'locked', return_value=nullcontext()),
                       patch('tools.orbita_operator.require_current', return_value=True),
@@ -55,13 +55,19 @@ class OwnerWindowTests(unittest.TestCase):
             window.remaining.side_effect = [PilotStop('pilot_deadline_exceeded'), 3500, 3400, 3300]
             window.new_interval.return_value = {'start': 2}
             reconcile = Mock()
-            packet = dict(live_authorized=True, owner_tree=TARGET, max_repairs=0)
+            (Path(tmp) / 'issue.md').write_bytes(b'fixture')
+            packet = dict(live_authorized=True, owner_tree=TARGET, max_repairs=0, body_digest=fingerprint('fixture'))
             with (patch('tools.orbita_owner_window.check_history'),
                   patch('tools.orbita_owner_window.load_bundle', return_value=({}, {})),
                   patch('tools.orbita_owner_window.accepted_edits', return_value={'p': b'fixed'}),
                   patch('tools.orbita_owner_window.STOPPED_PROFILE', fingerprint(original))):
+                with self.assertRaisesRegex(PilotStop, 'recovery_target_changed'):
+                    bind_owner_window(store, packet, 'new', reconcile, window, Path(tmp), prior='relocated mount')
+                with self.assertRaisesRegex(PilotStop, 'orbita_identity_changed'):
+                    bind_owner_window(store, packet | dict(body_digest='stale'), 'new', reconcile,
+                                      window, Path(tmp), prior=OLD_LAUNCH)
                 for _ in range(2):
-                    bind_owner_window(store, packet, 'new', reconcile, window, Path(tmp))
+                    bind_owner_window(store, packet, 'new', reconcile, window, Path(tmp), prior=OLD_LAUNCH)
                     resume_owner_window(store, packet, 'approved', window)
             reconcile.assert_called_once_with('old')
             window.new_interval.assert_called_once()

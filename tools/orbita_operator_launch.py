@@ -31,6 +31,13 @@ def reconcile_worker(docker, name, binding, image):
     subprocess.run(docker + ['rm', found], check=True, timeout=30, stdout=subprocess.DEVNULL)
 
 
+def predecessor_binding(state, secret, run):
+    from tools.orbita_operator import checked_packet
+    old_root = state.parent / 'packet'
+    previous = checked_packet(old_root, run, authorized=False) | dict(live_authorized=True)
+    return fingerprint([run, previous, str(old_root), str(state), str(secret)])
+
+
 def launch(args, packet):
     root, state = args.root.resolve(strict=True), args.state.resolve(strict=True)
     if sys.platform != 'linux' or not state.is_dir() or args.github_token_file is None:
@@ -40,10 +47,9 @@ def launch(args, packet):
         if 'owner_tree' in packet:
             from tools.orbita_operator import require_current
             for interruption in (75, 76):
-                if status != interruption:
-                    break
-                require_current(root, args.run, packet)
-                status = launch_locked(args, packet, root, state)
+                if status == interruption:
+                    require_current(root, args.run, packet)
+                    status = launch_locked(args, packet, root, state)
         return status
 
 
@@ -83,17 +89,14 @@ def launch_locked(args, packet, root, state):
         binding = fingerprint([args.run, packet, str(root), str(state), str(secret)])
         recovery = Recovery(state/'window.sqlite')
         if packet.get('issue_claimed'):
-            from tools.orbita_operator import checked_packet
             from tools import orbita_operator_recovery as resume
-            old_root = state.parent / 'packet'
-            previous = checked_packet(old_root, args.run, authorized=False) | dict(live_authorized=True)
-            prior = fingerprint([args.run, previous, str(old_root), str(state), str(secret)])
+            prior = predecessor_binding(state, secret, args.run)
             resume.check_journal(state, packet['owner'], args.run)
             reconcile = lambda old: reconcile_worker(docker, name, old, image)
             window = PilotWindow(recovery, args.run)
             if 'owner_tree' in packet:
                 from tools.orbita_owner_window import bind_owner_window
-                bind_owner_window(recovery, packet, binding, reconcile, window, root)
+                bind_owner_window(recovery, packet, binding, reconcile, window, root, prior=prior)
             elif packet.get('implementation_budget') == 2:
                 resume.bind_second_budget(recovery, args.run, binding, prior, reconcile, window=window, packet=packet)
             else:
