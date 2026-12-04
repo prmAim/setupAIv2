@@ -81,9 +81,9 @@ def launch_locked(args, packet, root, state):
             previous = checked_packet(old_root, args.run, authorized=False) | dict(live_authorized=True)
             prior = fingerprint([args.run, previous, str(old_root), str(state), str(secret)])
             resume.check_journal(state, packet['owner'], args.run)
-            PilotWindow(recovery, args.run).remaining()
             resume.bind_launch(recovery, args.run, binding, prior,
-                               lambda old: reconcile_worker(docker, name, old, image))
+                               lambda old: reconcile_worker(docker, name, old, image),
+                               window=PilotWindow(recovery, args.run), new_window=packet.get('new_window') is True)
         elif recovery.initial_progress('operator-launch:'+args.run,binding) != binding:
             raise PilotStop('operator_launch_changed')
         digest = fingerprint(packet)

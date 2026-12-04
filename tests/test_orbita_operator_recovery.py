@@ -91,3 +91,50 @@ class PacketRecoveryTests(unittest.TestCase):
                         launch()
                     self.assertEqual(recovery.progress(key), new)
                 self.assertEqual([call.args[2] for call in reconcile.call_args_list], [prior,new,new])
+                packet['new_window'] = True
+                recovery.progress(key, prior)
+                reconcile.reset_mock()
+                with self.assertRaisesRegex(PilotStop,'prior_window_active'):
+                    launch()
+                reconcile.assert_not_called()
+                window.return_value.key = 'orbita-window:'+RUN
+                recovery.progress(window.return_value.key, {'start':0,'boot':'fixture'})
+                window.return_value.new_interval.return_value = {'start':4000,'boot':'fixture'}
+                window.return_value.remaining.side_effect = PilotStop('pilot_deadline_exceeded')
+                with self.assertRaises(ReachedWorkerCreate):
+                    launch()
+                self.assertEqual(recovery.progress(window.return_value.key)['start'],4000)
+
+    def test_separate_window_grant_reopens_once_and_keeps_ci_usage_on_restart(self):
+        from tools import orbita_operator_recovery as resume
+        from tools import orbita_pilot_worker as worker
+        from tools.cycle_recovery import Recovery
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as temp, patch.object(worker, '_clock_id', return_value='boot'), patch.object(worker, '_now') as now:
+            recovery = Recovery(Path(temp)/'db')
+            window = worker.PilotWindow(recovery, RUN)
+            now.return_value = 0
+            window.start()
+            old = recovery.progress(window.key)
+            now.return_value = 4000
+            recovery.progress('operator-launch:'+RUN, resume.OLD_LAUNCH)
+            profile = {'stop_reason':'phase_unconfirmed'}
+            recovery.progress('profile:'+RUN, profile)
+            with patch.object(resume, 'STOPPED_PROFILE', fingerprint(profile)):
+                def admit(grant):
+                    resume.bind_launch(recovery,RUN,'new-binding',resume.OLD_LAUNCH,lambda _: None,
+                                       window=window,new_window=grant)
+                with self.assertRaisesRegex(PilotStop,'pilot_deadline_exceeded'):
+                    admit(False)
+                admit(True)
+                self.assertEqual(window.remaining(),3600)
+                window.begin_ci('pr','head')
+                now.return_value += 60
+                admit(True)
+                self.assertEqual(window.remaining(),1740)
+                self.assertEqual(recovery.progress('previous-window:'+RUN),old)
+                now.return_value += 3600
+                with self.assertRaisesRegex(PilotStop,'pilot_deadline_exceeded'):
+                    admit(True)
