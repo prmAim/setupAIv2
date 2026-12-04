@@ -391,3 +391,41 @@ async def test_managed_model_cancellation_closes_real_loopback(home, monkeypatch
         await asyncio.gather(task, return_exceptions=True)
         server.close()
         await server.wait_closed()
+
+def test_orbita_plan_request_uses_bundled_codex_contract(home, monkeypatch):
+    """Run the real subagent and inspect its first HTTP request without a live grant."""
+    import subprocess
+    from deerflow.config.app_config import AppConfig
+    from tools.deerflow_engineering import NativeEngineeringRole
+    from tools.orbita_operator import Candidate
+    from tools.orbita_project import pilot_codex_config
+
+    bundle = Path('/bundle')
+    config = AppConfig.model_validate(dict(
+        models=[pilot_codex_config()], llm_call=dict(retry_max_attempts=1),
+        skills=dict(path='/bundle/skills', container_path='/bundle/skills'),
+        sandbox=dict(use='deerflow.sandbox.local:LocalSandboxProvider'),
+    ))
+    role = NativeEngineeringRole(bundle, bundle / 'profiles/activation.json', config)
+    monkeypatch.setattr('tools.orbita_operator_model.check_model_grant', lambda: None)
+    requests = []
+
+    async def respond(client, request, **options):
+        assert str(request.url) == 'https://chatgpt.com/backend-api/codex/responses'
+        requests.append(json.loads(request.content))
+        message = {'type': 'message', 'content': [{'type': 'output_text', 'text': '{"plan":{}}'}]}
+        return httpx.Response(200, request=request, headers={'content-type': 'text/event-stream'},
+                              text='data: ' + json.dumps(event([message])) + '\n\n')
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    role.execute('plan', 'tdd', dict(criteria=['fixture criterion'], head='a' * 40),
+                 Candidate({}, {}, None, 'offline', '').tools())
+    payload, = requests
+    assert payload['model'] == 'gpt-6-luna'
+    assert payload['reasoning']['effort'] == 'low'
+    catalog = subprocess.check_output(['/usr/local/bin/codex', 'debug', 'models', '--bundled'],
+                                      env={'HOME': str(home.parent), 'CODEX_HOME': str(home.parent)}, text=True)
+    model = next(entry for entry in json.loads(catalog)['models'] if entry['slug'] == payload['model'])
+    assert payload['reasoning']['effort'] in {level['effort'] for level in model['supported_reasoning_levels']}
+    assert payload['stream'] is True and payload['store'] is False
+    assert {tool['name'] for tool in payload['tools']} == {'read_file', 'read_candidate'}
