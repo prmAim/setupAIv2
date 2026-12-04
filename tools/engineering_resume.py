@@ -151,9 +151,12 @@ def resume_engineering(recovery, run, role, goal, tools, snapshot, check, *, pro
         raise
     if any(record['status'] != 'completed' for record in checkpoint.state['records'].values()):
         checkpoint.block('phase_unconfirmed')
-    if checkpoint.state['stop_reason'] == 'implementation_blocked':
-        if snapshot() != checkpoint.state['candidate']:
+    def verify_saved_candidate():
+        if 'candidate' in checkpoint.state and snapshot() != checkpoint.state['candidate']:
             checkpoint.block('candidate_changed')
+
+    if checkpoint.state['stop_reason'] == 'implementation_blocked':
+        verify_saved_candidate()
         return checkpoint.state['outcome']
     try:
         answers = checkpoint.require_decisions(requirements or {})
@@ -162,8 +165,7 @@ def resume_engineering(recovery, run, role, goal, tools, snapshot, check, *, pro
             return dict(next_action='wait_human', stop_reason='human_required',
                         questions=checkpoint.state['questions'])
         raise
-    if 'candidate' in checkpoint.state and snapshot() != checkpoint.state['candidate']:
-        checkpoint.block('candidate_changed')
+    verify_saved_candidate()
     counters = {}
 
     def record(kind, parameters, action):
@@ -178,11 +180,12 @@ def resume_engineering(recovery, run, role, goal, tools, snapshot, check, *, pro
                           lambda: role.execute(phase, skill, context, capabilities))
 
     def blocked_unchanged(attempt, before_tree):
-        # A recorded candidate check (check:0 is the initial RED) must replay,
-        # even if a later repair restored the original tree. Keep snapshot
-        # numbering compatible with runs journaled before blocked was handled.
-        return (f'check:{attempt + 1}' not in checkpoint.state['records']
-                and checkpoint.state['candidate']['tree'] == before_tree)
+        # Replay already executed repairs. For the last implementation use
+        # its own observed tree, including in journals predating this guard.
+        records = checkpoint.state['records']
+        if f'role:implement:{attempt + 1}' in records:
+            return False
+        return checkpoint.state['candidate']['tree'] == before_tree
 
     context = goal | (dict(owner_decisions=answers) if answers else {})
     result = engineering_pass(DurableRole(), context, tools,

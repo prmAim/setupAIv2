@@ -96,6 +96,39 @@ def test_blocked_replay_uses_historical_checks_after_tree_was_restored(tmp_path,
     assert implementations == checks == [original, changed, original]
 
 
+def test_legacy_check_on_unchanged_blocked_tree_cannot_start_fresh_repair(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from tools.deerflow_engineering import engineering_pass
+
+    class Crash(BaseException):
+        pass
+
+    class AfterHistoricalCheck(Recovery):
+        def progress(self, run, update=None):
+            saved = super().progress(run, update)
+            if (update or {}).get('records', {}).get('check:1', {}).get('status') == 'completed':
+                raise Crash()
+            return saved
+
+    fixture = arithmetic_fixture(tmp_path)
+    execute = Mock(side_effect=[dict(result='{"plan":{"addition":["regression"]}}'),
+                                dict(result='{"status":"blocked"}')])
+    monkeypatch.setattr(fixture.role, 'execute', execute)
+    candidate = dict(head='c' * 40, tree='a' * 40)
+    check = Mock(return_value=candidate | dict(status='failure', checks=['regression']))
+    args = ('run', fixture.role, dict(criteria=['addition']), fixture.tools, candidate.copy, check)
+    path = tmp_path / 'state.sqlite'
+
+    def legacy_pass(*args, **kwargs):
+        return engineering_pass(*args, **(kwargs | dict(blocked_unchanged=lambda *_: False)))
+
+    with patch('tools.deerflow_engineering.engineering_pass', legacy_pass), pytest.raises(Crash):
+        resume_engineering(AfterHistoricalCheck(path), *args, profile_revision='v1')
+    result = resume_engineering(Recovery(path), *args, profile_revision='v1')
+    assert result['stop_reason'] == 'implementation_blocked'
+    assert execute.call_count == check.call_count == 2
+
+
 def test_disabled_skill_revokes_completed_checkpoint_admission(tmp_path):
     from deerflow.skills.storage import get_or_new_user_skill_storage
     from tools.deerflow_skills import SkillAdmissionError
