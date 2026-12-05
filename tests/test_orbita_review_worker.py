@@ -57,6 +57,20 @@ class ScopedReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'review_owner_unconfirmed'):
                 review_user(root, state)
 
+    def test_owner_failure_precedes_private_reads(self):
+        from unittest.mock import Mock, patch
+        from tools.orbita_review_worker import container_args
+
+        packet = Mock()
+        packet.stat.side_effect = PermissionError()
+        with patch('os.geteuid', return_value=1201, create=True), patch('os.getegid', return_value=1202, create=True):
+            for readback in (False, True):
+                with self.assertRaisesRegex(ValueError, 'review_owner_unconfirmed'):
+                    with container_args(packet, None if readback else Mock(), Mock(), 'b'*40,
+                                        claim_state=Mock(), readback=readback):
+                        self.fail('unexpected launch')
+        packet.iterdir.assert_not_called()
+
     def test_host_builds_only_isolated_worker_and_requires_existing_claim(self):
         from unittest.mock import patch
         import subprocess
