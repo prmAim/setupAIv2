@@ -15,6 +15,7 @@ from tools.cycle_recovery import Recovery, fingerprint
 from tools.claim_issue import locked
 
 
+AUTH_VOLUME = 'setupai-orbita64-pilot-codex-auth'
 WORKER_LIMITS = ('--pull=never','--read-only','--cap-drop=ALL',
             '--security-opt=no-new-privileges','--pids-limit=128','--memory=1g','--tmpfs=/tmp:rw,nosuid,nodev,size=256m',
             '--env=CODEX_HOME=/run/codex','--env=DEER_FLOW_HOME=/tmp/deerflow',
@@ -110,7 +111,7 @@ def launch_locked(args, packet, root, state):
         docker = ['docker','--host','unix:///var/run/docker.sock','--config',str(source)]
         image = packet['candidate_runtime_image']
         # The Gateway has exclusive use of its own managed-login volume.
-        volume = 'setupai-orbita64-pilot-codex-auth'
+        volume = AUTH_VOLUME
         for command, expected in [(['image','inspect','--format','{{.Id}}',image], image),
                                   (['volume','inspect','--format','{{.Name}}',volume], volume)]:
             if subprocess.check_output(docker + command, text=True).strip() != expected:

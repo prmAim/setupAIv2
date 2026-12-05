@@ -135,3 +135,27 @@ def test_preflight_stops_before_intent(package, home, tmp_path, expiry_offset, p
     assert ledger.progress(spec['run']+':published-review') is None
     assert not ledger.effect_reserved(spec['run']+':published-review',spec['context_digest'])
     assert (home/'refresh.pending').exists() == pending
+
+def test_provider_error_text_is_sanitized(home, monkeypatch):
+    from langchain_core.messages import HumanMessage
+    from deerflow.models.openai_codex_provider import CodexChatModel
+    from setupaiv2_deerflow.codex import CodexStopped
+    from tools import orbita_review_provider as provider
+    import asyncio
+    from threading import Event
+    active = Event()
+    active.set()
+    now = int(time.time())
+    grant = dict(expires=now+3600)
+    write_auth(home, expires=now+7200)
+    monkeypatch.setattr(provider,'validated_grant',lambda path: grant)
+    async def failed_frame(*args,**kwargs):
+        raise RuntimeError('synthetic-provider-private-text')
+    monkeypatch.setattr(CodexChatModel,'_agenerate',failed_frame)
+    scope = provider._current_review.set((Path('/fixture'),fingerprint(grant),active))
+    try:
+        with pytest.raises(CodexStopped, match='^codex_request_stopped$') as error:
+            asyncio.run(provider.ReviewCodexChatModel()._agenerate([HumanMessage('fixture')]))
+        assert error.value.__suppress_context__
+    finally:
+        provider._current_review.reset(scope)

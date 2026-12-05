@@ -63,7 +63,11 @@ class ReviewCodexChatModel(ManagedCodexChatModel):
                 return await CodexChatModel._agenerate(model, *args, **kwargs)
         except TimeoutError:
             raise CodexStopped('codex_request_deadline; remote outcome unknown') from None
-        except httpx.HTTPError:
+        except CodexStopped:
+            raise
+        except httpx.HTTPStatusError as exc:
+            raise CodexStopped(f'codex_http_{exc.response.status_code}; no automatic replay') from None
+        except Exception:
             raise CodexStopped('codex_request_stopped') from None
 
     async def _astream_response(self, headers, payload):

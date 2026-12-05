@@ -11,6 +11,7 @@ import time
 from tools.cycle_recovery import fingerprint
 from tools.select_issue import Diagnostic, unique_object
 
+REVIEW_LEDGER_DIR = 'review-ledger-65-9d9a2a5'
 INPUT_DIGEST = 'ebe6eaff064bda41c268388150ca50779cd1229772809804157ce9de52401a2c'
 GRANT = Path('/review-grant/approval.json')
 
@@ -90,7 +91,7 @@ def container_args(root, grant_dir, state, revision, *, claim_state, readback=Fa
     if not readback and grant_dir is not None:
         directories.append(grant_dir)
     if (not re.fullmatch('[0-9a-f]{40}', revision)
-            or claim_state != run_dir/'state' or state != run_dir/'review-ledger-65-9d9a2a5'
+            or claim_state != run_dir/'state' or state != run_dir/REVIEW_LEDGER_DIR
             or readback != (grant_dir is None)
             or any(p != p.resolve(strict=True) or not p.is_dir() for p in directories)
             or any(a.is_relative_to(b) for i,a in enumerate(directories)
