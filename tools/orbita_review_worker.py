@@ -21,7 +21,7 @@ def read_object(path):
     return json.loads(path.read_bytes(), object_pairs_hook=unique_object)
 
 
-def read_grant(path, *, revision=None, now=None):
+def validated_grant(path, *, revision=None, now=None):
     try:
         grant = read_object(path)
         start, expires = grant['start'], grant['expires']
@@ -31,10 +31,14 @@ def read_grant(path, *, revision=None, now=None):
                 and start <= now < expires and grant['authorized'] is True
                 and grant == dict(authorized=True, packet=INPUT_DIGEST, action='review-published',
                                   start=start, expires=expires, worker_commit=revision)):
-            return fingerprint(grant)
+            return grant
     except (OSError, TypeError, KeyError, ValueError, Diagnostic, RecursionError):
         pass
     raise PermissionError('orbita_model_permission_missing')
+
+
+def read_grant(path, *, revision=None, now=None):
+    return fingerprint(validated_grant(path, revision=revision, now=now))
 
 
 CONTEXT_DIGEST = '390c9f6c905da7f4e73f6ac62b8b2f50615b73848188e2c2cc46120b00c2a129'
@@ -123,8 +127,15 @@ def run_review(root, grant_path, state, bundle):
     def load_role():
         from tools.orbita_review_provider import ScopedReviewRole
         return ScopedReviewRole(bundle, grant_path, grant_digest)
-    return review_exact_head(ctx, recovery, spec['run'],
-                             lambda phase: phase == 'review' and read_grant(grant_path) == grant_digest, load_role)
+    def authorize(phase):
+        from tools.orbita_review_provider import review_credential
+        grant = validated_grant(grant_path)
+        if phase != 'review' or fingerprint(grant) != grant_digest:
+            return False
+        review_credential(grant['expires'])
+        return True
+
+    return review_exact_head(ctx, recovery, spec['run'], authorize, load_role)
 
 
 class PayloadLedgerUnavailable(Exception):
