@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from test_managed_codex import home, event
+from test_managed_codex import home, event, write_auth
 from tools import orbita_review_worker as worker
 from tools.cycle_recovery import Recovery, fingerprint
 from tools.deerflow_skills import bundle_digest
@@ -42,6 +42,7 @@ def test_bound_review_worker(package, home, tmp_path, monkeypatch):
     state = tmp_path/'state'
     state.mkdir()
     grant = tmp_path/'fixture-grant.json'
+    write_auth(home, expires=time.time()+7200)
     start = int(time.time())
     active = dict(authorized=True, action='review-published', packet=worker.INPUT_DIGEST,
                   start=start, expires=start+3600, worker_commit=os.environ['SETUPAIV2_REVIEW_REVISION'])
@@ -86,14 +87,17 @@ def test_revocation_between_model_checks(package, home, tmp_path, monkeypatch):
     start=int(time.time())
     grant.write_text(json.dumps(dict(authorized=True,action='review-published',packet=worker.INPUT_DIGEST,
                                      start=start,expires=start+3600,worker_commit=os.environ['SETUPAIV2_REVIEW_REVISION'])))
-    original=codex.fresh_credential
-    refreshes=[]
-    async def revoke():
-        value=await original()
-        refreshes.append(1)
+    from tools import orbita_review_provider as provider
+    write_auth(home, expires=time.time()+7200)
+    def forbidden_refresh():
+        pytest.fail('detached review entered refresh path')
+    monkeypatch.setattr(codex,'fresh_credential',forbidden_refresh)
+    original=provider.ReviewCodexChatModel._prepare_request
+    def revoke(self,*args,**kwargs):
+        result=original(self,*args,**kwargs)
         grant.write_text('{}')
-        return value
-    monkeypatch.setattr(codex,'fresh_credential',revoke)
+        return result
+    monkeypatch.setattr(provider.ReviewCodexChatModel,'_prepare_request',revoke)
     requests=[]
     async def forbidden(*args,**kwargs):
         requests.append(1)
@@ -101,7 +105,7 @@ def test_revocation_between_model_checks(package, home, tmp_path, monkeypatch):
     monkeypatch.setattr(httpx.AsyncClient,'send',forbidden)
     with pytest.raises(PilotStop,match='^orbita_model_permission_missing$'):
         worker.run_review(package,grant,state,Path('/bundle'))
-    assert len(refreshes)==1 and requests==[]
+    assert requests==[]
     assert Recovery(state/'exact-review.sqlite').progress(spec['run']+':published-review')['reason']=='orbita_model_permission_missing'
 
 def test_unopenable_ledger_stops_before_loading_role(package, tmp_path, monkeypatch):
@@ -111,3 +115,47 @@ def test_unopenable_ledger_stops_before_loading_role(package, tmp_path, monkeypa
                                      start=now,expires=now+3600,worker_commit=os.environ['SETUPAIV2_REVIEW_REVISION'])))
     with pytest.raises(worker.PayloadLedgerUnavailable):
         worker.run_review(package,grant,tmp_path/'missing',Path('/bundle'))
+
+@pytest.mark.parametrize('expiry_offset, pending', [(0, False), (300, False), (1000, True)])
+def test_preflight_stops_before_intent(package, home, tmp_path, expiry_offset, pending):
+    start = int(time.time())
+    expires = start + 3600
+    write_auth(home, expires=expires+expiry_offset)
+    if pending:
+        (home/'refresh.pending').touch()
+    grant = tmp_path/'grant.json'
+    grant.write_text(json.dumps(dict(authorized=True, action='review-published', packet=worker.INPUT_DIGEST,
+                                    start=start, expires=expires, worker_commit=os.environ['SETUPAIV2_REVIEW_REVISION'])))
+    state = tmp_path/'state'
+    state.mkdir()
+    with pytest.raises(PilotStop, match='codex_(auth_window_too_short|refresh_requires_owner_recovery)'):
+        worker.run_review(package, grant, state, Path('/bundle'))
+    spec, _ = worker.load_input(package)
+    ledger = Recovery(state/'exact-review.sqlite')
+    assert ledger.progress(spec['run']+':published-review') is None
+    assert not ledger.effect_reserved(spec['run']+':published-review',spec['context_digest'])
+    assert (home/'refresh.pending').exists() == pending
+
+def test_provider_error_text_is_sanitized(home, monkeypatch):
+    from langchain_core.messages import HumanMessage
+    from deerflow.models.openai_codex_provider import CodexChatModel
+    from setupaiv2_deerflow.codex import CodexStopped
+    from tools import orbita_review_provider as provider
+    import asyncio
+    from threading import Event
+    active = Event()
+    active.set()
+    now = int(time.time())
+    grant = dict(expires=now+3600)
+    write_auth(home, expires=now+7200)
+    monkeypatch.setattr(provider,'validated_grant',lambda path: grant)
+    async def failed_frame(*args,**kwargs):
+        raise RuntimeError('synthetic-provider-private-text')
+    monkeypatch.setattr(CodexChatModel,'_agenerate',failed_frame)
+    scope = provider._current_review.set((Path('/fixture'),fingerprint(grant),active))
+    try:
+        with pytest.raises(CodexStopped, match='^codex_request_stopped$') as error:
+            asyncio.run(provider.ReviewCodexChatModel()._agenerate([HumanMessage('fixture')]))
+        assert error.value.__suppress_context__
+    finally:
+        provider._current_review.reset(scope)

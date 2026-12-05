@@ -11,6 +11,7 @@ import time
 from tools.cycle_recovery import fingerprint
 from tools.select_issue import Diagnostic, unique_object
 
+REVIEW_LEDGER_DIR = 'review-ledger-65-9d9a2a5'
 INPUT_DIGEST = 'ebe6eaff064bda41c268388150ca50779cd1229772809804157ce9de52401a2c'
 GRANT = Path('/review-grant/approval.json')
 
@@ -21,7 +22,7 @@ def read_object(path):
     return json.loads(path.read_bytes(), object_pairs_hook=unique_object)
 
 
-def read_grant(path, *, revision=None, now=None):
+def validated_grant(path, *, revision=None, now=None):
     try:
         grant = read_object(path)
         start, expires = grant['start'], grant['expires']
@@ -31,10 +32,14 @@ def read_grant(path, *, revision=None, now=None):
                 and start <= now < expires and grant['authorized'] is True
                 and grant == dict(authorized=True, packet=INPUT_DIGEST, action='review-published',
                                   start=start, expires=expires, worker_commit=revision)):
-            return fingerprint(grant)
+            return grant
     except (OSError, TypeError, KeyError, ValueError, Diagnostic, RecursionError):
         pass
     raise PermissionError('orbita_model_permission_missing')
+
+
+def read_grant(path, *, revision=None, now=None):
+    return fingerprint(validated_grant(path, revision=revision, now=now))
 
 
 CONTEXT_DIGEST = '390c9f6c905da7f4e73f6ac62b8b2f50615b73848188e2c2cc46120b00c2a129'
@@ -86,7 +91,7 @@ def container_args(root, grant_dir, state, revision, *, claim_state, readback=Fa
     if not readback and grant_dir is not None:
         directories.append(grant_dir)
     if (not re.fullmatch('[0-9a-f]{40}', revision)
-            or claim_state != run_dir/'state' or state != run_dir/'review-ledger-65-9d9a2a5'
+            or claim_state != run_dir/'state' or state != run_dir/REVIEW_LEDGER_DIR
             or readback != (grant_dir is None)
             or any(p != p.resolve(strict=True) or not p.is_dir() for p in directories)
             or any(a.is_relative_to(b) for i,a in enumerate(directories)
@@ -123,8 +128,15 @@ def run_review(root, grant_path, state, bundle):
     def load_role():
         from tools.orbita_review_provider import ScopedReviewRole
         return ScopedReviewRole(bundle, grant_path, grant_digest)
-    return review_exact_head(ctx, recovery, spec['run'],
-                             lambda phase: phase == 'review' and read_grant(grant_path) == grant_digest, load_role)
+    def authorize(phase):
+        from tools.orbita_review_provider import review_credential
+        grant = validated_grant(grant_path)
+        if phase != 'review' or fingerprint(grant) != grant_digest:
+            return False
+        review_credential(grant['expires'])
+        return True
+
+    return review_exact_head(ctx, recovery, spec['run'], authorize, load_role)
 
 
 class PayloadLedgerUnavailable(Exception):
