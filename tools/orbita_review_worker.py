@@ -61,12 +61,25 @@ def load_input(root):
     return spec, ctx
 
 
+def review_user(root, state):
+    """Run as the WSL operator who owns the private packet and review ledger."""
+    try:
+        uid, gid = os.geteuid(), os.getegid()
+        owners = root.stat().st_uid, state.stat().st_uid
+    except (AttributeError, OSError):
+        raise ValueError('review_owner_unconfirmed') from None
+    if uid <= 0 or gid <= 0 or owners != (uid, uid):
+        raise ValueError('review_owner_unconfirmed')
+    return f'{uid}:{gid}'
+
+
 @contextmanager
 def container_args(root, grant_dir, state, revision, *, claim_state, readback=False):
     """Arguments for docker run. Keep the pinned archive alive until the worker exits."""
     from tools.orbita_operator_launch import WORKER_PYTHON, WORKER_LIMITS, archived_worker_source, bind
     from tools.orbita_operator_recovery import check_journal
 
+    user = review_user(root, state)
     spec, _ = load_input(root)
     run_dir = Path.home()/'setupai-orbita64'/spec['run']
     directories = [root, state, claim_state]
@@ -86,7 +99,7 @@ def container_args(root, grant_dir, state, revision, *, claim_state, readback=Fa
     check_journal(claim_state,35400207,spec['run'])
     with archived_worker_source(revision) as source:
         grant_mount = [] if readback else ['--mount',bind(grant_dir,'/review-grant')]
-        yield ['--rm',*WORKER_LIMITS,'--network=none','--env=SETUPAIV2_REVIEW_REVISION='+revision,
+        yield ['--rm',*WORKER_LIMITS,'--user='+user,'--network=none','--env=SETUPAIV2_REVIEW_REVISION='+revision,
                '--mount',bind(source/'tools','/probe/tools'),'--mount',bind(source/'infra/deerflow/engineering-skills','/bundle'),
                '--mount',bind(root,'/review-input'),*grant_mount,'--mount',bind(state,'/state',not readback),
                '--entrypoint',WORKER_PYTHON,spec['runtime_image'],'-B','-m','tools.orbita_review_worker',*(['--readback'] if readback else [])]
