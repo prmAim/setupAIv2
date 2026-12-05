@@ -46,9 +46,13 @@ class ScopedReviewTests(unittest.TestCase):
 
         root, state = Mock(), Mock()
         root.stat.return_value = SimpleNamespace(st_uid=1201)
-        state.stat.return_value = SimpleNamespace(st_uid=1201)
+        state.stat.return_value = SimpleNamespace(st_uid=1201, st_mode=0o40700)
         with patch('os.geteuid', return_value=1201, create=True), patch('os.getegid', return_value=1202, create=True):
             self.assertEqual(review_user(root, state), '1201:1202')
+            state.stat.return_value.st_mode = 0o40755
+            with self.assertRaisesRegex(ValueError, 'review_ledger_not_private'):
+                review_user(root, state)
+            state.stat.return_value.st_mode = 0o40700
             state.stat.return_value.st_uid = 0
             with self.assertRaisesRegex(ValueError, 'review_owner_unconfirmed'):
                 review_user(root, state)

@@ -56,6 +56,8 @@ def _parse_review_verdict(raw, head):
             or type(result['approved']) is not bool or result['head'] != head
             or not isinstance(result['findings'], list) or result['approved'] and result['findings']):
         raise ValueError('invalid review verdict')
+    # Reject non-finite values before persisting findings for strict JSON readers.
+    json.dumps(result['findings'], allow_nan=False)
     return result
 
 

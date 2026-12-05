@@ -70,11 +70,14 @@ def review_user(root, state):
     """Run as the WSL operator who owns the private packet and review ledger."""
     try:
         uid, gid = os.geteuid(), os.getegid()
-        owners = root.stat().st_uid, state.stat().st_uid
+        state_info = state.stat()
+        owners = root.stat().st_uid, state_info.st_uid
     except (AttributeError, OSError):
         raise ValueError('review_owner_unconfirmed') from None
     if uid <= 0 or gid <= 0 or owners != (uid, uid):
         raise ValueError('review_owner_unconfirmed')
+    if state_info.st_mode & 0o077:
+        raise ValueError('review_ledger_not_private')
     return f'{uid}:{gid}'
 
 
