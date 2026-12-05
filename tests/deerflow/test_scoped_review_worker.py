@@ -85,11 +85,9 @@ def test_bound_review_worker(package, home, tmp_path, monkeypatch, approved, fin
     grant.unlink()
     result = worker.readback(package,state)
     assert result['status']=='recorded' and result['authorized'] is False
-    if approved:
-        assert result['receipt']==receipt
-    receipt = result['receipt']
-    assert receipt['approved'] is approved and receipt['head']==ctx['head'] and receipt['binding']==fingerprint(ctx)
-    assert receipt['findings']==findings
+    assert result['receipt']==dict(approved=approved, findings=findings, head=ctx['head'],
+                                   binding=fingerprint(ctx), role='review-published',
+                                   skill_digest=spec['skills_bundle'])
     assert len(calls)==1
 
 
