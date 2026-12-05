@@ -50,13 +50,17 @@ def review_required(pr):
         raise PilotStop('github_review_required')
 
 
-def review_verdict(raw, head):
+def _parse_review_verdict(raw, head):
     result = json.loads(raw, object_pairs_hook=unique_object)
     if (not isinstance(result, dict) or set(result) != {'approved', 'head', 'findings'}
             or type(result['approved']) is not bool or result['head'] != head
             or not isinstance(result['findings'], list) or result['approved'] and result['findings']):
         raise ValueError('invalid review verdict')
-    return result['approved']
+    return result
+
+
+def review_verdict(raw, head):
+    return _parse_review_verdict(raw, head)['approved']
 
 
 def approved_result(raw, head):
@@ -209,9 +213,8 @@ def review_exact_head(context, recovery, run, authorize, load_role):
             if (artifact['head'] != head or artifact['role'] != 'review-published'
                     or not re.fullmatch('[0-9a-f]{64}', artifact['skill_digest'])):
                 raise ValueError('invalid role artifact')
-            receipt = dict(binding=binding, head=head,
-                           approved=review_verdict(artifact['result'], head),
-                           role=artifact['role'], skill_digest=artifact['skill_digest'])
+            verdict = _parse_review_verdict(artifact['result'], head)
+            receipt = dict(binding=binding, role=artifact['role'], skill_digest=artifact['skill_digest'], **verdict)
         except (KeyError, TypeError, ValueError, Diagnostic, RecursionError):
             raise PilotStop('published_review_response_invalid') from None
         recovery.progress(key, receipt)

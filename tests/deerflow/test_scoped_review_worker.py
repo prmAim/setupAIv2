@@ -35,7 +35,12 @@ def package(tmp_path, monkeypatch):
     return root
 
 
-def test_bound_review_worker(package, home, tmp_path, monkeypatch):
+@pytest.mark.parametrize('approved, findings', [
+    (True, []),
+    (False, ['fixture: missing check', {'path': 'fixture.py', 'line': 12, 'detail': 'check the retry'}]),
+    (False, []),
+])
+def test_bound_review_worker(package, home, tmp_path, monkeypatch, approved, findings):
     from tools.orbita_review_provider import ScopedReviewRole, check_review_turn
     from setupaiv2_deerflow.codex import CodexStopped
     spec, ctx = worker.load_input(package)
@@ -50,7 +55,7 @@ def test_bound_review_worker(package, home, tmp_path, monkeypatch):
     async def respond(client, request, **kwargs):
         assert str(request.url) == 'https://chatgpt.com/backend-api/codex/responses'
         calls.append(request.url.path)
-        verdict = json.dumps(dict(approved=True, head=ctx['head'], findings=[]))
+        verdict = json.dumps(dict(approved=approved, head=ctx['head'], findings=findings))
         message = dict(type='message', content=[dict(type='output_text', text=verdict)])
         return httpx.Response(200, request=request, headers={'content-type':'text/event-stream'},
                               text='data: '+json.dumps(event([message]))+'\n\n')
@@ -69,12 +74,22 @@ def test_bound_review_worker(package, home, tmp_path, monkeypatch):
     with pytest.raises(CodexStopped):
         check_review_turn()
     assert not calls
-    receipt = invoke()
-    assert receipt['approved'] and receipt['head']==ctx['head'] and receipt['binding']==fingerprint(ctx)
-    grant.write_text(json.dumps(active | dict(start=start-1, expires=start+3599)))
-    assert invoke()==receipt
+    if approved:
+        receipt = invoke()
+        grant.write_text(json.dumps(active | dict(start=start-1, expires=start+3599)))
+        assert invoke()==receipt
+    else:
+        for _ in range(2):
+            with pytest.raises(PilotStop, match='^published_review_not_approved$'):
+                invoke()
     grant.unlink()
-    assert worker.readback(package,state)==dict(status='recorded', authorized=False, receipt=receipt)
+    result = worker.readback(package,state)
+    assert result['status']=='recorded' and result['authorized'] is False
+    if approved:
+        assert result['receipt']==receipt
+    receipt = result['receipt']
+    assert receipt['approved'] is approved and receipt['head']==ctx['head'] and receipt['binding']==fingerprint(ctx)
+    assert receipt['findings']==findings
     assert len(calls)==1
 
 
@@ -159,3 +174,11 @@ def test_provider_error_text_is_sanitized(home, monkeypatch):
         assert error.value.__suppress_context__
     finally:
         provider._current_review.reset(scope)
+
+
+def test_readback_preserves_legacy_missing_findings(package, tmp_path):
+    spec, ctx = worker.load_input(package)
+    old = dict(binding=fingerprint(ctx), head=ctx['head'], approved=False,
+               role='review-published', skill_digest=spec['skills_bundle'])
+    Recovery(tmp_path/'exact-review.sqlite').progress(spec['run']+':published-review', old)
+    assert worker.readback(package,tmp_path)==dict(status='recorded', authorized=False, receipt=old)
