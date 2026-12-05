@@ -112,6 +112,12 @@ class PublishedReviewRecoveryTests(unittest.TestCase):
         self.exercise_failure('role_response', 'published_review_response_invalid',
                               '{"approved":true,"approved":false}', 1)
 
+    def test_nonfinite_finding_stops_before_recording_a_verdict(self):
+        for value in ('1e400', 'NaN'):
+            with self.subTest(value=value):
+                raw = '{"approved":false,"head":"' + 'a' * 40 + '","findings":[{"value":' + value + '}]}'
+                self.exercise_failure('role_response', 'published_review_response_invalid', raw, 1)
+
     def test_worker_exit_during_role_keeps_last_stage(self):
         import os
         from pathlib import Path
