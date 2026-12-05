@@ -39,6 +39,24 @@ class ScopedReviewTests(unittest.TestCase):
                     ('review-published','code-review',ctx | dict(head='a'*40),[])]:
                 self.assertFalse(valid_invocation(role,skill,other,tools))
 
+    def test_review_user_matches_private_packet_and_ledger(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from tools.orbita_review_worker import review_user
+
+        root, state = Mock(), Mock()
+        root.stat.return_value = SimpleNamespace(st_uid=1201)
+        state.stat.return_value = SimpleNamespace(st_uid=1201)
+        with patch('os.geteuid', return_value=1201, create=True), patch('os.getegid', return_value=1202, create=True):
+            self.assertEqual(review_user(root, state), '1201:1202')
+            state.stat.return_value.st_uid = 0
+            with self.assertRaisesRegex(ValueError, 'review_owner_unconfirmed'):
+                review_user(root, state)
+        root.stat.return_value.st_uid = state.stat.return_value.st_uid = 0
+        with patch('os.geteuid', return_value=0, create=True), patch('os.getegid', return_value=0, create=True):
+            with self.assertRaisesRegex(ValueError, 'review_owner_unconfirmed'):
+                review_user(root, state)
+
     def test_host_builds_only_isolated_worker_and_requires_existing_claim(self):
         from unittest.mock import patch
         import subprocess
@@ -56,13 +74,15 @@ class ScopedReviewTests(unittest.TestCase):
             claims = prior/'claims'
             claims.mkdir()
             spec = dict(run=RUN,runtime_image='pinned-image')
-            with patch('tools.orbita_review_worker.load_input', return_value=(spec, {})):
+            with patch('tools.orbita_review_worker.load_input', return_value=(spec, {})), patch(
+                    'tools.orbita_review_worker.review_user', return_value='1201:1202'):
                 def command():
                     return container_args(root,grant,state,revision,claim_state=prior)
                 with self.assertRaisesRegex(PilotStop,'claim_journal_changed'), command():
                     self.fail('missing claim admitted')
                 (claims/f'64.{RUN}.35400207.{CLAIM_ID}').touch()
                 with command() as argv:
+                    self.assertIn('--user=1201:1202',argv)
                     self.assertIn('--network=none',argv)
                     self.assertIn(f'type=bind,source={root},target=/review-input,readonly',argv)
                     self.assertIn(f'type=bind,source={grant},target=/review-grant,readonly',argv)
@@ -71,6 +91,7 @@ class ScopedReviewTests(unittest.TestCase):
                     self.assertFalse(any('type=volume' in a or 'docker.sock' in a for a in argv))
 
                 with container_args(root,None,state,revision,claim_state=prior,readback=True) as argv:
+                    self.assertIn('--user=1201:1202',argv)
                     self.assertEqual(argv[-1],'--readback')
                     self.assertIn(f'type=bind,source={state},target=/state,readonly',argv)
                     self.assertFalse(any('/review-grant' in a for a in argv))
