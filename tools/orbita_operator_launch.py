@@ -15,6 +15,10 @@ from tools.cycle_recovery import Recovery, fingerprint
 from tools.claim_issue import locked
 
 
+WORKER_LIMITS = ('--pull=never','--read-only','--cap-drop=ALL',
+            '--security-opt=no-new-privileges','--pids-limit=128','--memory=1g','--tmpfs=/tmp:rw,nosuid,nodev,size=256m',
+            '--env=CODEX_HOME=/run/codex','--env=DEER_FLOW_HOME=/tmp/deerflow',
+            '--env=PYTHONPATH=/probe:/opt/setupaiv2-runtime')
 WORKER_PYTHON = '/app/backend/.venv/bin/python'
 
 
@@ -61,17 +65,10 @@ def bind(path, target, writable=False):
 
 
 @contextmanager
-def model_worker_args(root, run, packet, worker_args):
-    """The provider rechecks this operator-owned mount and both bindings on each turn."""
-    from tools.orbita_operator import require_current
-
-    if (set(p.name for p in root.iterdir()) != {'approval.json','snapshot.json','base.json','issue.md'}
-            or any(not p.is_file() or p.is_symlink() for p in root.iterdir())):
-        raise PilotStop('unexpected_operator_inputs')
-    require_current(root, run, packet)
+def archived_worker_source(expected_revision):
     repo = Path(__file__).resolve().parents[1]
     revision = subprocess.check_output(['git','-C',repo,'rev-parse','HEAD'], text=True).strip()
-    if revision != packet['setupai_commit']:
+    if revision != expected_revision:
         raise PilotStop('operator_revision_changed')
     archive = subprocess.check_output(['git','-C',repo,'archive',revision,'tools','infra/deerflow/engineering-skills'])
     with tempfile.TemporaryDirectory(prefix='orbita-pilot-') as temp:
@@ -80,6 +77,19 @@ def model_worker_args(root, run, packet, worker_args):
             if any(not (member.isfile() or member.isdir()) for member in tar.getmembers()):
                 raise PilotStop('unexpected_operator_source')
             tar.extractall(source, filter='data')
+        yield source
+
+
+@contextmanager
+def model_worker_args(root, run, packet, worker_args):
+    """The provider rechecks this operator-owned mount and both bindings on each turn."""
+    from tools.orbita_operator import require_current
+
+    if (set(p.name for p in root.iterdir()) != {'approval.json','snapshot.json','base.json','issue.md'}
+            or any(not p.is_file() or p.is_symlink() for p in root.iterdir())):
+        raise PilotStop('unexpected_operator_inputs')
+    require_current(root, run, packet)
+    with archived_worker_source(packet['setupai_commit']) as source:
         yield source, ['--mount', bind(source/'tools', '/probe/tools'),
                        '--mount', bind(source/'infra/deerflow/engineering-skills', '/bundle'),
                        '--mount', bind(root, '/operator'),
@@ -127,10 +137,7 @@ def launch_locked(args, packet, root, state):
         digest = fingerprint(packet)
         reconcile_worker(docker, name, binding, image)
         worker = ['create','-i','--name',name,'--label','setupai.orbita.pilot='+binding,
-            '--pull=never','--read-only','--cap-drop=ALL',
-            '--security-opt=no-new-privileges','--pids-limit=128','--memory=1g','--tmpfs=/tmp:rw,nosuid,nodev,size=256m',
-            '--env=CODEX_HOME=/run/codex','--env=DEER_FLOW_HOME=/tmp/deerflow',
-            '--env=PYTHONPATH=/probe:/opt/setupaiv2-runtime',
+            *WORKER_LIMITS,
             '--mount',bind(state,'/state',True),'--mount',bind(secret,'/run/secrets/orbita-github'),
             '--mount',f'type=volume,source={volume},target=/run/codex',*runtime]
         cid = subprocess.check_output(docker + worker, text=True).strip()
