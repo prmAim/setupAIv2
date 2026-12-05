@@ -39,10 +39,16 @@ def test_fixed_tls_route(package, home, tmp_path, monkeypatch, trusted):
             pass
 
         def do_POST(self):
-            self.rfile.read(int(self.headers['Content-Length']))
+            request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             requests.append((self.headers['Host'], self.path))
             verdict = json.dumps(dict(head=ctx['head'], approved=True, findings=[]))
             message = dict(type='message', content=[dict(type='output_text', text=verdict)])
+            if len(requests)==1:
+                message = dict(type='function_call', name='read_file', call_id='skill',
+                               arguments=json.dumps({'path':'/bundle/skills/custom/code-review/SKILL.md'}))
+            else:
+                assert any(item.get('call_id')=='skill' and item.get('type')=='function_call_output'
+                           for item in request['input'])
             self.send_response(200)
             self.send_header('Content-Type','text/event-stream')
             self.end_headers()
@@ -74,5 +80,5 @@ def test_fixed_tls_route(package, home, tmp_path, monkeypatch, trusted):
         finally:
             server.shutdown()
             thread.join(2)
-    assert destinations==[('chatgpt.com',443)]
-    assert requests==([('chatgpt.com','/backend-api/codex/responses')] if trusted else [])
+    assert destinations==[('chatgpt.com',443)] * (2 if trusted else 1)
+    assert requests==([('chatgpt.com','/backend-api/codex/responses')]*2 if trusted else [])

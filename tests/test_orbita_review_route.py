@@ -29,3 +29,35 @@ class ReviewRouteTests(unittest.TestCase):
                 self.assertEqual(client.recv(5), b'reply')
             self.assertEqual(dial.call_args.args[0], ('chatgpt.com', 443))
             self.assertEqual(dial.call_count, 1)
+
+    def test_routed_worker_uses_only_the_dedicated_readonly_auth_volume(self):
+        from contextlib import nullcontext
+        from pathlib import Path
+        from types import SimpleNamespace
+        from tools import orbita_review_route as route
+        worker = ['--network=none','--entrypoint','worker','image']
+        with patch.object(route, 'container_args', return_value=nullcontext(worker)), \
+             patch.object(route, 'validated_grant', return_value={'expires':2**31}), \
+             patch.object(route, 'provider_socket', return_value=nullcontext(Path.cwd())), \
+             patch.object(route.subprocess, 'check_output', side_effect=[route.AUTH_VOLUME,'a'*64]) as output, \
+             patch.object(route.subprocess, 'run', return_value=SimpleNamespace(returncode=0)) as run:
+            self.assertEqual(route.run_granted_review(Path.cwd(),Path.cwd(),'a'*40),0)
+        argv = output.call_args.args[0]
+        self.assertEqual(run.call_args.args[0][-3:], ['rm','-f','a'*64])
+        self.assertIn(f'type=volume,source={route.AUTH_VOLUME},target=/run/codex,readonly,volume-nocopy',argv)
+        self.assertIn(f'type=bind,source={Path.cwd()},target=/review-route,readonly',argv)
+        self.assertEqual(argv[-len(worker):],worker)
+
+    def test_deadline_removes_owned_container(self):
+        import subprocess
+        from contextlib import nullcontext
+        from pathlib import Path
+        from tools import orbita_review_route as route
+        with patch.object(route, 'container_args', return_value=nullcontext(['--rm','image'])), \
+             patch.object(route, 'validated_grant', return_value={'expires':2**31}), \
+             patch.object(route, 'provider_socket', return_value=nullcontext(Path.cwd())), \
+             patch.object(route.subprocess, 'check_output', side_effect=[route.AUTH_VOLUME,'a'*64]), \
+             patch.object(route.subprocess, 'run', side_effect=[subprocess.TimeoutExpired('start',1),None]) as run:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                route.run_granted_review(Path.cwd(),Path.cwd(),'a'*40)
+        self.assertEqual(run.call_args.args[0][-3:], ['rm','-f','a'*64])
