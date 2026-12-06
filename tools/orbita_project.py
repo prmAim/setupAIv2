@@ -21,11 +21,11 @@ PILOT_CODEX_USE = 'tools.orbita_operator_model:PilotCodexChatModel'
 
 
 def pilot_codex_config():
-    """Pin the subscription model and its lowest supported effort for native subagents."""
-    return codex_model_config('gpt-6-luna') | dict(
+    """Pin the subscription model and the requested reasoning effort for native subagents."""
+    return codex_model_config('gpt-6.2-astra') | dict(
         use=PILOT_CODEX_USE,
         reasoning=dict(thinking='required', on_disable_request='keep_enabled', dialect='none',
-                       effort=dict(values=['low'], default='low')),
+                       effort=dict(values=['medium'], default='medium')),
     )
 
 

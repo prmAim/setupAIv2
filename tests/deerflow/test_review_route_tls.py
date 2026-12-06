@@ -40,7 +40,7 @@ def test_fixed_tls_route(package, home, tmp_path, monkeypatch, trusted):
 
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            requests.append((self.headers['Host'], self.path))
+            requests.append((self.headers['Host'], self.path, request['model'], request['reasoning']['effort']))
             verdict = json.dumps(dict(head=ctx['head'], approved=True, findings=[]))
             message = dict(type='message', content=[dict(type='output_text', text=verdict)])
             if len(requests)==1:
@@ -81,4 +81,4 @@ def test_fixed_tls_route(package, home, tmp_path, monkeypatch, trusted):
             server.shutdown()
             thread.join(2)
     assert destinations==[('chatgpt.com',443)] * (2 if trusted else 1)
-    assert requests==([('chatgpt.com','/backend-api/codex/responses')]*2 if trusted else [])
+    assert requests==([('chatgpt.com','/backend-api/codex/responses','gpt-6.2-astra','medium')]*2 if trusted else [])

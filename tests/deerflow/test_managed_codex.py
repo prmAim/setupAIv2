@@ -421,8 +421,8 @@ def test_orbita_plan_request_uses_bundled_codex_contract(home, monkeypatch):
     role.execute('plan', 'tdd', dict(criteria=['fixture criterion'], head='a' * 40),
                  Candidate({}, {}, None, 'offline', '').tools())
     payload, = requests
-    assert payload['model'] == 'gpt-6-luna'
-    assert payload['reasoning']['effort'] == 'low'
+    assert payload['model'] == 'gpt-6.2-astra'
+    assert payload['reasoning']['effort'] == 'medium'
     catalog = subprocess.check_output(['/usr/local/bin/codex', 'debug', 'models', '--bundled'],
                                       env={'HOME': str(home.parent), 'CODEX_HOME': str(home.parent)}, text=True)
     model = next(entry for entry in json.loads(catalog)['models'] if entry['slug'] == payload['model'])
