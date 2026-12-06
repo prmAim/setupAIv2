@@ -18,3 +18,9 @@ def test_two_issues_and_another_profile_use_one_controller_without_manual_handof
     report = json.loads(process.stdout)
     assert report['completed'] == {'fixture/orbita': 2, 'fixture/fortune': 1}
     assert report['dispatches'] == 1
+    first, second, _ = report['reports']
+    assert first['task']['issue_number'] == 21
+    assert first['counts']['20']['effects']['close'] == 1
+    assert not first['counts']['21']['requests']
+    assert not second['task'] and second['counts']['21']['effects']['claim'] == 1
+    assert second['base'] == first['merge']

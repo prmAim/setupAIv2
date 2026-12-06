@@ -25,16 +25,29 @@ class QueueRemote:
         merged = [remote for remote in self.remotes.values() if remote.merged]
         return merged[-1].merge_sha if merged else 'a' * 40
 
+    def issue_row(self, number):
+        item = self.remotes[number]
+        path = f"repos/{item.issue['repository']}/issues/{number}"
+        row = item.github(['--method', 'GET', path])
+        if number == 21:
+            row['issue_dependencies_summary'] = dict(total_blocked_by=1,
+                blocked_by=int(self.remotes[20].issue['state'] == 'open'))
+        return row
+
     def github(self, args):
         path = args[-1]
         if args[0] == 'graphql' or re.fullmatch(r'repos/[^/]+/[^/]+', path):
             return next(iter(self.remotes.values())).github(args)
         if '/issues?' in path:
-            rows = [remote.github(args)[0] for remote in self.remotes.values()]
-            return [[row for group in rows for row in group]]
+            return [[self.issue_row(n) for n, item in self.remotes.items() if item.issue['state'] == 'open']]
         match = re.search(r'/issues/([1-9][0-9]*)', path)
         require(match is not None, 'unexpected fixture route')
-        return self.remotes[int(match[1])].github(args)
+        number = int(match[1])
+        if path.endswith(f'/issues/{number}'):
+            return self.issue_row(number)
+        if number == 21 and '/dependencies/blocked_by?' in path:
+            return [[self.issue_row(20)]]
+        return self.remotes[number].github(args)
 
     def post(self, repo, number, body):
         return self.remotes[number].post(repo, number, body)
@@ -118,7 +131,7 @@ def worker(root, repository, run, task=None):
     remotes = {number: persistent_remote(fixture, root / f'issue-{number}.sqlite', 'none', number=number,
         merge_sha=fingerprint([repository, number, 'merge'])[:40],
         head=fingerprint([repository, number, 'head'])[:40])
-        for number in range(1, 3 if repository == 'fixture/orbita' else 2)}
+        for number in ((20, 21) if repository == 'fixture/orbita' else (1,))}
     remote = QueueRemote(remotes)
     pin = root / f'base-{run}.json'
     if not pin.exists():
@@ -132,6 +145,12 @@ def worker(root, repository, run, task=None):
         (root / name).mkdir(exist_ok=True)
     cycle.claim_state, cycle.execution_state = root / 'claims', root / 'execution'
     cycle.github, cycle.post = remote.github, remote.post
+    if repository == 'fixture/orbita':
+        from tools.select_issue import ineligibility
+        reason = ineligibility(remote.github, repository, remote.issue_row(21),
+                               set(cycle.profile['trusted_user_ids']))
+        require(reason == ('issue_blocked' if task is None else None),
+                'dependent issue eligibility does not match the first closeout')
     project = cycle.project
     project.workspace = assembly / 'work'
     shutil.rmtree(project.workspace)

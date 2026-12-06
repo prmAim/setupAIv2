@@ -1,0 +1,97 @@
+{
+  "repository": "prmAim/orbita",
+  "snapshot_main": "7ef9a6d82f6c9be33dbe42a6dc0b113ef2e521b9",
+  "authorized": false,
+  "allow_partial_handoff": false,
+  "profiles": [
+    {
+      "issue": 20,
+      "writable_files": [
+        "backend/src/test/java/ru/orbita/copy/TradePolicyTest.java",
+        "backend/src/test/java/ru/orbita/copy/CopyLifecycleIT.java",
+        "backend/src/test/java/ru/orbita/copy/OrderEvidenceIT.java",
+        "backend/src/test/java/ru/orbita/copy/OrderEvidenceRestartIT.java",
+        "backend/src/test/java/ru/orbita/broker/BuyResourceRejectionTlsTest.java",
+        "backend/src/test/java/ru/orbita/broker/OrderSdkTlsTest.java",
+        "backend/src/test/java/ru/orbita/broker/OrderSdkEvidenceTest.java",
+        "backend/src/main/java/ru/orbita/copy/TradePolicy.java",
+        "backend/src/main/java/ru/orbita/copy/BuyResourceRules.java",
+        "backend/src/main/java/ru/orbita/copy/TradingService.java",
+        "backend/src/main/java/ru/orbita/broker/OrderSdkEvidence.java",
+        "backend/src/main/java/ru/orbita/broker/TInvestBrokerGateway.java"
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "sh",
+            "mvnw",
+            "--offline",
+            "--batch-mode",
+            "--no-transfer-progress",
+            "-Dmaven.repo.local=/tmp/.m2/repository",
+            "-Duser.home=/tmp",
+            "-Dtest=TradePolicyTest,BuyResourceRejectionTlsTest,OrderSdkTlsTest,OrderSdkEvidenceTest",
+            "-Dit.test=CopyLifecycleIT,OrderEvidenceIT,OrderEvidenceRestartIT",
+            "verify"
+          ]
+        },
+        {
+          "cwd": "backend",
+          "argv": [
+            "sh",
+            "mvnw",
+            "--offline",
+            "--batch-mode",
+            "--no-transfer-progress",
+            "-Dmaven.repo.local=/tmp/.m2/repository",
+            "-Duser.home=/tmp",
+            "spotless:check",
+            "verify"
+          ]
+        }
+      ]
+    },
+    {
+      "issue": 21,
+      "writable_files": [
+        "backend/src/test/java/ru/orbita/copy/CopyLifecycleIT.java",
+        "backend/src/test/java/ru/orbita/copy/CommitRecoveryIT.java",
+        "backend/src/test/java/ru/orbita/copy/CapitalTimingIT.java",
+        "backend/src/main/java/ru/orbita/control/ControlService.java",
+        "backend/src/main/java/ru/orbita/copy/TradingService.java",
+        "backend/src/main/java/ru/orbita/copy/OrderEvidenceJournal.java"
+      ],
+      "checks": [
+        {
+          "cwd": "backend",
+          "argv": [
+            "sh",
+            "mvnw",
+            "--offline",
+            "--batch-mode",
+            "--no-transfer-progress",
+            "-Dmaven.repo.local=/tmp/.m2/repository",
+            "-Duser.home=/tmp",
+            "-Dit.test=CopyLifecycleIT,CommitRecoveryIT,CapitalTimingIT",
+            "verify"
+          ]
+        },
+        {
+          "cwd": "backend",
+          "argv": [
+            "sh",
+            "mvnw",
+            "--offline",
+            "--batch-mode",
+            "--no-transfer-progress",
+            "-Dmaven.repo.local=/tmp/.m2/repository",
+            "-Duser.home=/tmp",
+            "spotless:check",
+            "verify"
+          ]
+        }
+      ]
+    }
+  ]
+}
