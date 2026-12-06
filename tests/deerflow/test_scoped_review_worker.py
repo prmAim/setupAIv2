@@ -35,18 +35,31 @@ def package(tmp_path, monkeypatch):
     return root
 
 
-def test_substituted_head_stops_before_grant_or_ledger(package, tmp_path):
+@pytest.mark.parametrize('old_packet', [False, True], ids=['substituted-head', 'previous-packet'])
+def test_stale_input_stops_before_grant_or_ledger(package, tmp_path, old_packet):
     import shutil
-    copy = tmp_path/'substituted'
-    shutil.copytree(package, copy)
-    path = copy/'context.json'
-    ctx = worker.read_object(path)
-    ctx['head'] = '9d9a2a5e463dadacea04c57231fa346629ce7533'
-    path.write_text(json.dumps(ctx))
+    previous = Path('/previous-review-input')
+    if old_packet and previous.is_dir():
+        root = previous
+    else:
+        root = tmp_path/'stale-input'
+        root.mkdir()
+        for source in package.iterdir():
+            shutil.copyfile(source, root/source.name)
+        ctx = worker.read_object(root/'context.json')
+        ctx['head'] = '9d9a2a5e463dadacea04c57231fa346629ce7533'
+        (root/'context.json').write_text(json.dumps(ctx))
+        if old_packet:
+            # In portable CI build an internally consistent prior packet.
+            spec = worker.read_object(root/'snapshot.json')
+            spec.update(head=ctx['head'], context_digest=fingerprint(ctx))
+            (root/'snapshot.json').write_text(json.dumps(spec))
+            (root/'approval.json').write_text(json.dumps(dict(
+                authorized=False, run=spec['run'], packet=fingerprint(spec))))
     state = tmp_path/'state'
     state.mkdir()
     with pytest.raises(ValueError, match='^review_package_changed$'):
-        worker.run_review(copy, tmp_path/'missing-grant', state, Path('/bundle'))
+        worker.run_review(root, tmp_path/'missing-grant', state, Path('/bundle'))
     assert not list(state.iterdir())
 
 
