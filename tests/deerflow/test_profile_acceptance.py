@@ -2,6 +2,9 @@
 import subprocess
 import sys
 import json
+from pathlib import Path
+from tools import verify_profile_queue
+from tools.cycle_recovery import fingerprint
 
 
 def test_profile_survives_process_death_after_claim_without_workspace(tmp_path):
@@ -19,6 +22,10 @@ def test_two_issues_and_another_profile_use_one_controller_without_manual_handof
     assert report['completed'] == {'fixture/orbita': 2, 'fixture/fortune': 1}
     assert report['dispatches'] == 1
     first, second, _ = report['reports']
+    packet = json.loads(Path(verify_profile_queue.__file__).with_name('verify_profile_queue_scopes.json').read_text())
+    scopes = {p['issue']: p for p in packet['profiles']}
+    assert first['constraints'] == ['offline', fingerprint(scopes[20])]
+    assert second['constraints'] == ['offline', fingerprint(scopes[21])]
     assert first['task']['issue_number'] == 21
     assert first['counts']['20']['effects']['close'] == 1
     assert not first['counts']['21']['requests']

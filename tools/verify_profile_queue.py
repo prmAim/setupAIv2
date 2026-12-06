@@ -29,10 +29,13 @@ class QueueRemote:
         item = self.remotes[number]
         path = f"repos/{item.issue['repository']}/issues/{number}"
         row = item.github(['--method', 'GET', path])
-        if number == 21:
-            row['issue_dependencies_summary'] = dict(total_blocked_by=1,
-                blocked_by=int(self.remotes[20].issue['state'] == 'open'))
+        blockers = self.blockers(number)
+        row['issue_dependencies_summary'] = dict(total_blocked_by=len(blockers),
+            blocked_by=sum(b['state'] == 'open' for b in blockers))
         return row
+
+    def blockers(self, number):
+        return [self.remotes[20].issue] if number == 21 else []
 
     def github(self, args):
         path = args[-1]
@@ -45,8 +48,8 @@ class QueueRemote:
         number = int(match[1])
         if path.endswith(f'/issues/{number}'):
             return self.issue_row(number)
-        if number == 21 and '/dependencies/blocked_by?' in path:
-            return [[self.issue_row(20)]]
+        if '/dependencies/blocked_by?' in path:
+            return [self.blockers(number)]
         return self.remotes[number].github(args)
 
     def post(self, repo, number, body):
@@ -145,18 +148,26 @@ def worker(root, repository, run, task=None):
         (root / name).mkdir(exist_ok=True)
     cycle.claim_state, cycle.execution_state = root / 'claims', root / 'execution'
     cycle.github, cycle.post = remote.github, remote.post
+    scopes = {}
     if repository == 'fixture/orbita':
+        packet = json.loads(Path(__file__).with_name('verify_profile_queue_scopes.json').read_text())
+        require(packet['authorized'] is False and packet['allow_partial_handoff'] is False,
+                'fixture requires a disabled queue packet')
+        scopes = {scope['issue']: fingerprint(scope) for scope in packet['profiles']}
+        require(set(scopes) == set(remotes), 'queue and scope packet differ')
+    if 21 in remotes and remotes[21].issue['state'] == 'open' and not remotes[21].comments:
         from tools.select_issue import ineligibility
         reason = ineligibility(remote.github, repository, remote.issue_row(21),
                                set(cycle.profile['trusted_user_ids']))
-        require(reason == ('issue_blocked' if task is None else None),
+        require(reason == ('issue_blocked' if remotes[20].issue['state'] == 'open' else None),
                 'dependent issue eligibility does not match the first closeout')
     project = cycle.project
     project.workspace = assembly / 'work'
     shutil.rmtree(project.workspace)
     project.draft = replace(project.draft, profile=fixture.profile, publisher=remote, journal=root / 'draft.sqlite')
     project.goal = lambda claim: dict(repository=repository, issue_number=claim['number'], revision='criteria-v1',
-        goal='Fix addition', criteria=['addition'], decisions=['approved seam'], constraints=['offline'])
+        goal='Fix addition', criteria=['addition'], decisions=['approved seam'],
+        constraints=['offline'] + ([scopes[claim['number']]] if scopes else []))
     project.review, project.remote = remote.review, remote
     project.issue_remote, project.receiver = remote, remote
     project.ci = MainCI(repository, {10: '.github/workflows/ci.yml'}, remote.ci)
@@ -172,6 +183,7 @@ def worker(root, repository, run, task=None):
     completed = sum(item.issue['state'] == 'closed' for item in remotes.values())
     print(json.dumps(dict(status='passed', next_action=result['next_action'],
         task=saved['completion'].get('task'), completed=completed, counts=counts,
+        constraints=saved['goal']['constraints'],
         core=core_fingerprint(), base=fixture.profile.revision, merge=saved['completion']['merge_commit'])))
 
 
