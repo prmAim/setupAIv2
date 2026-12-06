@@ -92,7 +92,7 @@ def review_verdict(raw, head):
 def approved_result(raw, head):
     try:
         return review_verdict(raw, head)
-    except (ValueError, TypeError, Diagnostic, RecursionError):
+    except (ValueError, TypeError, RecursionError):
         return False
 
 def check_rules(rules):
