@@ -11,9 +11,9 @@ import time
 from tools.cycle_recovery import fingerprint
 from tools.select_issue import Diagnostic, unique_object
 
-REVIEW_LEDGER_DIR = 'review-ledger-65-245bb54'
-INPUT_DIGEST = '46e198076d79cb2ebfff91f80c8fc035d476118d32a4f6cd2c4b89e31b469be9'
-CONTEXT_DIGEST = '8d024b7020881320dd6b7b1baaee99bec394e07f003f1ca0c6c2ee9fdd9d5198'
+REVIEW_LEDGER_DIR = 'review-ledger-65-c20cb72'
+INPUT_DIGEST = 'd2f5af05f73b49d7ce42a68c362c2d5d1d204ea209f77047c4de2921a6f28513'
+CONTEXT_DIGEST = 'df3d027c16a89f739a6ebd73feedfaa74da6b519a75dd4abd9c412a5d1c354f4'
 GRANT = Path('/review-grant/approval.json')
 
 
