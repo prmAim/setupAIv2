@@ -18,7 +18,7 @@ class ScopedReviewTests(unittest.TestCase):
                 path.write_text(json.dumps(value))
                 return read_grant(path, now=now, revision='b'*40)
             self.assertEqual(read(grant), fingerprint(grant))
-            previous_packet = '46e198076d79cb2ebfff91f80c8fc035d476118d32a4f6cd2c4b89e31b469be9'
+            previous_packet = 'd2f5af05f73b49d7ce42a68c362c2d5d1d204ea209f77047c4de2921a6f28513'
             for updates in [dict(authorized=1),dict(authorized=False),dict(packet=previous_packet),
                             dict(action='implement'),dict(expires=4601),dict(start=True),dict(worker_commit='a'*40)]:
                 with self.assertRaises(PermissionError):
@@ -86,7 +86,7 @@ class ScopedReviewTests(unittest.TestCase):
         with TemporaryDirectory() as temp, patch.object(Path, 'home', return_value=Path(temp).resolve()):
             root, grant = Path.home()/'input', Path.home()/'grant'
             run_dir = Path.home()/'setupai-orbita64'/RUN
-            prior, state = run_dir/'state', run_dir/'review-ledger-65-c20cb72'
+            prior, state = run_dir/'state', run_dir/'review-ledger-65-c20cb72-rerun'
             for path in (root,grant,state,prior):
                 path.mkdir(parents=True)
             (grant/'approval.json').write_text('{"authorized":false}')
@@ -114,7 +114,7 @@ class ScopedReviewTests(unittest.TestCase):
                     self.assertEqual(argv[-1],'--readback')
                     self.assertIn(f'type=bind,source={state},target=/state,readonly',argv)
                     self.assertFalse(any('/review-grant' in a for a in argv))
-                alternate = run_dir/'review-ledger-65-245bb54'
+                alternate = run_dir/'review-ledger-65-c20cb72'
                 alternate.mkdir()
                 for unsafe_state in (alternate, prior, claims, Path(temp).resolve()):
                     with self.assertRaisesRegex(ValueError,'invalid review mounts'):
