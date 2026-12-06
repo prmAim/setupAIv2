@@ -18,9 +18,8 @@ class ScopedReviewTests(unittest.TestCase):
                 path.write_text(json.dumps(value))
                 return read_grant(path, now=now, revision='b'*40)
             self.assertEqual(read(grant), fingerprint(grant))
-            with self.assertRaises(PermissionError):
-                read(grant | dict(packet='ebe6eaff064bda41c268388150ca50779cd1229772809804157ce9de52401a2c'))
-            for updates in [dict(authorized=1),dict(authorized=False),dict(packet='different'),
+            previous_packet = 'ebe6eaff064bda41c268388150ca50779cd1229772809804157ce9de52401a2c'
+            for updates in [dict(authorized=1),dict(authorized=False),dict(packet=previous_packet),
                             dict(action='implement'),dict(expires=4601),dict(start=True),dict(worker_commit='a'*40)]:
                 with self.assertRaises(PermissionError):
                     read(grant | updates)
