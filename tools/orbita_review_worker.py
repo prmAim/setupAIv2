@@ -11,8 +11,9 @@ import time
 from tools.cycle_recovery import fingerprint
 from tools.select_issue import Diagnostic, unique_object
 
-REVIEW_LEDGER_DIR = 'review-ledger-65-9d9a2a5'
-INPUT_DIGEST = 'ebe6eaff064bda41c268388150ca50779cd1229772809804157ce9de52401a2c'
+REVIEW_LEDGER_DIR = 'review-ledger-65-245bb54'
+INPUT_DIGEST = '46e198076d79cb2ebfff91f80c8fc035d476118d32a4f6cd2c4b89e31b469be9'
+CONTEXT_DIGEST = '8d024b7020881320dd6b7b1baaee99bec394e07f003f1ca0c6c2ee9fdd9d5198'
 GRANT = Path('/review-grant/approval.json')
 
 
@@ -40,9 +41,6 @@ def validated_grant(path, *, revision=None, now=None):
 
 def read_grant(path, *, revision=None, now=None):
     return fingerprint(validated_grant(path, revision=revision, now=now))
-
-
-CONTEXT_DIGEST = '390c9f6c905da7f4e73f6ac62b8b2f50615b73848188e2c2cc46120b00c2a129'
 
 
 def valid_invocation(role, skill, context, tools):

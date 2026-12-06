@@ -22,7 +22,7 @@ def package(tmp_path, monkeypatch):
     if not root.exists():
         root = tmp_path/'review-input'
         root.mkdir()
-        ctx = dict(repository='prmAim/orbita', pr=65, head='9d9a2a5e463dadacea04c57231fa346629ce7533',
+        ctx = dict(repository='prmAim/orbita', pr=65, head='245bb54b27dd14002ea1e9c1015f10bab236cfd9',
                    phase='review-published', criteria=['synthetic review'])
         history, runner = {'claim_id':7402891614}, {'fixture':True}
         spec = dict(run='a'*32, context_digest=fingerprint(ctx), history_digest=fingerprint(history),
@@ -33,6 +33,34 @@ def package(tmp_path, monkeypatch):
                             ('approval',dict(authorized=False, packet=fingerprint(spec),run=spec['run']))]:
             (root/(name+'.json')).write_text(json.dumps(value))
     return root
+
+
+@pytest.mark.parametrize('old_packet', [False, True], ids=['substituted-head', 'previous-packet'])
+def test_stale_input_stops_before_grant_or_ledger(package, tmp_path, old_packet):
+    import shutil
+    previous = Path('/previous-review-input')
+    if old_packet and previous.is_dir():
+        root = previous
+    else:
+        root = tmp_path/'stale-input'
+        root.mkdir()
+        for source in package.iterdir():
+            shutil.copyfile(source, root/source.name)
+        ctx = worker.read_object(root/'context.json')
+        ctx['head'] = '9d9a2a5e463dadacea04c57231fa346629ce7533'
+        (root/'context.json').write_text(json.dumps(ctx))
+        if old_packet:
+            # In portable CI build an internally consistent prior packet.
+            spec = worker.read_object(root/'snapshot.json')
+            spec.update(head=ctx['head'], context_digest=fingerprint(ctx))
+            (root/'snapshot.json').write_text(json.dumps(spec))
+            (root/'approval.json').write_text(json.dumps(dict(
+                authorized=False, run=spec['run'], packet=fingerprint(spec))))
+    state = tmp_path/'state'
+    state.mkdir()
+    with pytest.raises(ValueError, match='^review_package_changed$'):
+        worker.run_review(root, tmp_path/'missing-grant', state, Path('/bundle'))
+    assert not list(state.iterdir())
 
 
 @pytest.mark.parametrize('approved, findings', [
