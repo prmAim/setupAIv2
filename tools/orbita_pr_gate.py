@@ -50,14 +50,38 @@ def review_required(pr):
         raise PilotStop('github_review_required')
 
 
+class InvalidReviewVerdict(ValueError):
+    """Only fixed diagnostic codes may leave this boundary."""
+
+
 def _parse_review_verdict(raw, head):
-    result = json.loads(raw, object_pairs_hook=unique_object)
-    if (not isinstance(result, dict) or set(result) != {'approved', 'head', 'findings'}
-            or type(result['approved']) is not bool or result['head'] != head
-            or not isinstance(result['findings'], list) or result['approved'] and result['findings']):
-        raise ValueError('invalid review verdict')
-    # Reject non-finite values before persisting findings for strict JSON readers.
-    json.dumps(result['findings'], allow_nan=False)
+    if not isinstance(raw, str):
+        raise InvalidReviewVerdict('review_result_not_text')
+    text = raw.strip()
+    if not text or text == 'No response generated':
+        raise InvalidReviewVerdict('review_result_empty')
+    if text.startswith("```"):
+        raise InvalidReviewVerdict('review_json_fenced')
+    try:
+        result = json.loads(text, object_pairs_hook=unique_object)
+    except Diagnostic:
+        raise InvalidReviewVerdict('review_json_duplicate_key') from None
+    except (ValueError, RecursionError):
+        raise InvalidReviewVerdict('review_json_invalid') from None
+    if not isinstance(result, dict) or set(result) != {'approved', 'head', 'findings'}:
+        raise InvalidReviewVerdict('review_verdict_keys_invalid')
+    if result['head'] != head:
+        raise InvalidReviewVerdict('review_verdict_head_mismatch')
+    if type(result['approved']) is not bool:
+        raise InvalidReviewVerdict('review_verdict_approved_type')
+    if not isinstance(result['findings'], list):
+        raise InvalidReviewVerdict('review_verdict_findings_type')
+    if result['approved'] and result['findings']:
+        raise InvalidReviewVerdict('review_verdict_conflicting_approval')
+    try:
+        json.dumps(result['findings'], allow_nan=False)
+    except ValueError:
+        raise InvalidReviewVerdict('review_json_nonfinite') from None
     return result
 
 
@@ -68,7 +92,7 @@ def review_verdict(raw, head):
 def approved_result(raw, head):
     try:
         return review_verdict(raw, head)
-    except (ValueError, TypeError, Diagnostic, RecursionError):
+    except (ValueError, TypeError, RecursionError):
         return False
 
 def check_rules(rules):
@@ -217,8 +241,12 @@ def review_exact_head(context, recovery, run, authorize, load_role):
                 raise ValueError('invalid role artifact')
             verdict = _parse_review_verdict(artifact['result'], head)
             receipt = dict(binding=binding, role=artifact['role'], skill_digest=artifact['skill_digest'], **verdict)
-        except (KeyError, TypeError, ValueError, Diagnostic, RecursionError):
-            raise PilotStop('published_review_response_invalid') from None
+        except InvalidReviewVerdict as error:
+            checkpoint('role_response', str(error))
+            raise PilotStop(str(error)) from None
+        except (KeyError, TypeError, ValueError, RecursionError):
+            checkpoint('role_response', 'review_artifact_invalid')
+            raise PilotStop('review_artifact_invalid') from None
         recovery.progress(key, receipt)
     else:
         admitted_role()
