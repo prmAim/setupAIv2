@@ -3,8 +3,27 @@ import subprocess
 import sys
 import json
 from pathlib import Path
+import pytest
 from tools import verify_profile_queue
 from tools.cycle_recovery import fingerprint
+
+
+def scope_packet():
+    return json.loads(Path(verify_profile_queue.__file__).with_name('verify_profile_queue_scopes.json').read_text())
+
+
+@pytest.mark.parametrize('field,value', [('repository', 'other/orbita'), ('snapshot_main', 'f' * 40),
+                                         ('authorized', True), ('allow_partial_handoff', True)])
+def test_queue_rejects_changed_scope_binding(field, value):
+    with pytest.raises(RuntimeError, match='unexpected offline scope packet'):
+        verify_profile_queue.orbita_scope_digests(scope_packet() | {field: value})
+
+
+def test_queue_rejects_ambiguous_issue_scope():
+    packet = scope_packet()
+    packet['profiles'].append(packet['profiles'][0])
+    with pytest.raises(RuntimeError, match='one scope per issue'):
+        verify_profile_queue.orbita_scope_digests(packet)
 
 
 def test_profile_survives_process_death_after_claim_without_workspace(tmp_path):
@@ -22,10 +41,9 @@ def test_two_issues_and_another_profile_use_one_controller_without_manual_handof
     assert report['completed'] == {'fixture/orbita': 2, 'fixture/fortune': 1}
     assert report['dispatches'] == 1
     first, second, _ = report['reports']
-    packet = json.loads(Path(verify_profile_queue.__file__).with_name('verify_profile_queue_scopes.json').read_text())
-    scopes = {p['issue']: p for p in packet['profiles']}
-    assert first['constraints'] == ['offline', fingerprint(scopes[20])]
-    assert second['constraints'] == ['offline', fingerprint(scopes[21])]
+    packet = scope_packet()
+    for run, scope in zip((first, second), packet['profiles'], strict=True):
+        assert run['constraints'] == ['offline', fingerprint([packet['repository'], packet['snapshot_main'], scope])]
     assert first['task']['issue_number'] == 21
     assert first['counts']['20']['effects']['close'] == 1
     assert not first['counts']['21']['requests']

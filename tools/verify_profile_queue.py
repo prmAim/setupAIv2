@@ -118,6 +118,17 @@ class QueueRemote:
         return self.remotes[int(path.rsplit('/', 1)[1])].ci(path)
 
 
+def orbita_scope_digests(packet):
+    require(packet['repository'] == 'prmAim/orbita'
+            and packet['snapshot_main'] == '7ef9a6d82f6c9be33dbe42a6dc0b113ef2e521b9'
+            and packet['authorized'] is False and packet['allow_partial_handoff'] is False,
+            'unexpected offline scope packet')
+    require([scope['issue'] for scope in packet['profiles']] == [20, 21],
+            'expected one scope per issue in queue order')
+    return {scope['issue']: fingerprint([packet['repository'], packet['snapshot_main'], scope])
+            for scope in packet['profiles']}
+
+
 def worker(root, repository, run, task=None):
     from test_profile_cycle import fixture_cycle
     from tools.cycle_ci import MainCI
@@ -151,10 +162,7 @@ def worker(root, repository, run, task=None):
     scopes = {}
     if repository == 'fixture/orbita':
         packet = json.loads(Path(__file__).with_name('verify_profile_queue_scopes.json').read_text())
-        require(packet['authorized'] is False and packet['allow_partial_handoff'] is False,
-                'fixture requires a disabled queue packet')
-        scopes = {scope['issue']: fingerprint(scope) for scope in packet['profiles']}
-        require(set(scopes) == set(remotes), 'queue and scope packet differ')
+        scopes = orbita_scope_digests(packet)
     if 21 in remotes and remotes[21].issue['state'] == 'open' and not remotes[21].comments:
         from tools.select_issue import ineligibility
         reason = ineligibility(remote.github, repository, remote.issue_row(21),
