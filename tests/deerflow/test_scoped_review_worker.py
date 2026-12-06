@@ -89,7 +89,7 @@ def test_bound_review_worker(package, home, tmp_path, monkeypatch, approved, fin
     async def respond(client, request, **kwargs):
         assert str(request.url) == 'https://chatgpt.com/backend-api/codex/responses'
         user_messages = [item['content'] for item in json.loads(request.content)['input'] if item.get('role') == 'user']
-        assert any(canonical(ctx['rerun_evidence']) in message and ctx['head'] in message for message in user_messages)
+        assert any(canonical(ctx['rerun_evidence']) in message and ('For the final JSON verdict copy this exact head value: ' + ctx['head']) in message for message in user_messages)
         assert 'exactly one JSON object' in json.loads(request.content)['instructions']
         calls.append(request.url.path)
         verdict = json.dumps(dict(approved=approved, head=ctx['head'], findings=findings))
