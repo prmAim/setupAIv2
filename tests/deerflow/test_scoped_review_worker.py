@@ -22,7 +22,7 @@ def package(tmp_path, monkeypatch):
     if not root.exists():
         root = tmp_path/'review-input'
         root.mkdir()
-        ctx = dict(repository='prmAim/orbita', pr=65, head='245bb54b27dd14002ea1e9c1015f10bab236cfd9',
+        ctx = dict(repository='prmAim/orbita', pr=65, head='c20cb72869b002a8d3fe26653124cab73462a56c',
                    phase='review-published', criteria=['synthetic review'])
         history, runner = {'claim_id':7402891614}, {'fixture':True}
         spec = dict(run='a'*32, context_digest=fingerprint(ctx), history_digest=fingerprint(history),
@@ -47,7 +47,7 @@ def test_stale_input_stops_before_grant_or_ledger(package, tmp_path, old_packet)
         for source in package.iterdir():
             shutil.copyfile(source, root/source.name)
         ctx = worker.read_object(root/'context.json')
-        ctx['head'] = '9d9a2a5e463dadacea04c57231fa346629ce7533'
+        ctx['head'] = '245bb54b27dd14002ea1e9c1015f10bab236cfd9'
         (root/'context.json').write_text(json.dumps(ctx))
         if old_packet:
             # In portable CI build an internally consistent prior packet.
