@@ -22,7 +22,7 @@ def package(tmp_path, monkeypatch):
     if not root.exists():
         root = tmp_path/'review-input'
         root.mkdir()
-        ctx = dict(repository='prmAim/orbita', pr=65, head='9d9a2a5e463dadacea04c57231fa346629ce7533',
+        ctx = dict(repository='prmAim/orbita', pr=65, head='245bb54b27dd14002ea1e9c1015f10bab236cfd9',
                    phase='review-published', criteria=['synthetic review'])
         history, runner = {'claim_id':7402891614}, {'fixture':True}
         spec = dict(run='a'*32, context_digest=fingerprint(ctx), history_digest=fingerprint(history),
@@ -33,6 +33,21 @@ def package(tmp_path, monkeypatch):
                             ('approval',dict(authorized=False, packet=fingerprint(spec),run=spec['run']))]:
             (root/(name+'.json')).write_text(json.dumps(value))
     return root
+
+
+def test_substituted_head_stops_before_grant_or_ledger(package, tmp_path):
+    import shutil
+    copy = tmp_path/'substituted'
+    shutil.copytree(package, copy)
+    path = copy/'context.json'
+    ctx = worker.read_object(path)
+    ctx['head'] = '9d9a2a5e463dadacea04c57231fa346629ce7533'
+    path.write_text(json.dumps(ctx))
+    state = tmp_path/'state'
+    state.mkdir()
+    with pytest.raises(ValueError, match='^review_package_changed$'):
+        worker.run_review(copy, tmp_path/'missing-grant', state, Path('/bundle'))
+    assert not list(state.iterdir())
 
 
 @pytest.mark.parametrize('approved, findings', [
