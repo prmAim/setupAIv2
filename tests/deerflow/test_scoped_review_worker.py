@@ -23,7 +23,7 @@ def package(tmp_path, monkeypatch):
         root = tmp_path/'review-input'
         root.mkdir()
         ctx = dict(repository='prmAim/orbita', pr=65, head='c20cb72869b002a8d3fe26653124cab73462a56c',
-                   phase='review-published', criteria=['synthetic review'],
+                   phase='review-published', criteria=['synthetic review'], previous_attempt={'reason':'published_review_response_invalid'},
                    rerun_evidence=dict(previous_findings=['fixture finding'], issue_64_criteria=['fixture criterion'],
                                        offline_cli_runs=[dict(trace=['17', '29', '29'], exit_code=0),
                                                          dict(trace=['17', '29', '17', '29'], exit_code=1)]))
@@ -51,7 +51,7 @@ def test_stale_input_stops_before_grant_or_ledger(package, tmp_path, old_packet)
             shutil.copyfile(source, root/source.name)
         ctx = worker.read_object(root/'context.json')
         if old_packet:
-            del ctx['rerun_evidence']  # Previous review was for the same head.
+            del ctx['previous_attempt']  # Previous review was for the same head.
         else:
             ctx['head'] = '245bb54b27dd14002ea1e9c1015f10bab236cfd9'
         (root/'context.json').write_text(json.dumps(ctx))
@@ -89,7 +89,8 @@ def test_bound_review_worker(package, home, tmp_path, monkeypatch, approved, fin
     async def respond(client, request, **kwargs):
         assert str(request.url) == 'https://chatgpt.com/backend-api/codex/responses'
         user_messages = [item['content'] for item in json.loads(request.content)['input'] if item.get('role') == 'user']
-        assert any(canonical(ctx['rerun_evidence']) in message for message in user_messages)
+        assert any(canonical(ctx['rerun_evidence']) in message and ctx['head'] in message for message in user_messages)
+        assert 'exactly one JSON object' in json.loads(request.content)['instructions']
         calls.append(request.url.path)
         verdict = json.dumps(dict(approved=approved, head=ctx['head'], findings=findings))
         message = dict(type='message', content=[dict(type='output_text', text=verdict)])

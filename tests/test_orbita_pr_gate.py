@@ -106,17 +106,17 @@ class PublishedReviewRecoveryTests(unittest.TestCase):
                               ValueError('private diagnostic'), 0)
 
     def test_malformed_response_is_distinct_from_unknown_delivery(self):
-        self.exercise_failure('role_response', 'published_review_response_invalid', None, 1)
+        self.exercise_failure('role_response', 'review_json_invalid', None, 1)
 
     def test_duplicate_keys_yield_safe_error_on_first_read(self):
-        self.exercise_failure('role_response', 'published_review_response_invalid',
+        self.exercise_failure('role_response', 'review_json_duplicate_key',
                               '{"approved":true,"approved":false}', 1)
 
     def test_nonfinite_finding_stops_before_recording_a_verdict(self):
         for value in ('1e400', 'NaN'):
             with self.subTest(value=value):
                 raw = '{"approved":false,"head":"' + 'a' * 40 + '","findings":[{"value":' + value + '}]}'
-                self.exercise_failure('role_response', 'published_review_response_invalid', raw, 1)
+                self.exercise_failure('role_response', 'review_json_nonfinite', raw, 1)
 
     def test_worker_exit_during_role_keeps_last_stage(self):
         import os
@@ -147,7 +147,19 @@ review_exact_head({'head': 'sha'}, Recovery(sys.argv[1]), 'run', lambda _: True,
                 review_exact_head({'head': 'sha'}, recovery, 'run', self.fail, self.fail)
 
     def test_valid_json_without_a_verdict_is_not_rejection(self):
-        self.exercise_failure('role_response', 'published_review_response_invalid', '{}', 1)
+        self.exercise_failure('role_response', 'review_verdict_keys_invalid', '{}', 1)
+
+    def test_invalid_verdict_fields_are_distinct_and_never_reissued(self):
+        import json
+        good = dict(approved=False, findings=[], head='a' * 40)
+        for update, reason in [
+            (dict(head='other'), 'review_verdict_head_mismatch'),
+            (dict(approved='true'), 'review_verdict_approved_type'),
+            (dict(findings='private diagnostic'), 'review_verdict_findings_type'),
+            (dict(approved=True, findings=['private diagnostic']), 'review_verdict_conflicting_approval'),
+        ]:
+            with self.subTest(reason=reason):
+                self.exercise_failure('role_response', reason, json.dumps(good | update), 1)
 
     def test_denied_authorization_creates_no_intent(self):
         from pathlib import Path
