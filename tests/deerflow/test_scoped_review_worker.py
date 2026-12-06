@@ -9,7 +9,7 @@ import pytest
 
 from test_managed_codex import home, event, write_auth
 from tools import orbita_review_worker as worker
-from tools.cycle_recovery import Recovery, fingerprint
+from tools.cycle_recovery import Recovery, canonical, fingerprint
 from tools.deerflow_skills import bundle_digest
 from tools.orbita_pilot_worker import PilotStop
 
@@ -23,7 +23,10 @@ def package(tmp_path, monkeypatch):
         root = tmp_path/'review-input'
         root.mkdir()
         ctx = dict(repository='prmAim/orbita', pr=65, head='c20cb72869b002a8d3fe26653124cab73462a56c',
-                   phase='review-published', criteria=['synthetic review'])
+                   phase='review-published', criteria=['synthetic review'],
+                   rerun_evidence=dict(previous_findings=['fixture finding'], issue_64_criteria=['fixture criterion'],
+                                       offline_cli_runs=[dict(trace=['17', '29', '29'], exit_code=0),
+                                                         dict(trace=['17', '29', '17', '29'], exit_code=1)]))
         history, runner = {'claim_id':7402891614}, {'fixture':True}
         spec = dict(run='a'*32, context_digest=fingerprint(ctx), history_digest=fingerprint(history),
                     runner_digest=fingerprint(runner), skills_bundle=bundle_digest(Path('/bundle')))
@@ -47,12 +50,15 @@ def test_stale_input_stops_before_grant_or_ledger(package, tmp_path, old_packet)
         for source in package.iterdir():
             shutil.copyfile(source, root/source.name)
         ctx = worker.read_object(root/'context.json')
-        ctx['head'] = '245bb54b27dd14002ea1e9c1015f10bab236cfd9'
+        if old_packet:
+            del ctx['rerun_evidence']  # Previous review was for the same head.
+        else:
+            ctx['head'] = '245bb54b27dd14002ea1e9c1015f10bab236cfd9'
         (root/'context.json').write_text(json.dumps(ctx))
         if old_packet:
             # In portable CI build an internally consistent prior packet.
             spec = worker.read_object(root/'snapshot.json')
-            spec.update(head=ctx['head'], context_digest=fingerprint(ctx))
+            spec['context_digest'] = fingerprint(ctx)
             (root/'snapshot.json').write_text(json.dumps(spec))
             (root/'approval.json').write_text(json.dumps(dict(
                 authorized=False, run=spec['run'], packet=fingerprint(spec))))
@@ -82,6 +88,8 @@ def test_bound_review_worker(package, home, tmp_path, monkeypatch, approved, fin
     calls = []
     async def respond(client, request, **kwargs):
         assert str(request.url) == 'https://chatgpt.com/backend-api/codex/responses'
+        user_messages = [item['content'] for item in json.loads(request.content)['input'] if item.get('role') == 'user']
+        assert any(canonical(ctx['rerun_evidence']) in message for message in user_messages)
         calls.append(request.url.path)
         verdict = json.dumps(dict(approved=approved, head=ctx['head'], findings=findings))
         message = dict(type='message', content=[dict(type='output_text', text=verdict)])
