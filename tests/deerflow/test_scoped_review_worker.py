@@ -58,7 +58,7 @@ def test_stale_input_stops_before_grant_or_ledger(package, tmp_path, old_packet)
         if old_packet:
             # In portable CI build an internally consistent prior packet.
             spec = worker.read_object(root/'snapshot.json')
-            spec.update(head=ctx['head'], context_digest=fingerprint(ctx))
+            spec['context_digest'] = fingerprint(ctx)
             (root/'snapshot.json').write_text(json.dumps(spec))
             (root/'approval.json').write_text(json.dumps(dict(
                 authorized=False, run=spec['run'], packet=fingerprint(spec))))
