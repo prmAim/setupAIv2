@@ -128,9 +128,10 @@ def launch_queue(args, packet, *, offline=False):
             '--mount', bind(packet_path, '/packet.json'), '--mount', bind(state, '/state', True),
             '--entrypoint', WORKER_PYTHON, image, '-B', '-m', 'tools.orbita_operator',
             'queue-packet', {'rehearse-candidate-host': 'rehearse-candidate',
-                             'rehearse-completion-host': 'rehearse-completion'}.get(getattr(args, 'action', None), 'rehearse'),
+                             'rehearse-completion-host': 'rehearse-completion',
+                             'rehearse-pair-host': 'rehearse-pair'}.get(getattr(args, 'action', None), 'rehearse'),
             '--packet', '/packet.json', '--root', '/state']
-        if getattr(args, 'action', None) == 'rehearse-completion-host':
+        if getattr(args, 'action', None) in ('rehearse-completion-host', 'rehearse-pair-host'):
             worker.extend(['--scenario', getattr(args, 'scenario', 'current')])
         cid = subprocess.check_output(docker + worker, text=True).strip()
         if not re.fullmatch('[0-9a-f]{64}', cid):

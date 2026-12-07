@@ -12,7 +12,7 @@ from unittest.mock import patch
 from tools import orbita_operator_queue as queue
 from tools import orbita_operator
 from tools.orbita_runner import reviewed_it_run, verify_stage
-from tools.cycle_recovery import Recovery
+from tools.cycle_recovery import Recovery, fingerprint
 
 
 class QueueClaimTests(unittest.TestCase):
@@ -48,6 +48,24 @@ class QueueClaimTests(unittest.TestCase):
         self.claim['claim_id'] += 1
         with self.assertRaisesRegex(queue.ScopeStop, 'queue_claim_profile_changed'):
             self.bind()
+
+    def test_second_claim_accepts_reviewed_unchanged_main(self):
+        previous = self.previous
+        previous.pop('merge_commit')
+        previous.pop('merge')
+        previous.update(outcome='no_changes', verified_main=self.sha)
+        previous['binding'].update(outcome='no_changes', ci=dict(workflows={'1': 'ci.yml'}))
+        previous['binding']['expected'].update(head=self.sha, tree=self.tree)
+        previous['main_ci']['runs'][0].update(workflow_id=1, path='ci.yml')
+        previous['closeout']['prepared'] = dict(checked=['20.1'])
+        receipt = dict(binding=dict(repository='prmAim/orbita', issue=20, head=self.sha,
+            tree=self.tree, main_sha=self.sha), evidence={'20.1': dict(met=True, sha=self.sha)})
+        previous['result_verification'] = dict(receipt=receipt, review=dict(binding=fingerprint(receipt),
+            approved=True, independent=True, reviewer='fixture', findings=[]))
+        self.recovery.progress(self.first, previous)
+        bound = self.bind()
+        self.assertEqual(bound['revision'], self.sha)
+        self.assertEqual(bound['profile']['issue'], 21)
 
     def test_unconfirmed_predecessor_cannot_supply_second_base(self):
         mutations = [lambda p: p['main_ci'].update(status='failure'),

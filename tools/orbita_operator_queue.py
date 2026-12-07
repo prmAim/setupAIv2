@@ -7,7 +7,7 @@ import sqlite3
 import subprocess
 import sys
 
-from tools.cycle_recovery import fingerprint, completion_ready
+from tools.cycle_recovery import fingerprint, completion_ready, completion_sha
 from tools.orbita_pilot_worker import PilotStop
 from tools.select_issue import Diagnostic, unique_object
 
@@ -63,7 +63,7 @@ def claim_profile(recovery, claim, *, repository, revision, tree, predecessor=No
                 or previous['binding']['expected']['issue_number'] != 20
                 or previous['binding']['expected']['base'] != 'main'
                 or assignment != dict(task=task) or previous.get('task') != task
-                or previous['merge_commit'] != revision):
+                or completion_sha(previous) != revision):
             raise ScopeStop('queue_predecessor_unconfirmed')
     receipt = dict(claim=claim, packet=PACKET_DIGEST, profile=profile,
                    revision=revision, tree=tree, predecessor=predecessor,

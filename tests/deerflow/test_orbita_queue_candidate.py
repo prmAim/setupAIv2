@@ -19,13 +19,14 @@ from tools.verify_orbita_postgres import IMAGES
 
 
 def candidate_fixture(root, monkeypatch, *, grant_candidate=False, packet_input=None, assembly=None, complete=False,
-                      no_changes=False):
+                      no_changes=False, handoff=False, continuation=None, state_root=None):
     from tools.orbita_operator_adapters import assemble_queue_candidate
     cycle, fixture, remote = fixture_cycle(assembly or root)
     base = {p: b'class Fixture {}\n' for scope in queue.profiles() for p in scope['writable_files']}
     base['backend/pom.xml'] = b'<project>fixture dependencies</project>\n'
     modes = dict.fromkeys(base, '100644')
-    monkeypatch.setattr(packets, 'TREE', tree_id(base, modes))
+    if continuation is None:
+        monkeypatch.setattr(packets, 'TREE', tree_id(base, modes))
     monkeypatch.setattr(packets, 'OWNER', 123)
     monkeypatch.setattr(packets, 'ISSUES', {n: (f'issue-{n}', sha256(b'').hexdigest()) for n in (20, 21)})
     packet = packets.packet_for(
@@ -33,22 +34,29 @@ def candidate_fixture(root, monkeypatch, *, grant_candidate=False, packet_input=
         packet_input['runtime_image'] if packet_input else 'sha256:' + 'b' * 64,
         packet_input['tasks'][0]['run'] if packet_input else '1' * 32,
         packet_input['engine_images'] if packet_input else dict.fromkeys(IMAGES, 'sha256:' + 'c' * 64))
-    fixture.profile = replace(fixture.profile, repo=packet['repository'], revision=packet['initial_revision'])
-    if assembly is not None:
+    number, revision = 20, packet['initial_revision']
+    if continuation is not None:
+        number, revision, base, modes, remote, queue_remote = continuation
+    fixture.profile = replace(fixture.profile, repo=packet['repository'], revision=revision)
+    remote.fixture = fixture
+    if assembly is not None and continuation is None:
         from tools.verify_profile_cycle import persistent_remote
         remote = persistent_remote(fixture, root / 'remote.sqlite', 'none', number=20)
-    remote.issue.update(repository=packet['repository'], issue_number=20)
-    path = packet['tasks'][0]['profile']['writable_files'][0]
-    dependency = next(p for p in base if p not in packet['tasks'][0]['profile']['writable_files'])
+    remote.issue.update(repository=packet['repository'], issue_number=number)
+    task = packets.task_for(packet, number)
+    path = task['profile']['writable_files'][0]
+    dependency = next(p for p in base if p not in task['profile']['writable_files'])
     edited = base | {path: b'class Changed {}\n'}
-    goal = dict(repository=packet['repository'], issue_number=20, revision=packet['initial_revision'],
+    goal = dict(repository=packet['repository'], issue_number=number, revision=revision,
                 goal='Fixture candidate', criteria=['fixture requirement'], constraints=['offline'], decisions=[])
     if complete:
         from tools.orbita_queue_evidence import matrix
-        goal['criteria'] = [row['criterion'] for row in matrix(20)]
+        goal['criteria'] = [row['criterion'] for row in matrix(number)]
     observed, runs = [], []
 
     def github(args):
+        if continuation is not None:
+            return queue_remote.github(args)
         route = args[-1]
         if route == 'repos/' + packet['repository']:
             return dict(id=packet['repository_id'], full_name=packet['repository'])
@@ -107,24 +115,29 @@ def candidate_fixture(root, monkeypatch, *, grant_candidate=False, packet_input=
         from test_orbita_queue_completion import completion_ports
         assemble_queue_candidate = assemble_queue_completion
         extra = completion_ports(remote, packet, goal)
+        if handoff:
+            remote.followup = True
+            extra['receiver'] = remote
+            extra['permission'] = lambda phase, *_: True
         if no_changes:
             extra['no_changes'] = True
-            remote.merge_sha = packet['initial_revision']
-            remote.issue['main_sha'] = packet['initial_revision']
-    cycle = assemble_queue_candidate(packet, state=root / 'queue', baseline=base, modes=modes,
+            remote.merge_sha = revision
+            remote.issue['main_sha'] = revision
+    cycle = assemble_queue_candidate(packet, state=(state_root or root) / 'queue', baseline=base, modes=modes,
         goal=goal, issue_body='', role=fixture.role, github=github, post=remote.post,
         runner=runner, parent_date='2026-12-07T00:00:00Z', **extra)
     project = cycle.project
     if complete:
         fixture.snapshot = project.snapshot
+        remote.base_tree = tree_id(base, modes)
         remote.candidate_snapshot = project.snapshot
         remote.candidate_files = project.files
-    claim = dict(repo=packet['repository'], number=20, owner=packet['owner'], run_id=packet['tasks'][0]['run'], claim_id=42)
+    claim = dict(repo=packet['repository'], number=number, owner=packet['owner'], run_id=task['run'], claim_id=42)
     bound = queue.claim_profile(cycle.recovery, claim, repository=packet['repository'],
-                                revision=packet['initial_revision'], tree=packet['initial_tree'])
+                                revision=revision, tree=tree_id(base, modes), predecessor=task['predecessor'])
     clock, now = clock_now()
     now = int(now)  # Integer endpoints avoid rounding a 3600-second grant above its limit.
-    for files in ([base, edited] if grant_candidate else [base]):
+    for files in ([] if grant_candidate is None else [base, edited] if grant_candidate else [base]):
         context = candidate_binding(packet, bound, base, files, modes)
         digest = fingerprint(context)
         cycle.recovery.initial_progress('queue-it-grant:' + digest, dict(binding=digest, authorized=True,

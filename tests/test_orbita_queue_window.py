@@ -147,8 +147,14 @@ class QueueBudgetTests(unittest.TestCase):
         docker.assert_not_called()
 
     def test_host_offline_launch_has_no_secrets_socket_or_network_and_cleans_timeout(self):
+        self.assert_offline_launch('rehearse-completion-host', 'rehearse-completion', 'no-changes')
+
+    def test_pair_host_launch_preserves_isolation_and_scenario(self):
+        self.assert_offline_launch('rehearse-pair-host', 'rehearse-pair', 'merge-unchanged')
+
+    def assert_offline_launch(self, action, worker, scenario):
         root = Path(self.tmp.name)
-        args = SimpleNamespace(root=root / 'state', action='rehearse-completion-host')
+        args = SimpleNamespace(root=root / 'state', action=action, scenario=scenario)
         @contextmanager
         def archive(*a, **kw):
             yield root
@@ -166,7 +172,8 @@ class QueueBudgetTests(unittest.TestCase):
             with self.assertRaises(subprocess.TimeoutExpired):
                 launcher.launch_queue(args, self.packet, offline=True)
         create = observed[-1]
-        self.assertIn('rehearse-completion', create)
+        self.assertIn(worker, create)
+        self.assertEqual(create[-2:], ['--scenario', scenario])
         self.assertIn('--network=none', create)
         self.assertIn('--read-only', create)
         self.assertIn('--user=1000:1000', create)

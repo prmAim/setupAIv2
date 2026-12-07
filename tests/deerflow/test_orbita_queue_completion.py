@@ -34,7 +34,7 @@ def completion_ports(remote, packet, goal):
         if remote.observations is not None:
             return remote.observations(binding)
         return {name: dict(binding=binding, status='passed', scope='synthetic',
-            urls=['https://example.invalid/fixture/' + name]) for row in matrix(20) for name in row['observations']}
+            urls=['https://example.invalid/fixture/' + name]) for row in matrix(goal['issue_number']) for name in row['observations']}
 
     def ci(path):
         rows = [dict(id=i, workflow_id=int(w), path=p, repository=dict(full_name=packet['repository']),
@@ -45,7 +45,7 @@ def completion_ports(remote, packet, goal):
         return dict(total_count=2, workflow_runs=rows) if '?' in path else next(r for r in rows if path.endswith('/' + str(r['id'])))
 
     remote.prepare = prepare
-    remote.orbita_tree_payload = lambda data: dict(base_tree=packet['initial_tree'], tree=[
+    remote.orbita_tree_payload = lambda data: dict(base_tree=remote.base_tree, tree=[
         dict(path=p, mode='100644', type='blob', content=s) for p, s in json.loads(data).items()])
     return dict(publisher=remote, review=review, merge_remote=remote, ci_request=ci,
         history=lambda binding: remote.history(binding), review_result=review_result,
