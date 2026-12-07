@@ -2,6 +2,7 @@
 import subprocess
 import sys
 import json
+import os
 from pathlib import Path
 import pytest
 from tools import verify_profile_queue
@@ -34,8 +35,16 @@ def test_profile_survives_process_death_after_claim_without_workspace(tmp_path):
 
 
 def test_two_issues_and_another_profile_use_one_controller_without_manual_handoff(tmp_path):
-    process = subprocess.run([sys.executable, '-B', '-m', 'tools.verify_profile_queue',
-        '--root', str(tmp_path)], capture_output=True, text=True, timeout=240)
+    from tools.orbita_operator_packet import packet_for
+    from tools.verify_orbita_postgres import IMAGES
+    execution = packet_for('a' * 40, 'sha256:' + 'a' * 64, '1' * 32,
+                           dict.fromkeys(IMAGES, 'sha256:' + 'b' * 64))
+    packet_path = tmp_path / 'packet.json'
+    packet_path.write_text(json.dumps(dict(packet=execution, digest=fingerprint(execution))))
+    process = subprocess.run([sys.executable, '-B', '-m', 'tools.orbita_operator', 'queue-packet', 'rehearse',
+        '--root', str(tmp_path), '--packet', str(packet_path)], capture_output=True, text=True, timeout=240,
+        env=os.environ | dict(SETUPAIV2_QUEUE_OPERATOR_COMMIT=execution['operator_commit'],
+                              SETUPAIV2_QUEUE_RUNTIME_IMAGE=execution['runtime_image']))
     assert process.returncode == 0, process.stderr[-4000:] + process.stdout[-2000:]
     report = json.loads(process.stdout)
     assert report['completed'] == {'fixture/orbita': 2, 'fixture/fortune': 1}
@@ -43,7 +52,9 @@ def test_two_issues_and_another_profile_use_one_controller_without_manual_handof
     first, second, _ = report['reports']
     packet = scope_packet()
     for run, scope in zip((first, second), packet['profiles'], strict=True):
-        assert run['constraints'] == ['offline', fingerprint([packet['repository'], packet['snapshot_main'], scope])]
+        assert run['constraints'] == ['offline', fingerprint([packet['repository'], packet['snapshot_main'], scope]),
+                                      fingerprint(execution)]
+        assert run['execution_packet'] == fingerprint(execution)
         bound = run['claim_profile']
         assert bound['profile'] == scope
         assert bound['claim']['number'] == scope['issue']
