@@ -177,11 +177,8 @@ def run(files, modes, image, *, docker='docker', commands=COMMANDS, it_network=N
     tree = tree_id(files, modes)
     if it_network is not None:
         if admission is not None:
-            from tools.orbita_operator_it_policy import ITAdmission
-            if not isinstance(admission, ITAdmission):
-                raise ValueError('invalid IT admission')
-            admission.check(tree, commands, image)
-            deadline = admission.deadline(deadline)
+            from tools.orbita_operator_it_policy import admitted_deadline
+            deadline = admitted_deadline(admission, tree, commands, image, deadline)
         elif image != IT_RUNNER_IMAGE or not reviewed_it_run(tree, commands):
             raise ValueError('isolated test engine is restricted to the reviewed baseline')
     name = 'setupai-orbita-offline-' + uuid.uuid4().hex

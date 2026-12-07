@@ -85,11 +85,8 @@ def verify(bundle, *, capital_only=False, ordering_only=False, currency_only=Fal
 def run_reviewed(files, modes, commands, *, deadline, admission=None):
     tree = tree_id(files, modes)
     if admission is not None:
-        from tools.orbita_operator_it_policy import ITAdmission
-        if not isinstance(admission, ITAdmission):
-            raise ValueError('invalid IT admission')
-        admission.check(tree, commands, IT_RUNNER_IMAGE)
-        deadline = admission.deadline(deadline)
+        from tools.orbita_operator_it_policy import admitted_deadline
+        deadline = admitted_deadline(admission, tree, commands, IT_RUNNER_IMAGE, deadline)
     elif not reviewed_it_run(tree, commands):
         raise ValueError('reviewed Orbita tree required')
     with tempfile.TemporaryDirectory() as tmp:

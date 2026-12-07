@@ -24,6 +24,34 @@ def fixture_packet():
 
 
 class PacketTests(unittest.TestCase):
+    def test_duplicate_json_keys_stop_each_packet_command_before_effects(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            invalid = root / 'duplicate.json'
+            invalid.write_text('{"binding": "first", "binding": "second"}')
+            images = root / 'images.json'
+            images.write_text(json.dumps(fixture_packet()['engine_images']))
+            output = root / 'prepared.json'
+            prepare = ['prepare', '--output', str(output), '--run', '1' * 32,
+                '--runtime-image', 'sha256:' + 'a' * 64,
+                '--issue20', str(invalid), '--issue21', str(invalid)]
+            commands = [prepare + ['--engine-image-ids', str(path)] for path in (invalid, images)]
+            commands += [[action, '--packet', str(invalid)] for action in ('inspect', 'launch')]
+            commands += [['rehearse', '--packet', str(invalid), '--root', str(root / 'rehearsal')]]
+            for args in commands:
+                with self.subTest(args=args), \
+                        patch.object(packet, 'local_revision', return_value='a' * 40), \
+                        patch.object(operator, 'granted_packet') as grant, \
+                        patch.object(postgres, 'docker_command') as docker, redirect_stdout(StringIO()) as out:
+                    code = operator.main(['queue-packet', *args])
+                self.assertEqual(code, 1)
+                self.assertEqual(json.loads(out.getvalue()), dict(status='stopped',
+                    reason='queue_packet_input_unconfirmed', authorized=False))
+                grant.assert_not_called()
+                docker.assert_not_called()
+                self.assertFalse(output.exists())
+                self.assertFalse((root / 'rehearsal').exists())
+
     def test_packet_is_disabled_and_seals_pair_order_limits_and_scope(self):
         value = fixture_packet()
         self.assertEqual(packet.validate(value), value)
@@ -200,6 +228,36 @@ class ITPolicyTests(unittest.TestCase):
         with patch.object(postgres, 'run_reviewed') as runner, self.assertRaisesRegex(queue.ScopeStop, 'outcome_unknown'):
             policy.check_candidate(self.context, self.files, self.modes, self.recovery, deadline=None)
         runner.assert_not_called()
+
+    def test_revocation_during_stage_never_saves_a_reusable_receipt(self):
+        self.save_grant()
+        def revoked(commands):
+            self.recovery.progress('queue-it-grant:' + self.digest, self.grant | {'authorized': False})
+            return self.report(commands)
+        with patch.object(postgres, 'run_reviewed', side_effect=lambda f, m, c, **kw: revoked(c)) as runner, \
+                self.assertRaisesRegex(queue.ScopeStop, 'queue_it_admission_revoked'):
+            policy.check_candidate(self.context, self.files, self.modes, self.recovery, deadline=object())
+        self.assertEqual(runner.call_count, 1)
+        self.assertIsNone(self.recovery.progress('queue-it-stage:' + self.digest + ':0'))
+        self.grant['expires_at'] += 1
+        self.save_grant()
+        with patch.object(postgres, 'run_reviewed') as runner, \
+                self.assertRaisesRegex(queue.ScopeStop, 'queue_it_outcome_unknown'):
+            policy.check_candidate(self.context, self.files, self.modes, self.recovery, deadline=object())
+        runner.assert_not_called()
+
+    def test_saved_stages_cannot_transfer_to_renewed_grant_or_review(self):
+        self.save_grant()
+        policy.check_candidate(self.context, self.files, self.modes, self.recovery,
+            deadline=None, runner=lambda f, m, c, **kw: self.report(c))
+        for key, replacement in [('queue-it-grant:', self.grant | {'expires_at': self.grant['expires_at'] + 1}),
+                                 ('queue-it-review:', self.review | {'reviewer_run': '4' * 32})]:
+            self.save_grant()
+            self.recovery.progress(key + self.digest, replacement)
+            with self.subTest(key=key), patch.object(postgres, 'run_reviewed') as runner, \
+                    self.assertRaisesRegex(queue.ScopeStop, 'queue_it_receipt_changed'):
+                policy.check_candidate(self.context, self.files, self.modes, self.recovery, deadline=None)
+            runner.assert_not_called()
 
     def test_two_stages_keep_exact_tree_and_resume_without_reexecution(self):
         self.save_grant()

@@ -113,6 +113,14 @@ def admit(context, read_grant, read_review, *, clock=None):
     return ITAdmission(canonical(context), canonical(grant), canonical(review), read_grant, read_review, clock)
 
 
+def admitted_deadline(admission, tree, commands, image, deadline):
+    """Revalidate broker authority at each engine/runner entry boundary."""
+    if not isinstance(admission, ITAdmission):
+        raise ValueError('invalid IT admission')
+    admission.check(tree, commands, image)
+    return admission.deadline(deadline)
+
+
 def check_candidate(context, files, modes, recovery, *, deadline, runner=None):
     """Run each fixed stage once, preserving an unknown result as a stop."""
     from tools.orbita_runner import verify_stage
@@ -120,6 +128,7 @@ def check_candidate(context, files, modes, recovery, *, deadline, runner=None):
     digest = fingerprint(context)
     admission = admit(context, lambda: recovery.progress('queue-it-grant:' + digest),
                       lambda: recovery.progress('queue-it-review:' + digest))
+    authorization = fingerprint([admission.grant_json, admission.review_json])
     reports = []
     for index, check in enumerate(context['checks']):
         commands = ((check['cwd'], tuple(check['argv'])),)
@@ -135,9 +144,10 @@ def check_candidate(context, files, modes, recovery, *, deadline, runner=None):
             if not recovery.reserve_effect(key, digest):
                 raise ScopeStop('queue_it_outcome_unknown')
             report = (runner or run_reviewed)(files, modes, commands, deadline=deadline, admission=admission)
-            saved = dict(binding=digest, report=report)
+            admission.check(tree_id(files, modes), commands, context['runner_image'])
+            saved = dict(binding=digest, authorization=authorization, report=report)
             recovery.progress(key, saved)
-        if saved['binding'] != digest:
+        if saved['binding'] != digest or saved.get('authorization') != authorization:
             raise ScopeStop('queue_it_receipt_changed')
         report = saved['report']
         if (report['status'] != 'passed' or report['tree'] != context['tree']

@@ -16,7 +16,7 @@ from tools.cycle_recovery import canonical, fingerprint
 from tools.deerflow_skills import bundle_digest
 from tools.orbita_operator_queue import PACKET_DIGEST, REVISION, TREE, ScopeStop, profiles
 from tools.orbita_runner import IT_RUNNER_IMAGE
-from tools.select_issue import unique_object
+from tools.select_issue import Diagnostic, unique_object
 
 REPOSITORY = 'prmAim/orbita'
 OWNER = 35400207
@@ -163,7 +163,7 @@ def main(argv=None):
         return 0
     except ScopeStop as error:
         reason = str(error)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+    except (Diagnostic, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         reason = 'queue_packet_input_unconfirmed'
     print(canonical(dict(status='stopped', reason=reason, authorized=False)))
     return 1
