@@ -151,7 +151,11 @@ def test_completion_rehearsal_restarts_without_repeating_external_writes(tmp_pat
                                   SETUPAIV2_QUEUE_RUNTIME_IMAGE=packet['runtime_image']))
         assert process.returncode == 0, process.stderr[-3000:] + process.stdout[-2000:]
         reports.append(json.loads(process.stdout))
-    assert reports[0]['result'] == reports[1]['result']
+    # Re-entry observes a saved stop during admission, not its original stage.
+    assert reports[0]['completion'] == reports[1]['completion']
+    assert reports[0]['evidence'] == reports[1]['evidence']
+    assert reports[0]['result_review'] == reports[1]['result_review']
+    assert reports[0]['result'].get('stop_reason') == reports[1]['result'].get('stop_reason')
     assert reports[0]['stage'] == expected
     assert [r['synthetic_runner_calls'] for r in reports] == [3, 0]
     assert reports[0]['effects'] == reports[1]['effects']

@@ -25,6 +25,10 @@ class EvidenceTests(unittest.TestCase):
         self.assertTrue(proof['met'])
         self.assertEqual(proof['history']['a191_buy_sell']['applicability'], 'applicable')
         self.assertEqual(proof['accepted'], rows[1]['accepted'])
+        failed_current = observations | {'a191_buy_sell': dict(binding=binding, status='failed',
+            scope='synthetic', urls=['https://example.invalid/new-failure'])}
+        self.assertFalse(evaluate(rows, binding, failed_current, history=history,
+                                  files=files)[rows[1]['criterion']]['met'])
         for path in files:
             with self.subTest(changed=path):
                 changed = evaluate(rows, binding, observations, history=history,
