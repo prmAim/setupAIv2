@@ -25,6 +25,14 @@ class EvidenceTests(unittest.TestCase):
         self.assertTrue(proof['met'])
         self.assertEqual(proof['history']['a191_buy_sell']['applicability'], 'applicable')
         self.assertEqual(proof['accepted'], rows[1]['accepted'])
+        absent = evaluate(rows, binding, observations | {'a191_buy_sell': None},
+                          history=history, files=files)[rows[1]['criterion']]
+        self.assertTrue(absent['met'])
+        self.assertNotIn('current verification:', absent['details'])
+        absent_changed = evaluate(rows, binding, observations | {'a191_buy_sell': None},
+            history=history, files=files | {'pom.xml': b'changed'})[rows[1]['criterion']]
+        self.assertFalse(absent_changed['met'])
+        self.assertIn('current verification required', absent_changed['remainder'])
         failed_current = observations | {'a191_buy_sell': dict(binding=binding, status='failed',
             scope='synthetic', urls=['https://example.invalid/new-failure'])}
         self.assertFalse(evaluate(rows, binding, failed_current, history=history,

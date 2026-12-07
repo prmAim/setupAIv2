@@ -77,7 +77,7 @@ def evaluate(rows, binding, observations, *, history=None, files=None):
                 + 'Current tree: ' + binding['tree'] + '; '
                 + ', '.join(name + ': ' + item['applicability']
                             + ('; current verification: ' + str(observations[name].get('status', 'unconfirmed'))
-                               if name in observations else '')
+                               if isinstance(observations.get(name), dict) else '')
                             for name, item in historical.items()),
             urls=list(dict.fromkeys(urls)), remainder=('Missing: ' + ', '.join(missing)
                 + '; ' + row['remainder']) if missing else '')
