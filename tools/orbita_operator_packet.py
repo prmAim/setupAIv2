@@ -131,10 +131,13 @@ def main(argv=None):
     for action in ('inspect', 'launch'):
         sub.add_parser(action).add_argument('--packet', required=True, type=Path)
     for action in ('rehearse', 'rehearse-host', 'rehearse-candidate', 'rehearse-candidate-host',
-                   'rehearse-completion', 'rehearse-completion-host'):
+                   'rehearse-completion', 'rehearse-completion-host', 'rehearse-pair', 'rehearse-pair-host'):
         rehearse = sub.add_parser(action)
         rehearse.add_argument('--packet', required=True, type=Path)
         rehearse.add_argument('--root', required=True, type=Path)
+        if action in ('rehearse-pair', 'rehearse-pair-host'):
+            from tools.verify_profile_queue_pair import SCENARIOS
+            rehearse.add_argument('--scenario', choices=SCENARIOS, default='merge-merge')
         if action in ('rehearse-completion', 'rehearse-completion-host'):
             from tools.verify_profile_queue_completion import SCENARIOS
             rehearse.add_argument('--scenario', choices=SCENARIOS, default='current')
@@ -150,14 +153,18 @@ def main(argv=None):
                 stream.write(canonical(dict(packet=packet, digest=fingerprint(packet))) + '\n')
         else:
             packet = read_packet(args.packet)
-            if args.action not in ('rehearse', 'rehearse-candidate', 'rehearse-completion') and packet['operator_commit'] != local_revision():
+            if args.action not in ('rehearse', 'rehearse-candidate', 'rehearse-completion', 'rehearse-pair') and packet['operator_commit'] != local_revision():
                 raise ScopeStop('queue_operator_revision_changed')
-        if args.action in ('rehearse', 'rehearse-candidate', 'rehearse-completion'):
+        if args.action in ('rehearse', 'rehearse-candidate', 'rehearse-completion', 'rehearse-pair'):
             # The trusted host mounts git archive(operator_commit) read-only and
             # passes its revision; the runtime has no Git or host checkout access.
             if (os.environ.get('SETUPAIV2_QUEUE_OPERATOR_COMMIT') != packet['operator_commit']
                     or os.environ.get('SETUPAIV2_QUEUE_RUNTIME_IMAGE') != packet['runtime_image']):
                 raise ScopeStop('queue_operator_revision_changed')
+            if args.action == 'rehearse-pair':
+                from tools.verify_profile_queue_pair import rehearse
+                print(canonical(rehearse(args.root / 'orbita' / 'pair', packet, args.scenario)))
+                return 0
             if args.action == 'rehearse-candidate':
                 from tools.verify_profile_queue_candidate import rehearse
                 print(canonical(rehearse(args.root / 'orbita' / 'candidate', packet)))
@@ -169,7 +176,7 @@ def main(argv=None):
             from tools.verify_profile_queue import main as rehearsal
             rehearsal(['--root', str(args.root), '--packet', str(args.packet)])
             return 0
-        if args.action in ('launch', 'rehearse-host', 'rehearse-candidate-host', 'rehearse-completion-host'):
+        if args.action in ('launch', 'rehearse-host', 'rehearse-candidate-host', 'rehearse-completion-host', 'rehearse-pair-host'):
             from tools.orbita_operator_launch import launch_queue
             return launch_queue(args, packet, offline=args.action != 'launch')
         print(canonical(dict(status='passed', packet=fingerprint(packet), authorized=False,

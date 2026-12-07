@@ -2,6 +2,8 @@
 from tools.cycle_closeout import IssueCloseout
 from tools.cycle_recovery import finish_cycle, fingerprint
 from tools.project_gate import tree_id
+from tools.cycle_next import NextWork
+from tools.select_issue import select
 
 
 def finish_unchanged(controller, run, state, claim, goal, baseline, modes, authorize, save):
@@ -35,8 +37,15 @@ def finish_unchanged(controller, run, state, claim, goal, baseline, modes, autho
             return IssueCloseout(goal, proof, remote, allowed, owner=controller.owner).finish(
                 recovery, identity, progress)
 
+    def select_next():
+        return project.queue_window.selection(select([controller.name],
+            {controller.name: controller.profile}, controller.github))
+
+    next_work = (NextWork(select_next, project.receiver, lambda: authorize('next') and verify(expected))
+                 if project.next_enabled else None)
     completion = finish_cycle(controller.recovery, run, expected, None, verify, [],
-        budget=controller.policy['budget'], ci=project.ci, closeout=Closeout(), no_changes=True)
+        budget=controller.policy['budget'], ci=project.ci, closeout=Closeout(), no_changes=True,
+        next_work=next_work)
     save(completion=completion)
     if completion['next_action'] == 'stop':
         project.queue_window.stop(completion.get('stop_reason') or 'queue_completion_unconfirmed')

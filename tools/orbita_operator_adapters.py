@@ -8,14 +8,14 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
-from tools.cycle_recovery import Recovery, canonical, fingerprint, result_review_ready
+from tools.cycle_recovery import Recovery, canonical, fingerprint, result_review_ready, completion_ready, completion_sha
 from tools.deerflow_skills import bundle_digest
 from tools.draft import Draft
 from tools.operator_project import OperatorProject
 from tools.orbita_operator_candidate import QueueCandidate
 from tools.orbita_operator_it_policy import candidate_binding, check_candidate
-from tools.orbita_operator_packet import validate
-from tools.orbita_operator_queue import ScopeStop, claim_profile
+from tools.orbita_operator_packet import validate, task_for
+from tools.orbita_operator_queue import ScopeStop, claim_profile, confirmed_predecessor
 from tools.orbita_queue_window import QueueWindow
 from tools.profile_cycle import ProfileCycle
 from tools.project_gate import tree_id
@@ -30,13 +30,22 @@ class QueueProfile:
     image: str
 
 
+def task_base(packet, task, recovery):
+    """Resolve only a completed predecessor and its confirmed run assignment."""
+    if task['issue'] == 20:
+        return packet['initial_revision'], packet['initial_tree']
+    previous = confirmed_predecessor(recovery, packet['repository'], task['predecessor'], task['run'])
+    return completion_sha(previous), previous['binding']['expected']['tree']
+
+
 @dataclass(frozen=True)
 class QueueProject(OperatorProject):
     packet: dict | None = None
     queue_window: object = None
     bind_claim: object = None
     candidate_only: bool = True
-    next_enabled = False
+    receiver: object = None
+    next_enabled: bool = False
     stop_on_completion_refusal = True
     evidence_matrix: tuple = ()
     no_changes: bool = False
@@ -52,7 +61,7 @@ class QueueProject(OperatorProject):
             modes=self.file_modes, skills=self.role.profile_digest, bundle=bundle_digest(self.role.bundle),
             models=[model.model_dump(mode='json') for model in self.role.app_config.models],
             retry_max_attempts=self.role.app_config.llm_call.retry_max_attempts,
-            evidence_matrix=self.evidence_matrix, no_changes=self.no_changes))
+            evidence_matrix=self.evidence_matrix, no_changes=self.no_changes, next_enabled=self.next_enabled))
 
     def admit(self, cycle, task, claim):
         packet = self.packet
@@ -60,10 +69,11 @@ class QueueProject(OperatorProject):
             validate(packet)
         except ScopeStop:
             self.queue_window.stop('queue_adapter_binding_changed')
-        if (task != self.queue_window.expected_task() or cycle.revision != packet['initial_revision']
+        revision, tree = task_base(packet, task_for(packet, self.queue_window.number), cycle.recovery)
+        if (task != self.queue_window.expected_task() or cycle.revision != revision
                 or cycle.profile['repo'] != packet['repository'] or cycle.owner != packet['owner']
-                or self.draft.profile.project_tree != packet['initial_tree']
-                or tree_id(self.baseline, self.file_modes) != packet['initial_tree']
+                or self.draft.profile.project_tree != tree
+                or tree_id(self.baseline, self.file_modes) != tree
                 or bundle_digest(self.role.bundle) != packet['skills_bundle']
                 or self.scope(cycle.profile, cycle.policy, cycle.owner, cycle.revision) != self.approval):
             self.queue_window.stop('queue_adapter_binding_changed')
@@ -76,15 +86,16 @@ class QueueProject(OperatorProject):
 
 def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body, role,
                              github, post, runner, parent_date, completion=None):
-    """Build the first task only. Publication and closeout have no adapters yet."""
+    """Build one claim-bound task; a second task requires confirmed handoff."""
     from langchain_core.tools import tool
     packet, goal = json.loads(canonical([packet, goal]))
     validate(packet)
-    first = packet['tasks'][0]
-    if (goal.get('repository') != packet['repository'] or goal.get('issue_number') != 20
+    task = task_for(packet, goal.get('issue_number'))
+    if (task is None or goal.get('repository') != packet['repository']
             or not isinstance(goal.get('criteria'), list) or not goal['criteria']
-            or sha256(issue_body.encode()).hexdigest() != first['body_sha256']
-            or tree_id(baseline, modes) != packet['initial_tree'] or set(baseline) != set(modes)
+            or sha256(issue_body.encode()).hexdigest() != task['body_sha256']
+            or set(baseline) != set(modes)
+            or any(modes.get(path) != '100644' for path in task['profile']['writable_files'])
             or bundle_digest(role.bundle) != packet['skills_bundle']
             or not all(callable(port) for port in (github, post, runner))):
         raise ScopeStop('queue_adapter_inputs_changed')
@@ -92,10 +103,12 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
     state = Path(state)
     state.mkdir(parents=True, exist_ok=True)
     recovery = Recovery(state / 'controller.sqlite')
-    run = first['run']
+    revision, tree = task_base(packet, task, recovery)
+    if tree_id(baseline, modes) != tree:
+        raise ScopeStop('queue_adapter_inputs_changed')
+    run = task['run']
     window = QueueWindow(recovery, packet, run, repository=packet['repository'])
-    profile = QueueProfile(packet['repository'], 'main', packet['initial_revision'],
-                           packet['initial_tree'], packet['runner_image'])
+    profile = QueueProfile(packet['repository'], 'main', revision, tree, packet['runner_image'])
     selection = dict(version=2, repo=packet['repository'], base='main', order='number_ascending',
                      trusted_user_ids=[packet['owner']], required_skills=[], required_mcp=[])
     policy = dict(merge=False, budget=1, required_checks=['targeted', 'full'])
@@ -103,17 +116,18 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
     if completion is not None:
         from tools.orbita_queue_evidence import matrix
         from tools.orbita_queue_publication import QueuePublicationProfile
-        rows = tuple(matrix(20))
+        rows = tuple(matrix(task['issue']))
         if goal['criteria'] != [row['criterion'] for row in rows]:
             raise ScopeStop('queue_criteria_changed')
-        profile = QueuePublicationProfile(profile.revision, profile.project_tree, canonical(packet), profile.image)
+        profile = QueuePublicationProfile(profile.revision, profile.project_tree, canonical(packet), profile.image,
+                                           task['issue'])
         policy['merge'] = True
     current = {}
 
     def bind_claim(claim):
         bound = claim_profile(recovery, claim, repository=packet['repository'],
-                              revision=packet['initial_revision'], tree=packet['initial_tree'])
-        if claim['number'] != 20 or claim['run_id'] != run or claim['owner'] != packet['owner']:
+                              revision=revision, tree=tree, predecessor=task['predecessor'])
+        if claim['number'] != task['issue'] or claim['run_id'] != run or claim['owner'] != packet['owner']:
             raise ScopeStop('queue_task_changed')
         candidate = QueueCandidate(packet, bound, base, file_modes, recovery, goal, parent_date)
         current.update(candidate=candidate, bound=bound)
@@ -152,7 +166,7 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
         baseline=base, file_modes=file_modes, role=role, tools=(read_candidate, write_candidate),
         files=files, snapshot=snapshot, check=check, review=None, remote=None, ci=None, evidence=None,
         issue_remote_for_claim=None, permission=lambda phase, *_: phase in ('claim', 'engineering'),
-        target=goal, identity=dict(repository_id=packet['repository_id'], issue_node_id=first['node_id']),
+        target=goal, identity=dict(repository_id=packet['repository_id'], issue_node_id=task['node_id']),
         body_digest=fingerprint(issue_body), issue_snapshot=fingerprint([issue_body, goal]), approval='',
         verify_actor=None, packet=packet, queue_window=window, bind_claim=bind_claim)
     if completion is not None:
@@ -162,7 +176,7 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
         def evidence(sha):
             saved = recovery.progress('profile:' + run)
             expected = saved['expected']
-            binding = dict(repository=packet['repository'], issue=20, head=expected['head'],
+            binding = dict(repository=packet['repository'], issue=task['issue'], head=expected['head'],
                 tree=expected['tree'], criteria=fingerprint(rows))
             binding['main_sha' if project.no_changes else 'merge_sha'] = sha
             observations = completion['observations'](binding)
@@ -190,6 +204,7 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
             return proof
 
         project = replace(project, candidate_only=False, evidence_matrix=rows,
+            receiver=completion['receiver'], next_enabled=completion['receiver'] is not None,
             no_changes=completion['no_changes'],
             draft=replace(project.draft, publisher=completion['publisher']),
             review=completion['review'], remote=completion['merge_remote'],
@@ -206,11 +221,49 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
 
 def assemble_queue_completion(packet, *, publisher, review, merge_remote, ci_request,
                               observations, history, review_result, issue_remote_for_claim, permission,
-                              no_changes=False, **candidate):
-    """First task only; trusted operator ports supply every external effect."""
+                              no_changes=False, receiver=None, **candidate):
+    """Either task of the sealed pair; trusted ports supply every external effect."""
     if type(no_changes) is not bool:
         raise ScopeStop('queue_completion_mode_invalid')
     return assemble_queue_candidate(packet, **candidate, completion=dict(publisher=publisher,
         review=review, merge_remote=merge_remote, ci_request=ci_request, observations=observations,
-        history=history, review_result=review_result, no_changes=no_changes,
+        history=history, review_result=review_result, no_changes=no_changes, receiver=receiver,
         issue_remote_for_claim=issue_remote_for_claim, permission=permission))
+
+
+def execute_pair(first, build_second):
+    """Execute the sealed pair; the factory supplies trusted ports, never a task choice."""
+    packet, recovery = first.project.packet, first.recovery
+    validate(packet)
+    key = 'queue-pair:' + packet['tasks'][0]['run']
+    results = []
+
+    def report(status, reason=None):
+        return recovery.progress(key, dict(status=status, reason=reason, packet=fingerprint(packet),
+            skills_bundle=packet['skills_bundle'], results=results, night_enabled=False))
+
+    try:
+        result = first.run(packet['tasks'][0]['run'])
+        results.append(result)
+        if result.get('next_action') != 'dispatched':
+            return report('stopped', result.get('stop_reason') or 'queue_handoff_unconfirmed')
+        second_task = packet['tasks'][1]
+        revision, tree = task_base(packet, second_task, recovery)
+        task = recovery.handoff(second_task['predecessor'])['task']
+        files, modes = first.project.files(), first.project.file_modes
+        if tree_id(files, modes) != tree:
+            raise ScopeStop('queue_confirmed_tree_changed')
+        second = build_second(task, revision, dict(files), dict(modes))
+        if (second.recovery.path != recovery.path or second.project.packet != packet
+                or second.project.queue_window.run != second_task['run']
+                or second.revision != revision or second.project.next_enabled):
+            raise ScopeStop('queue_second_adapter_changed')
+        result = second.run(task['run_id'], task=task)
+        results.append(result)
+        completion = result.get('completion', {})
+        if (result.get('next_action') != 'closeout_confirmed' or not completion_ready(completion)
+                or not completion['closeout']['complete']):
+            return report('stopped', result.get('stop_reason') or 'queue_second_unconfirmed')
+        return report('completed')
+    except ScopeStop as error:
+        return report('stopped', str(error))
