@@ -117,7 +117,7 @@ GitHub хранит фактические статусы и критерии; �
   {
     "number": 110,
     "kind": "issue",
-    "role": "active",
+    "role": "completed",
     "successors": []
   },
   {
