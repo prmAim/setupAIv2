@@ -2,8 +2,6 @@
 import argparse
 import asyncio
 from dataclasses import asdict
-from datetime import datetime
-from hashlib import sha1
 import json
 import os
 from pathlib import Path
@@ -17,7 +15,7 @@ from tools.claim_issue import ForeignComment, PacketIssue
 from tools.cycle_recovery import Recovery, canonical, fingerprint
 from tools.deerflow_skills import bundle_digest
 from tools.draft_orbita import PATHS
-from tools.draft_github import draft_commit
+from tools.draft_github import draft_commit_id
 from tools.orbita_operator_github import OperatorGitHub
 from tools import orbita_operator_recovery as resume
 from tools.orbita_pilot_worker import PilotStop, PilotWindow, RunnerDeadline, RUN_SECONDS
@@ -133,13 +131,7 @@ class Candidate:
         tree = tree_id(self.files(), self.modes)
         head = PROFILE.revision
         if tree != PROFILE.project_tree:
-            payload = draft_commit(head, tree, self.run, self.parent_date)
-            author = payload['author']
-            timestamp = int(datetime.fromisoformat(author['date']).timestamp())
-            actor = f"{author['name']} <{author['email']}> {timestamp} +0000"
-            commit = (f"tree {tree}\nparent {head}\nauthor {actor}\ncommitter {actor}\n\n"
-                      f"{payload['message']}\n").encode()
-            head = sha1(b'commit %d\0' % len(commit) + commit).hexdigest()
+            head = draft_commit_id(head, tree, self.run, self.parent_date)
         return dict(tree=tree, head=head)
 
     def tools(self):

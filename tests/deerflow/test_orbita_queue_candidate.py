@@ -186,3 +186,21 @@ def test_adapter_input_drift_stops_before_effects(tmp_path, monkeypatch, changed
     result = cycle.run(packet['tasks'][0]['run'])
     assert result['stop_reason'] == 'queue_adapter_binding_changed'
     assert observed == runs == remote.effects == []
+
+
+def test_reconstructed_adapter_cannot_erase_rebinding_refusal(tmp_path, monkeypatch):
+    from tools.orbita_operator_adapters import assemble_queue_candidate
+    cycle, packet, _, runs, remote, _ = candidate_fixture(tmp_path, monkeypatch, grant_candidate=True)
+    run = packet['tasks'][0]['run']
+    assert cycle.run(run)['next_action'] == 'candidate_prepared'
+    def rebuild(goal):
+        return assemble_queue_candidate(packet, state=tmp_path / 'queue', baseline=cycle.project.baseline,
+            modes=cycle.project.file_modes, goal=goal, issue_body='', role=cycle.project.role,
+            github=cycle.github, post=cycle.post,
+            runner=lambda *a, **k: pytest.fail('confirmed runner must not repeat'),
+            parent_date='2026-12-07T00:00:00Z')
+    changed = rebuild(cycle.project.target | dict(decisions=['changed after restart']))
+    assert changed.run(run)['next_action'] == 'stop'
+    original = rebuild(cycle.project.target)
+    assert original.run(run)['next_action'] == 'stop'
+    assert len(runs) == 3 and remote.effects == ['claim']

@@ -1,10 +1,8 @@
 """Claim-bound replacement tools over a pinned tree, with no filesystem access."""
-from datetime import datetime
-from hashlib import sha1
 import json
 
 from tools.cycle_recovery import canonical, fingerprint
-from tools.draft_github import draft_commit
+from tools.draft_github import draft_commit_id
 from tools.orbita_operator_it_policy import candidate_binding
 from tools.orbita_operator_queue import ScopeStop, candidate_files
 
@@ -47,13 +45,7 @@ class QueueCandidate:
         context = candidate_binding(self.packet, self.bound, self.base, self.files(), self.modes)
         tree, head = context['tree'], self.bound['revision']
         if tree != self.bound['tree']:
-            payload = draft_commit(head, tree, self.run, self.parent_date)
-            author = payload['author']
-            timestamp = int(datetime.fromisoformat(author['date']).timestamp())
-            actor = f"{author['name']} <{author['email']}> {timestamp} +0000"
-            commit = (f"tree {tree}\nparent {head}\nauthor {actor}\ncommitter {actor}\n\n"
-                      f"{payload['message']}\n").encode()
-            head = sha1(b'commit %d\0' % len(commit) + commit).hexdigest()
+            head = draft_commit_id(head, tree, self.run, self.parent_date)
         return dict(tree=tree, head=head)
 
     def tools(self):

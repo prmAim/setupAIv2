@@ -62,6 +62,10 @@ class QueueProject(OperatorProject):
                 or bundle_digest(self.role.bundle) != packet['skills_bundle']
                 or self.scope(cycle.profile, cycle.policy, cycle.owner, cycle.revision) != self.approval):
             self.queue_window.stop('queue_adapter_binding_changed')
+        saved = cycle.recovery.initial_progress('queue-adapter:' + self.queue_window.run,
+                                                dict(approval=self.approval))
+        if saved != dict(approval=self.approval):
+            self.queue_window.stop('queue_adapter_binding_changed')
         return None
 
 
