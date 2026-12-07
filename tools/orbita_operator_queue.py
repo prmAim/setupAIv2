@@ -2,10 +2,11 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
-from tools.cycle_recovery import fingerprint
+from tools.cycle_recovery import fingerprint, completion_ready
 from tools.select_issue import Diagnostic, unique_object
 
 REVISION = '7ef9a6d82f6c9be33dbe42a6dc0b113ef2e521b9'
@@ -32,6 +33,46 @@ def profile_for(number):
     raise ScopeStop('unknown_offline_issue')
 
 
+def claim_profile(recovery, claim, *, repository, revision, tree, predecessor=None):
+    """Bind a verified controller claim to its scope and durable predecessor.
+
+    The caller owns claim verification and exports the exact revision locally.
+    This receipt grants neither live execution nor IT access to a new tree.
+    """
+    if (claim.get('repo') != repository or type(claim.get('number')) is not int
+            or not re.fullmatch('[a-f0-9]{32}', str(claim.get('run_id')))
+            or any(type(claim.get(k)) is not int or claim[k] <= 0 for k in ('owner', 'claim_id'))
+            or any(not re.fullmatch('[a-f0-9]{40}', str(v)) for v in (revision, tree))):
+        raise ScopeStop('queue_claim_invalid')
+    profile = profile_for(claim['number'])
+    previous = None
+    if claim['number'] == 20:
+        if predecessor is not None or revision != REVISION:
+            raise ScopeStop('queue_initial_base_changed')
+    else:
+        if not re.fullmatch('[a-f0-9]{32}', str(predecessor)) or predecessor == claim['run_id']:
+            raise ScopeStop('queue_predecessor_required')
+        previous = recovery.progress(predecessor) or {}
+        assignment = recovery.handoff(predecessor)
+        task = dict(repository=repository, issue_number=21, run_id=claim['run_id'], ready=True)
+        if (not completion_ready(previous) or not previous['closeout']['complete']
+                or previous.get('next_action') != 'dispatched'
+                or previous['binding']['expected']['repository'] != repository
+                or previous['binding']['expected']['issue_number'] != 20
+                or previous['binding']['expected']['base'] != 'main'
+                or assignment != dict(task=task) or previous.get('task') != task
+                or previous['merge_commit'] != revision):
+            raise ScopeStop('queue_predecessor_unconfirmed')
+    receipt = dict(claim=claim, packet=PACKET_DIGEST, profile=profile,
+                   revision=revision, tree=tree, predecessor=predecessor,
+                   predecessor_digest=fingerprint(previous) if previous else None,
+                   live_authorized=False)
+    key = 'queue-profile:' + claim['run_id']
+    if recovery.initial_progress(key, receipt) != receipt:
+        raise ScopeStop('queue_claim_profile_changed')
+    return receipt
+
+
 def candidate_files(profile, base, edits):
     if not isinstance(edits, dict) or not edits.keys() <= set(profile['writable_files']) & base.keys():
         raise ScopeStop('write_outside_issue_scope')
@@ -49,6 +90,9 @@ def main(argv):
     parser.add_argument('--issue', type=int, required=True, choices=(20, 21))
     parser.add_argument('--repository', type=Path, required=True)
     parser.add_argument('--edits-stdin', action='store_true', help='Read a JSON object of UTF-8 replacements')
+    parser.add_argument('--controller-state', type=Path, help='Existing offline controller SQLite checkpoint')
+    parser.add_argument('--run', help='Claim run in that checkpoint')
+    parser.add_argument('--predecessor', help='Completed run for issue 20 (required for claimed issue 21)')
     args = parser.parse_args(argv)
     try:
         return execute(args)
@@ -66,11 +110,32 @@ def execute(args):
     from tools.verify_orbita_postgres import check_it_coverage, run_reviewed
 
     profile = profile_for(args.issue)
+    revision, expected_tree = REVISION, TREE
+    receipt = None
+    if args.controller_state is not None:
+        from tools.cycle_recovery import Recovery
+        if not args.controller_state.is_file() or not re.fullmatch('[a-f0-9]{32}', str(args.run)):
+            raise ScopeStop('queue_checkpoint_required')
+        recovery = Recovery(args.controller_state)
+        saved = recovery.progress('profile:' + args.run) or {}
+        claim = saved.get('claim', {})
+        bound = saved.get('claim_profile') or {}
+        if (claim.get('number') != args.issue or claim.get('run_id') != args.run
+                or saved.get('binding', {}).get('profile', {}).get('repo') != 'prmAim/orbita'
+                or bound.get('claim') != claim):
+            raise ScopeStop('queue_checkpoint_claim_mismatch')
+        revision, expected_tree = bound.get('revision'), bound.get('tree')
+        receipt = claim_profile(recovery, claim, repository='prmAim/orbita', revision=revision,
+                                tree=expected_tree, predecessor=args.predecessor)
+        if receipt != bound or saved['binding'].get('revision') != revision:
+            raise ScopeStop('queue_checkpoint_profile_mismatch')
+    elif args.run is not None or args.predecessor is not None:
+        raise ScopeStop('queue_checkpoint_required')
     try:
-        base, modes, tree = export_tree(args.repository, REVISION, expected_tree=TREE)
+        base, modes, tree = export_tree(args.repository, revision, expected_tree=expected_tree)
     except (OSError, subprocess.SubprocessError):
         raise ScopeStop('offline_git_objects_unavailable') from None
-    if tree != TREE or any(modes.get(p) != '100644' for p in profile['writable_files']):
+    if tree != expected_tree or any(modes.get(p) != '100644' for p in profile['writable_files']):
         raise ScopeStop('offline_baseline_changed')
     edits = {}
     if args.edits_stdin:
@@ -80,8 +145,10 @@ def execute(args):
         edits = json.loads(data, object_pairs_hook=unique_object)
     candidate = candidate_files(profile, base, edits)
     current = tree_id(candidate, modes)
-    result = dict(issue=args.issue, revision=REVISION, tree=current, packet=PACKET_DIGEST,
+    result = dict(issue=args.issue, revision=revision, tree=current, packet=PACKET_DIGEST,
                   edited=sorted(edits), live_authorized=False, reports=[])
+    if receipt is not None:
+        result['claim_profile'] = receipt
     if args.action == 'check':
         if current != TREE:
             raise ScopeStop('candidate_requires_it_review')

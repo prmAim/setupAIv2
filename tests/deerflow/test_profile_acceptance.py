@@ -44,8 +44,15 @@ def test_two_issues_and_another_profile_use_one_controller_without_manual_handof
     packet = scope_packet()
     for run, scope in zip((first, second), packet['profiles'], strict=True):
         assert run['constraints'] == ['offline', fingerprint([packet['repository'], packet['snapshot_main'], scope])]
+        bound = run['claim_profile']
+        assert bound['profile'] == scope
+        assert bound['claim']['number'] == scope['issue']
+        assert bound['revision'] == run['base']
+        assert bound['live_authorized'] is False
     assert first['task']['issue_number'] == 21
     assert first['counts']['20']['effects']['close'] == 1
     assert not first['counts']['21']['requests']
     assert not second['task'] and second['counts']['21']['effects']['claim'] == 1
     assert second['base'] == first['merge']
+    assert second['claim_profile']['predecessor'] == first['claim_profile']['claim']['run_id']
+    assert second['claim_profile']['predecessor_digest']

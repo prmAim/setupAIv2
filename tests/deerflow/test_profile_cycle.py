@@ -220,6 +220,31 @@ def test_merge_denied_preserves_wait_and_resume_does_not_repeat_model_or_pr(tmp_
     assert result['approvals'] is None
 
 
+def test_claim_profile_is_saved_before_role_and_cannot_disappear_on_resume(tmp_path):
+    cycle, fixture, remote = fixture_cycle(tmp_path, merge=False)
+    cycle.project.claim_profile = lambda claim: dict(claim=claim, scope='offline fixture')
+    with patch('deerflow.subagents.executor.create_chat_model', return_value=fixture.model), \
+            patch('tools.project_gate.isolated', side_effect=fixture.broker):
+        assert cycle.run(RUN)['next_action'] == 'wait_merge'
+        saved = cycle.recovery.progress('profile:' + RUN)
+        assert saved['claim_profile']['claim'] == saved['claim']
+        calls, effects = list(fixture.seen), list(remote.effects)
+        del cycle.project.claim_profile
+        assert cycle.run(RUN)['next_action'] == 'stop'
+        assert fixture.seen == calls and remote.effects == effects
+
+
+def test_unconfirmed_claim_profile_stops_before_role(tmp_path):
+    cycle, fixture, remote = fixture_cycle(tmp_path)
+    def refused(claim):
+        raise ValueError('predecessor unconfirmed')
+    cycle.project.claim_profile = refused
+    result = cycle.run(RUN)
+    assert result['next_action'] == 'stop'
+    assert not fixture.seen
+    assert remote.effects == ['claim']
+
+
 def test_foreign_comment_between_ref_and_pr_survives_restart(tmp_path):
     cycle, fixture, remote = fixture_cycle(tmp_path)
     create_ref = remote.create_ref
