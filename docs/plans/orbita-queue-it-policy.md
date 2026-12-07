@@ -127,6 +127,8 @@ python3 -B -m tools.orbita_operator queue-packet rehearse-host --packet /private
 
 Каталог `--root` выделен только под синтетический журнал. При первом входе он
 пуст, при восстановлении содержит только каталоги `orbita` и `fortune`.
+Host запускается с ненулевыми UID/GID и должен владеть журналом; worker получает
+те же UID/GID, чтобы восстановление файлов не требовало capabilities владельца root.
 Host держит блокировку каталога и подключает его в `/state`; код, bundle,
 фикстуры и копия пакета доступны только для чтения. Контейнер не получает
 credentials, том Codex или Docker socket, работает с сетью none. Launcher

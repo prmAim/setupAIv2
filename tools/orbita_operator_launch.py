@@ -82,6 +82,13 @@ def archived_worker_source(expected_revision, *, include_tests=False):
         yield source
 
 
+def queue_user(state):
+    uid, gid = os.getuid(), os.getgid()
+    if uid == 0 or gid == 0 or state.stat().st_uid != uid:
+        raise PilotStop('queue_owner_unconfirmed')
+    return f'{uid}:{gid}'
+
+
 def launch_queue(args, packet, *, offline=False):
     """Host composition for the disabled pair; only fixture execution is wired."""
     from tools.orbita_operator_packet import validate, local_revision
@@ -96,6 +103,7 @@ def launch_queue(args, packet, *, offline=False):
         raise PilotStop('invalid_mount_path')
     args.root.mkdir(parents=True, exist_ok=True)
     state = args.root.resolve(strict=True)
+    user = queue_user(state)
     if any(path.name not in ('orbita', 'fortune') or path.is_symlink() or not path.is_dir()
            for path in state.iterdir()):
         raise PilotStop('unexpected_queue_state')
@@ -110,7 +118,7 @@ def launch_queue(args, packet, *, offline=False):
             raise PilotStop('operator_dependency_changed')
         reconcile_worker(docker, name, binding, image)
         worker = ['create', '--name', name, '--label', 'setupai.orbita.pilot=' + binding,
-            *WORKER_LIMITS, '--network=none',
+            *WORKER_LIMITS, '--network=none', '--user=' + user, '--env=HOME=/tmp',
             '--env=PYTHONPATH=/probe:/tests:/opt/setupaiv2-runtime',
             '--env=SETUPAIV2_QUEUE_OPERATOR_COMMIT=' + packet['operator_commit'],
             '--env=SETUPAIV2_QUEUE_RUNTIME_IMAGE=' + image,

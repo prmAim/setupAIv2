@@ -148,6 +148,7 @@ class QueueBudgetTests(unittest.TestCase):
             return self.packet['runtime_image'] if 'inspect' in command else 'c' * 64
         with patch('tools.orbita_operator_packet.local_revision', return_value=self.packet['operator_commit']), \
                 patch.object(launcher.sys, 'platform', 'linux'), patch.object(launcher, 'locked', archive), \
+                patch.object(launcher, 'queue_user', return_value='1000:1000', create=True), \
                 patch.object(launcher, 'archived_worker_source', archive), \
                 patch.object(launcher, 'reconcile_worker'), \
                 patch.object(launcher.subprocess, 'check_output', side_effect=output), \
@@ -157,11 +158,23 @@ class QueueBudgetTests(unittest.TestCase):
         create = observed[-1]
         self.assertIn('--network=none', create)
         self.assertIn('--read-only', create)
+        self.assertIn('--user=1000:1000', create)
         mounts = [create[i + 1] for i, arg in enumerate(create) if arg == '--mount']
         self.assertTrue(all('type=bind' in item for item in mounts))
         self.assertTrue(all(item.endswith(',readonly') for item in mounts if 'target=/state' not in item))
         self.assertFalse(any('docker.sock' in item or '/run/codex' in item or 'secret' in item for item in mounts))
         self.assertEqual(run.call_args.args[0][-3:], ['rm', '-f', 'c' * 64])
+
+    def test_offline_worker_uses_nonroot_journal_owner(self):
+        state = SimpleNamespace(stat=lambda: SimpleNamespace(st_uid=1000))
+        with patch.object(launcher.os, 'getuid', return_value=1000, create=True), \
+                patch.object(launcher.os, 'getgid', return_value=1000, create=True):
+            self.assertEqual(launcher.queue_user(state), '1000:1000')
+        for uid, gid in [(0, 0), (1001, 1000), (1000, 0)]:
+            with patch.object(launcher.os, 'getuid', return_value=uid, create=True), \
+                    patch.object(launcher.os, 'getgid', return_value=gid, create=True), \
+                    self.assertRaisesRegex(pilot.PilotStop, 'queue_owner_unconfirmed'):
+                launcher.queue_user(state)
 
 
 if __name__ == '__main__':
