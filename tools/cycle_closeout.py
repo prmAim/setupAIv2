@@ -1,7 +1,7 @@
 """Criteria-bound Issue closeout. No live transport or implicit write authority."""
 import json
 
-from tools.cycle_recovery import canonical, fingerprint
+from tools.cycle_recovery import canonical, fingerprint, completion_sha
 
 
 class CloseoutConflict(ValueError):
@@ -48,7 +48,7 @@ class IssueCloseout:
         if state and state.get('journaled_writes', False) != journaled:
             return stop('closeout_binding_changed')
         criteria = self.goal.get('criteria')
-        sha = progress['merge_commit']
+        sha = completion_sha(progress)
         if (not isinstance(criteria, list) or not criteria
                 or any(not isinstance(c, str) or not c for c in criteria)
                 or len(set(criteria)) != len(criteria) or set(self.evidence) != set(criteria)):
@@ -65,14 +65,17 @@ class IssueCloseout:
         checked = [c for c in criteria if self.evidence[c]['met']]
         remaining = {c: self.evidence[c]['remainder'] for c in criteria if c not in checked}
         marker = f"<!-- setupai:report {fingerprint([run, self.binding, sha])} -->"
-        summary = '\n'.join([f"[PR #{expected['pr']}](https://github.com/{expected['repository']}/pull/{expected['pr']}); merge {sha}",
+        unchanged = progress.get('outcome') == 'no_changes'
+        title = (f'Result without changes; verified main {sha}' if unchanged else
+                 f"[PR #{expected['pr']}](https://github.com/{expected['repository']}/pull/{expected['pr']}); merge {sha}")
+        summary = '\n'.join([title,
             marker,
             *[f"- [{'x' if c in checked else ' '}] {c}: " + ', '.join(self.evidence[c]['urls'])
               + ('; ' + self.evidence[c]['details'] if self.evidence[c].get('details') else '')
               + (f"; remains: {remaining[c]}" if c in remaining else '') for c in criteria],
             'CI: ' + ', '.join(r['html_url'] for r in progress['main_ci']['runs'])])
         state = state | dict(format='comment-report-v1', binding=self.binding, prepared=dict(checked=checked, remaining=remaining,
-            summary=summary, merge_commit=sha), receipts=state.get('receipts', {}))
+            summary=summary, **({'verified_main': sha} if unchanged else {'merge_commit': sha})), receipts=state.get('receipts', {}))
         progress['closeout'] = state
         if journaled:
             state['journaled_writes'] = True

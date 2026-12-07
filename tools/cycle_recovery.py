@@ -237,7 +237,7 @@ def checks_ready(head, checks, required_checks):
 
 
 def finish_cycle(recovery, run, expected, remote, recheck, candidates, *, budget,
-                 ci=None, now=None, timeout=1800, closeout=None, next_work=None):
+                 ci=None, now=None, timeout=1800, closeout=None, next_work=None, no_changes=False):
     """Offline completion controller; all remote and policy capabilities injected."""
     previous = recovery.progress(run) or {}
     if budget <= 0:
@@ -250,15 +250,24 @@ def finish_cycle(recovery, run, expected, remote, recheck, candidates, *, budget
     if previous.get('stop_reason') == 'ci_deadline_exceeded':
         return previous
     binding = dict(expected=expected, ci=ci.binding if ci else None)
+    if no_changes:
+        binding['outcome'] = 'no_changes'
     if previous.get('binding', binding) != binding:
         return recovery.progress(run, previous | dict(next_action='stop', stop_reason='binding_changed'))
-    status = reconcile_merge(recovery, run + ':merge', expected, remote, recheck)
-    progress = previous | dict(binding=binding, next_action='stop',
-                               stop_reason=None if status == 'merged' else status, merge=status)
-    recovery.progress(run, progress)
-    if status != 'merged':
-        return recovery.progress(run)
-    progress['merge_commit'] = recovery.progress(run + ':merge')['merge_commit']
+    if no_changes:
+        progress = previous | dict(binding=binding, next_action='stop', stop_reason=None,
+                                   outcome='no_changes', verified_main=expected['head'])
+        if 'pr' in expected or not recheck(expected):
+            return recovery.progress(run, progress | dict(stop_reason='main_verification_failed'))
+    else:
+        status = reconcile_merge(recovery, run + ':merge', expected, remote, recheck)
+        progress = previous | dict(binding=binding, next_action='stop',
+                                   stop_reason=None if status == 'merged' else status, merge=status)
+        recovery.progress(run, progress)
+        if status != 'merged':
+            return recovery.progress(run)
+        progress['merge_commit'] = recovery.progress(run + ':merge')['merge_commit']
+        progress['outcome'] = 'merged'
     if ci is None:
         return recovery.progress(run, progress | dict(stop_reason='main_ci_required'))
     if ci.repository != expected['repository']:
@@ -268,7 +277,7 @@ def finish_cycle(recovery, run, expected, remote, recheck, candidates, *, budget
     if now >= progress['ci_deadline'] and previous.get('main_ci', {}).get('status') != 'success':
         return recovery.progress(run, progress | dict(stop_reason='ci_deadline_exceeded'))
     try:
-        observation = ci.observe(progress['merge_commit'], expected['base'])
+        observation = ci.observe(completion_sha(progress), expected['base'])
     except (ValueError, ConnectionError, TimeoutError) as error:
         reason = str(error) if isinstance(error, CIObservationError) else 'ci_observation_failed'
         return recovery.progress(run, progress | dict(stop_reason=reason))
@@ -292,6 +301,35 @@ def finish_cycle(recovery, run, expected, remote, recheck, candidates, *, budget
     return progress
 
 
+def completion_sha(progress):
+    """Keep verified main distinct from a newly observed merge commit."""
+    return progress['verified_main'] if progress.get('outcome') == 'no_changes' else progress['merge_commit']
+
+
+def result_review_ready(receipt, review):
+    """Shared admission and recovery contract for an independent result review."""
+    return (isinstance(review, dict) and review.get('binding') == fingerprint(receipt)
+            and review.get('approved') is True and review.get('independent') is True
+            and isinstance(review.get('reviewer'), str) and bool(review['reviewer'].strip())
+            and isinstance(review.get('findings'), list))
+
+
+def unchanged_result_ready(progress):
+    """Validate the saved independent review and per-criterion result at main."""
+    expected = progress['binding']['expected']
+    receipt = progress['result_verification']['receipt']
+    review = progress['result_verification']['review']
+    bound = receipt['binding']
+    proof = receipt['evidence']
+    return (result_review_ready(receipt, review)
+            and bound['repository'] == expected['repository'] and bound['issue'] == expected['issue_number']
+            and bound['head'] == expected['head'] and bound['tree'] == expected['tree']
+            and bound['main_sha'] == completion_sha(progress) and 'merge_sha' not in bound
+            and progress['closeout']['complete'] is True
+            and bool(proof) and set(proof) == set(progress['closeout']['prepared']['checked'])
+            and all(row['met'] is True and row['sha'] == completion_sha(progress) for row in proof.values()))
+
+
 def completion_ready(progress):
     """Check durable evidence consistency; never grants live permission."""
     try:
@@ -301,15 +339,25 @@ def completion_ready(progress):
         required = {'criteria', 'comment'} | ({'close'} if closeout['complete'] else set())
         if closeout.get('format') == 'comment-report-v1':
             required.remove('criteria')
-        return (progress['merge'] == 'merged' and progress['main_ci']['status'] == 'success'
+        unchanged = progress.get('outcome') == 'no_changes'
+        outcome_ready = (progress['binding'].get('outcome') == 'no_changes'
+                         and not progress.get('stop_reason') and progress.get('next_action') != 'stop'
+                         and 'pr' not in expected and 'merge_commit' not in progress
+                         and completion_sha(progress) == expected['head']) if unchanged else progress['merge'] == 'merged'
+        if unchanged:
+            runs = progress['main_ci']['runs']
+            required_ci = progress['binding']['ci']['workflows']
+            outcome_ready = (outcome_ready and unchanged_result_ready(progress) and len(runs) == len(required_ci)
+                and {str(r['workflow_id']): r['path'] for r in runs} == required_ci)
+        return (outcome_ready and progress['main_ci']['status'] == 'success'
                 and bool(progress['main_ci']['runs'])
-                and all(r['head_sha'] == progress['merge_commit'] and r['event'] == 'push'
+                and all(r['head_sha'] == completion_sha(progress) and r['event'] == 'push'
                         and r['head_branch'] == expected['base'] and r['status'] == 'completed'
                         and r['conclusion'] == 'success' for r in progress['main_ci']['runs'])
                 and required <= closeout['receipts'].keys()
                 and readback['repository'] == expected['repository']
                 and readback['issue_number'] == expected['issue_number']
-                and readback['main_sha'] == progress['merge_commit']
+                and readback['main_sha'] == completion_sha(progress)
                 and readback['state'] == ('closed' if closeout['complete'] else 'open')
                 and (not closeout['complete'] or readback['state_reason'] == 'completed'))
     except (KeyError, TypeError, AttributeError):
