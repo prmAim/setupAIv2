@@ -66,7 +66,7 @@ class IssueCloseout:
         remaining = {c: self.evidence[c]['remainder'] for c in criteria if c not in checked}
         marker = f"<!-- setupai:report {fingerprint([run, self.binding, sha])} -->"
         unchanged = progress.get('outcome') == 'no_changes'
-        title = (f'Completed without changes; verified main {sha}' if unchanged else
+        title = (f'Result without changes; verified main {sha}' if unchanged else
                  f"[PR #{expected['pr']}](https://github.com/{expected['repository']}/pull/{expected['pr']}); merge {sha}")
         summary = '\n'.join([title,
             marker,

@@ -12,6 +12,21 @@ from tests.test_cycle_ci import MERGE_SHA, Transport, workflow
 
 
 class NoChangesTests(unittest.TestCase):
+    def test_partial_report_does_not_claim_completion(self):
+        remote = IssueRemote()
+        expected = {k: v for k, v in EXPECTED.items() if k != 'pr'} | dict(head=MERGE_SHA)
+        evidence = copy.deepcopy(EVIDENCE)
+        evidence['regression'].update(met=False, remainder='missing observation')
+        ci = MainCI('fixture/orbita', {10: '.github/workflows/ci.yml'}, Transport([workflow()]))
+        with tempfile.TemporaryDirectory() as tmp:
+            result = finish_cycle(Recovery(Path(tmp) / 'state.sqlite'), 'run', expected, None,
+                lambda _: True, [], budget=1, ci=ci, now=10, no_changes=True,
+                closeout=IssueCloseout(GOAL, evidence, remote, lambda: True, owner=123))
+            self.assertFalse(result['closeout']['complete'])
+            self.assertEqual(remote.effects, ['comment'])
+            self.assertNotIn('Completed', remote.comments[0])
+            self.assertIn('missing observation', remote.comments[0])
+
     def test_verified_main_closes_once_without_a_merge_identity(self):
         remote = IssueRemote()
         expected = {k: v for k, v in EXPECTED.items() if k != 'pr'} | dict(head=MERGE_SHA)
