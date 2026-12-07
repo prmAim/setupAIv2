@@ -306,6 +306,14 @@ def completion_sha(progress):
     return progress['verified_main'] if progress.get('outcome') == 'no_changes' else progress['merge_commit']
 
 
+def result_review_ready(receipt, review):
+    """Shared admission and recovery contract for an independent result review."""
+    return (isinstance(review, dict) and review.get('binding') == fingerprint(receipt)
+            and review.get('approved') is True and review.get('independent') is True
+            and isinstance(review.get('reviewer'), str) and bool(review['reviewer'].strip())
+            and isinstance(review.get('findings'), list))
+
+
 def unchanged_result_ready(progress):
     """Validate the saved independent review and per-criterion result at main."""
     expected = progress['binding']['expected']
@@ -313,9 +321,7 @@ def unchanged_result_ready(progress):
     review = progress['result_verification']['review']
     bound = receipt['binding']
     proof = receipt['evidence']
-    return (review['binding'] == fingerprint(receipt) and review['approved'] is True
-            and review['independent'] is True and isinstance(review['reviewer'], str)
-            and bool(review['reviewer'].strip()) and isinstance(review['findings'], list)
+    return (result_review_ready(receipt, review)
             and bound['repository'] == expected['repository'] and bound['issue'] == expected['issue_number']
             and bound['head'] == expected['head'] and bound['tree'] == expected['tree']
             and bound['main_sha'] == completion_sha(progress) and 'merge_sha' not in bound

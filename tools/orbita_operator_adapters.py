@@ -8,7 +8,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
-from tools.cycle_recovery import Recovery, canonical, fingerprint
+from tools.cycle_recovery import Recovery, canonical, fingerprint, result_review_ready
 from tools.deerflow_skills import bundle_digest
 from tools.draft import Draft
 from tools.operator_project import OperatorProject
@@ -185,10 +185,7 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
                     window.stop('queue_result_review_unconfirmed')
                 reviewed = completion['review_result'](json.loads(canonical(receipt)))
                 recovery.initial_progress(review_key, reviewed)
-            if (not isinstance(reviewed, dict) or reviewed.get('binding') != fingerprint(receipt)
-                    or reviewed.get('approved') is not True or reviewed.get('independent') is not True
-                    or not isinstance(reviewed.get('reviewer'), str) or not reviewed['reviewer'].strip()
-                    or not isinstance(reviewed.get('findings'), list)):
+            if not result_review_ready(receipt, reviewed):
                 window.stop('queue_result_review_unconfirmed')
             return proof
 
