@@ -130,7 +130,7 @@ def orbita_scope_digests(packet):
             for scope in packet['profiles']}
 
 
-def worker(root, repository, run, task=None):
+def worker(root, repository, run, task=None, packet_path=None):
     from test_profile_cycle import fixture_cycle
     from tools.cycle_ci import MainCI
 
@@ -162,9 +162,15 @@ def worker(root, repository, run, task=None):
     cycle.claim_state, cycle.execution_state = root / 'claims', root / 'execution'
     cycle.github, cycle.post = remote.github, remote.post
     scopes = {}
+    execution_packet = None
     if repository == 'fixture/orbita':
         packet = json.loads(Path(__file__).with_name('verify_profile_queue_scopes.json').read_text())
         scopes = orbita_scope_digests(packet)
+        if packet_path:
+            from tools.orbita_operator_packet import read_packet
+            execution_packet = read_packet(packet_path)
+            require([t['profile'] for t in execution_packet['tasks']] == packet['profiles'],
+                    'execution packet scopes changed')
     if 21 in remotes and remotes[21].issue['state'] == 'open' and not remotes[21].comments:
         from tools.select_issue import ineligibility
         reason = ineligibility(remote.github, repository, remote.issue_row(21),
@@ -177,7 +183,8 @@ def worker(root, repository, run, task=None):
     project.draft = replace(project.draft, profile=fixture.profile, publisher=remote, journal=root / 'draft.sqlite')
     project.goal = lambda claim: dict(repository=repository, issue_number=claim['number'], revision='criteria-v1',
         goal='Fix addition', criteria=['addition'], decisions=['approved seam'],
-        constraints=['offline'] + ([scopes[claim['number']]] if scopes else []))
+        constraints=['offline'] + ([scopes[claim['number']]] if scopes else [])
+            + ([fingerprint(execution_packet)] if execution_packet else []))
     project.review, project.remote = remote.review, remote
     project.issue_remote, project.receiver = remote, remote
     project.ci = MainCI(repository, {10: '.github/workflows/ci.yml'}, remote.ci)
@@ -185,7 +192,8 @@ def worker(root, repository, run, task=None):
         from tools.orbita_operator_queue import claim_profile
         project.claim_profile = lambda claim: claim_profile(cycle.recovery, claim,
             repository=repository, revision=fixture.profile.revision, tree=fixture.profile.project_tree,
-            predecessor=fingerprint([repository, 'first'])[:32] if claim['number'] == 21 else None)
+            predecessor=(execution_packet['tasks'][0]['run'] if execution_packet
+                else fingerprint([repository, 'first'])[:32]) if claim['number'] == 21 else None)
 
     from tools.verify_profile_cycle import invoke_native
     result = invoke_native(cycle, fixture, root, run, dict(task=task))['cycle']
@@ -200,29 +208,38 @@ def worker(root, repository, run, task=None):
         task=saved['completion'].get('task'), completed=completed, counts=counts,
         constraints=saved['goal']['constraints'],
         claim_profile=saved.get('claim_profile'),
+        execution_packet=fingerprint(execution_packet) if execution_packet else None,
         core=core_fingerprint(), base=fixture.profile.revision, merge=saved['completion']['merge_commit'])))
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--worker', action='store_true')
     parser.add_argument('--repository')
     parser.add_argument('--run')
     parser.add_argument('--task')
-    args = parser.parse_args()
+    parser.add_argument('--packet', type=Path)
+    args = parser.parse_args(argv)
+    execution_packet = None
+    if args.packet:
+        from tools.orbita_operator_packet import read_packet
+        execution_packet = read_packet(args.packet)
     if args.worker:
-        worker(args.root, args.repository, args.run, json.loads(args.task) if args.task else None)
+        worker(args.root, args.repository, args.run, json.loads(args.task) if args.task else None, args.packet)
         return
     reports, completed, dispatches = [], {}, 0
     for repository in ('fixture/orbita', 'fixture/fortune'):
         root = args.root / repository.split('/')[1]
         run = fingerprint([repository, 'first'])[:32]
+        if execution_packet and repository == 'fixture/orbita':
+            run = execution_packet['tasks'][0]['run']
         previous_merge = None
         task = None
         for _ in range(3):
             process = subprocess.run([sys.executable, '-B', '-m', 'tools.verify_profile_queue', '--worker',
                 '--root', str(root), '--repository', repository, '--run', run,
+                *(['--packet', str(args.packet.resolve())] if args.packet else []),
                 *(['--task', json.dumps(task)] if task else [])],
                 capture_output=True, text=True, timeout=120)
             require(process.returncode == 0, process.stderr[-3000:] + process.stdout[-1000:])

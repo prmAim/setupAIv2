@@ -1,7 +1,8 @@
 """Offline IT acceptance for the explicitly reviewed Orbita trees.
 
-Disposable DinD is privileged. Never expose it to proposed edits. Its private
-network has no egress and the host engine socket is never mounted.
+Disposable DinD is privileged. Proposed edits require an exact-tree safety
+review and a broker-owned IT-only grant. The internal network is not a kernel
+security boundary; the host engine socket is never mounted.
 """
 import argparse
 import base64
@@ -81,8 +82,12 @@ def verify(bundle, *, capital_only=False, ordering_only=False, currency_only=Fal
     return result
 
 
-def run_reviewed(files, modes, commands, *, deadline):
-    if not reviewed_it_run(tree_id(files, modes), commands):
+def run_reviewed(files, modes, commands, *, deadline, admission=None):
+    tree = tree_id(files, modes)
+    if admission is not None:
+        from tools.orbita_operator_it_policy import admitted_deadline
+        deadline = admitted_deadline(admission, tree, commands, IT_RUNNER_IMAGE, deadline)
+    elif not reviewed_it_run(tree, commands):
         raise ValueError('reviewed Orbita tree required')
     with tempfile.TemporaryDirectory() as tmp:
         archive = str(Path(tmp) / 'images.tar')
@@ -90,11 +95,25 @@ def run_reviewed(files, modes, commands, *, deadline):
             if not kwargs.get('capture_output'):
                 kwargs['stdout'] = subprocess.DEVNULL
             return docker_command(deadline, *args, **kwargs)
+        def pinned_images():
+            if admission is not None:
+                admission.check(tree, commands, IT_RUNNER_IMAGE)
+                context = json.loads(admission.context_json)
+                if context['engine_image'] != ENGINE:
+                    raise ValueError('IT engine image changed')
+                for tag, expected in context['engine_images'].items():
+                    actual = control(deadline, 'image', 'inspect', '--format', '{{.Id}}', tag,
+                                     capture_output=True).stdout.decode().strip()
+                    if actual != expected:
+                        raise ValueError('IT dependency image changed')
+        pinned_images()
         control(deadline, 'image', 'save', '-o', archive, *IMAGES)
+        pinned_images()
         with it_engine(deadline, command=control) as name:
             with open(archive, 'rb') as stream:
                 control(deadline, 'exec', '-i', name, 'docker', 'load', stdin=stream)
-            return run(files, modes, IT_RUNNER_IMAGE, it_network=name, commands=commands, deadline=deadline)
+            return run(files, modes, IT_RUNNER_IMAGE, it_network=name, commands=commands, deadline=deadline,
+                       **(dict(admission=admission) if admission is not None else {}))
 
 
 if __name__ == '__main__':

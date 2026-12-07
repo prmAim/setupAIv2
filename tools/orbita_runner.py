@@ -170,13 +170,17 @@ def export_tree(repository, revision, *, expected_tree=None):
     return files, modes, tree
 
 
-def run(files, modes, image, *, docker='docker', commands=COMMANDS, it_network=None, deadline=None):
+def run(files, modes, image, *, docker='docker', commands=COMMANDS, it_network=None, deadline=None, admission=None):
     validate_files(files)
     if not re.fullmatch('sha256:[a-f0-9]{64}', image) or set(modes) != set(files):
         raise ValueError('pinned image and complete modes required')
     tree = tree_id(files, modes)
-    if it_network is not None and (image != IT_RUNNER_IMAGE or not reviewed_it_run(tree, commands)):
-        raise ValueError('isolated test engine is restricted to the reviewed baseline')
+    if it_network is not None:
+        if admission is not None:
+            from tools.orbita_operator_it_policy import admitted_deadline
+            deadline = admitted_deadline(admission, tree, commands, image, deadline)
+        elif image != IT_RUNNER_IMAGE or not reviewed_it_run(tree, commands):
+            raise ValueError('isolated test engine is restricted to the reviewed baseline')
     name = 'setupai-orbita-offline-' + uuid.uuid4().hex
     payload = json.dumps(dict(files={k: base64.b64encode(v).decode() for k, v in files.items()},
                               modes=modes, commands=commands)).encode()

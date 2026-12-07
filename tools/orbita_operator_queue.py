@@ -3,10 +3,12 @@ import argparse
 import json
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 import sys
 
 from tools.cycle_recovery import fingerprint, completion_ready
+from tools.orbita_pilot_worker import PilotStop
 from tools.select_issue import Diagnostic, unique_object
 
 REVISION = '7ef9a6d82f6c9be33dbe42a6dc0b113ef2e521b9'
@@ -93,13 +95,16 @@ def main(argv):
     parser.add_argument('--controller-state', type=Path, help='Existing offline controller SQLite checkpoint')
     parser.add_argument('--run', help='Claim run in that checkpoint')
     parser.add_argument('--predecessor', help='Completed run for issue 20 (required for claimed issue 21)')
+    parser.add_argument('--packet', type=Path, help='Sealed disabled pair packet')
     args = parser.parse_args(argv)
     try:
         return execute(args)
-    except ScopeStop as exc:
+    except (ScopeStop, PilotStop) as exc:
         print(json.dumps(dict(status='stopped', reason=str(exc), issue=args.issue)))
-    except (Diagnostic, ValueError):
+    except (Diagnostic, ValueError, OSError, KeyError, TypeError, sqlite3.Error, subprocess.SubprocessError):
         print(json.dumps(dict(status='stopped', reason='invalid_input_or_evidence', issue=args.issue)))
+    except RuntimeError:
+        print(json.dumps(dict(status='stopped', reason='runner_unavailable', issue=args.issue)))
     return 1
 
 
@@ -149,6 +154,24 @@ def execute(args):
                   edited=sorted(edits), live_authorized=False, reports=[])
     if receipt is not None:
         result['claim_profile'] = receipt
+    if args.packet is not None:
+        from tools.orbita_operator_packet import read_packet, local_revision
+        from tools.orbita_operator_it_policy import candidate_binding, check_candidate
+        if receipt is None:
+            raise ScopeStop('queue_packet_claim_required')
+        packet = read_packet(args.packet)
+        if packet['operator_commit'] != local_revision():
+            raise ScopeStop('queue_operator_revision_changed')
+        context = candidate_binding(packet, receipt, base, candidate, modes)
+        result['it_binding'] = context
+        result['it_binding_digest'] = fingerprint(context)
+        if args.action == 'check':
+            result.update(check_candidate(context, candidate, modes, recovery, deadline=None))
+        else:
+            result['status'] = 'passed'
+            result['it_status'] = 'grant_and_review_required'
+        print(json.dumps(result))
+        return 0
     if args.action == 'check':
         if current != TREE:
             raise ScopeStop('candidate_requires_it_review')
