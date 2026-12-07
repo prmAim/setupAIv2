@@ -1,7 +1,9 @@
 """The queue operator uses only a sealed offline scope and the reviewed Git tree."""
 import unittest
 from contextlib import redirect_stdout
+import json
 from io import StringIO
+import subprocess
 from unittest.mock import patch
 
 from tools import orbita_operator_queue as queue
@@ -52,3 +54,37 @@ class OfflineQueueOperatorTests(unittest.TestCase):
             verify_stage(stage, 'backend', command)
         it['name'] = 'TEST-ru.RequiredIT.xml'
         verify_stage(stage, 'backend', command)
+
+    def test_missing_revision_is_an_offline_stop_before_engine(self):
+        with patch('tools.orbita_runner.subprocess.run', side_effect=subprocess.CalledProcessError(128, 'git')) as git, \
+                patch('tools.verify_orbita_postgres.run_reviewed') as runner, redirect_stdout(StringIO()) as output:
+            code = orbita_operator.main(['queue-offline', 'stage', '--issue', '20', '--repository', 'partial'])
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(output.getvalue())['reason'], 'offline_git_objects_unavailable')
+        env = git.call_args.kwargs['env']
+        self.assertEqual((env['GIT_ALLOW_PROTOCOL'], env['GIT_NO_LAZY_FETCH']), ('', '1'))
+        runner.assert_not_called()
+
+    def test_missing_full_it_receipt_preserves_targeted_pass(self):
+        profile = queue.profile_for(21)
+        files = {p: b'fixture' for p in profile['writable_files']}
+        modes = dict.fromkeys(files, '100644')
+        expected = [(c['cwd'], tuple(c['argv'])) for c in profile['checks']]
+        row = dict(kind='surefire-reports', name='TEST-ru.Unit.xml', tests=1, failures=0, errors=0, skipped=0)
+        reports = [row] + [row | dict(kind='failsafe-reports', name=f'TEST-ru.orbita.copy.{name}.xml')
+                           for name in ('CopyLifecycleIT', 'CommitRecoveryIT', 'CapitalTimingIT')]
+        def run(candidate, permissions, commands, *, deadline):
+            directory, command = commands[0]
+            stage = dict(directory=directory, command=list(command), exit=0,
+                         missing_classes=[], test_reports=reports if command == expected[0][1] else reports[:-1])
+            return dict(status='passed', stages=[stage])
+        with patch('tools.orbita_runner.export_tree', return_value=(files, modes, queue.TREE)), \
+                patch('tools.project_gate.tree_id', return_value=queue.TREE), \
+                patch('tools.orbita_pilot_worker.RunnerDeadline.after', return_value=None), \
+                patch('tools.verify_orbita_postgres.run_reviewed', side_effect=run) as runner, \
+                redirect_stdout(StringIO()) as output:
+            code = orbita_operator.main(['queue-offline', 'check', '--issue', '21', '--repository', 'fixture'])
+        result = json.loads(output.getvalue())
+        self.assertEqual([call.args[2] for call in runner.call_args_list], [(cmd,) for cmd in expected])
+        self.assertEqual((code, result['status'], result['reports'][0]['status']), (1, 'stopped', 'passed'))
+        self.assertEqual(result['reports'][1]['missing_it_classes'], ['ru.orbita.copy.CapitalTimingIT'])

@@ -86,10 +86,14 @@ def run_reviewed(files, modes, commands, *, deadline):
         raise ValueError('reviewed Orbita tree required')
     with tempfile.TemporaryDirectory() as tmp:
         archive = str(Path(tmp) / 'images.tar')
-        docker_command(deadline, 'image', 'save', '-o', archive, *IMAGES)
-        with it_engine(deadline) as name:
+        def control(deadline, *args, **kwargs):
+            if not kwargs.get('capture_output'):
+                kwargs['stdout'] = subprocess.DEVNULL
+            return docker_command(deadline, *args, **kwargs)
+        control(deadline, 'image', 'save', '-o', archive, *IMAGES)
+        with it_engine(deadline, command=control) as name:
             with open(archive, 'rb') as stream:
-                docker_command(deadline, 'exec', '-i', name, 'docker', 'load', stdin=stream)
+                control(deadline, 'exec', '-i', name, 'docker', 'load', stdin=stream)
             return run(files, modes, IT_RUNNER_IMAGE, it_network=name, commands=commands, deadline=deadline)
 
 

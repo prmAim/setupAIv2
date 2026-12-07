@@ -93,9 +93,10 @@ for directory,command in bundle['commands']:
      reports.append(record)
      if record['tests']<=0 or any(record[k] for k in ('failures','errors','skipped')): code=code or 65
     except (OSError,ValueError,ET.ParseError): code=code or 65
-  required={name.split('#')[0] for arg in command if arg.startswith('-Dtest=') for name in arg[7:].split(',')}
-  reported={record['name'].removeprefix('TEST-').removesuffix('.xml').rsplit('.',1)[-1] for record in reports}
-  missing_classes=sorted(required-reported)
+  for prefix,family in [('-Dtest=','surefire-reports'),('-Dit.test=','failsafe-reports')]:
+   required={name.split('#')[0] for arg in command if arg.startswith(prefix) for name in arg[len(prefix):].split(',')}
+   reported={record['name'].removeprefix('TEST-').removesuffix('.xml').rsplit('.',1)[-1] for record in reports if record['kind']==family}
+   missing_classes.extend(sorted(required-reported))
   if missing_classes: code=code or 65
  tail=''
  if code and log.exists():
@@ -130,24 +131,27 @@ def verify_stage(stage, directory, command):
         if (not all(type(record[k]) is int for k in ('tests', 'errors', 'failures', 'skipped'))
                 or record['tests'] <= 0 or any(record[k] for k in ('errors', 'failures', 'skipped'))):
             raise ValueError('Maven tests did not pass')
-    classes = {r['name'].removeprefix('TEST-').removesuffix('.xml').rsplit('.', 1)[-1]
-               for r in reports if r['kind'] == 'surefire-reports'}
-    for arg in command:
-        if arg.startswith('-Dtest=') and not set(arg[7:].split(',')) <= classes:
-            raise ValueError('missing required architecture tests')
-        if arg.startswith('-Dit.test='):
-            it_classes = {r['name'].removeprefix('TEST-').removesuffix('.xml').rsplit('.', 1)[-1]
-                          for r in reports if r['kind'] == 'failsafe-reports'}
-            if not set(arg.removeprefix('-Dit.test=').split(',')) <= it_classes:
-                raise ValueError('missing required integration tests')
+    for prefix, kind, reason in (('-Dtest=', 'surefire-reports', 'missing required architecture tests'),
+                                 ('-Dit.test=', 'failsafe-reports', 'missing required integration tests')):
+        classes = {r['name'].removeprefix('TEST-').removesuffix('.xml').rsplit('.', 1)[-1]
+                   for r in reports if r['kind'] == kind}
+        for arg in command:
+            if arg.startswith(prefix) and not set(arg[len(prefix):].split(',')) <= classes:
+                raise ValueError(reason)
 
 
-def export_tree(repository, revision):
+def export_tree(repository, revision, *, expected_tree=None):
+    env = {k: os.environ[k] for k in ('PATH', 'SystemRoot') if k in os.environ}
+    env.update(GIT_ALLOW_PROTOCOL='', GIT_NO_LAZY_FETCH='1', GIT_NO_REPLACE_OBJECTS='1',
+               GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT='0')
     def git(*args):
         return subprocess.run(['git', '-C', str(repository), *args], capture_output=True,
-                              check=True, timeout=30).stdout
+                              check=True, timeout=30, env=env).stdout
     if not re.fullmatch('[a-f0-9]{40}', revision):
         raise ValueError('exact commit required')
+    tree = git('rev-parse', revision + '^{tree}').decode().strip()
+    if expected_tree is not None and tree != expected_tree:
+        raise ValueError('export tree mismatch')
     entries = git('ls-tree', '-rz', revision).split(b'\0')
     files, modes = {}, {}
     for entry in filter(None, entries):
@@ -161,7 +165,6 @@ def export_tree(repository, revision):
         files[name] = git('cat-file', 'blob', oid)
         modes[name] = mode
     validate_files(files)
-    tree = git('rev-parse', revision + '^{tree}').decode().strip()
     if tree_id(files, modes) != tree:
         raise ValueError('export tree mismatch')
     return files, modes, tree

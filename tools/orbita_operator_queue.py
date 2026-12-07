@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+import subprocess
 import sys
 
 from tools.cycle_recovery import fingerprint
@@ -65,7 +66,10 @@ def execute(args):
     from tools.verify_orbita_postgres import check_it_coverage, run_reviewed
 
     profile = profile_for(args.issue)
-    base, modes, tree = export_tree(args.repository, REVISION)
+    try:
+        base, modes, tree = export_tree(args.repository, REVISION, expected_tree=TREE)
+    except (OSError, subprocess.SubprocessError):
+        raise ScopeStop('offline_git_objects_unavailable') from None
     if tree != TREE or any(modes.get(p) != '100644' for p in profile['writable_files']):
         raise ScopeStop('offline_baseline_changed')
     edits = {}
@@ -82,16 +86,28 @@ def execute(args):
         if current != TREE:
             raise ScopeStop('candidate_requires_it_review')
         deadline = RunnerDeadline.after(3600)
+        from tools.orbita_pilot_worker import PilotStop
         for check in profile['checks']:
             directory, command = check['cwd'], tuple(check['argv'])
-            report = run_reviewed(candidate, modes, ((directory, command),), deadline=deadline)
-            if report['status'] == 'passed':
-                stage, = report['stages']
-                verify_stage(stage, directory, command)
-                if not any(arg.startswith('-Dit.test=') for arg in command):
-                    check_it_coverage(report, candidate)
-            result['reports'].append(report)
-            if report['status'] != 'passed':
+            try:
+                report = run_reviewed(candidate, modes, ((directory, command),), deadline=deadline)
+                result['reports'].append(report)
+                if report['status'] == 'passed':
+                    stage, = report['stages']
+                    verify_stage(stage, directory, command)
+                    if not any(arg.startswith('-Dit.test=') for arg in command):
+                        check_it_coverage(report, candidate)
+                if report['status'] != 'passed':
+                    result['reason'] = 'runner_checks_failed'
+            except PilotStop as exc:
+                result['reason'] = str(exc)
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                result['reason'] = 'runner_unavailable'
+            except (KeyError, TypeError, ValueError):
+                result['reason'] = 'runner_evidence_unconfirmed'
+            if 'reason' in result:
+                result['failed_check'] = check
                 break
+    result['status'] = 'stopped' if 'reason' in result else 'passed'
     print(json.dumps(result))
-    return int(any(report['status'] != 'passed' for report in result['reports']))
+    return int('reason' in result)
