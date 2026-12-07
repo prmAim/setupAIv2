@@ -164,13 +164,30 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
             binding = dict(repository=packet['repository'], issue=20, head=expected['head'],
                 tree=expected['tree'], merge_sha=sha, criteria=fingerprint(rows))
             observations = completion['observations'](binding)
+            history = completion['history'](binding)
             try:
-                proof = evaluate(rows, binding, observations)
+                proof = evaluate(rows, binding, observations, history=history, files=files())
             except ScopeStop as error:
                 window.stop(str(error))
-            receipt = dict(binding=binding, observations=observations, evidence=proof)
+            receipt = dict(binding=binding, matrix=list(rows), observations=observations, history=history, evidence=proof)
             if recovery.initial_progress('queue-evidence:' + run, receipt) != receipt:
                 window.stop('queue_evidence_changed')
+            # Review meaning and coverage only after mandatory adapter checks.
+            # Give the reviewer a copy so its verdict cannot alter the proof.
+            review_key = 'queue-result-review:' + run
+            reviewed = recovery.progress(review_key)
+            if reviewed is None:
+                if not project.authorize('review', current['bound']['claim']):
+                    window.stop('queue_result_review_permission_missing')
+                if not recovery.reserve_effect(review_key, fingerprint(receipt)):
+                    window.stop('queue_result_review_unconfirmed')
+                reviewed = completion['review_result'](json.loads(canonical(receipt)))
+                recovery.initial_progress(review_key, reviewed)
+            if (not isinstance(reviewed, dict) or reviewed.get('binding') != fingerprint(receipt)
+                    or reviewed.get('approved') is not True or reviewed.get('independent') is not True
+                    or not isinstance(reviewed.get('reviewer'), str) or not reviewed['reviewer'].strip()
+                    or not isinstance(reviewed.get('findings'), list)):
+                window.stop('queue_result_review_unconfirmed')
             return proof
 
         project = replace(project, candidate_only=False, evidence_matrix=rows,
@@ -188,8 +205,9 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
 
 
 def assemble_queue_completion(packet, *, publisher, review, merge_remote, ci_request,
-                              observations, issue_remote_for_claim, permission, **candidate):
+                              observations, history, review_result, issue_remote_for_claim, permission, **candidate):
     """Changed first task only; trusted operator ports supply every external effect."""
     return assemble_queue_candidate(packet, **candidate, completion=dict(publisher=publisher,
         review=review, merge_remote=merge_remote, ci_request=ci_request, observations=observations,
+        history=history, review_result=review_result,
         issue_remote_for_claim=issue_remote_for_claim, permission=permission))

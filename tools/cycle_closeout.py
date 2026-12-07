@@ -59,6 +59,7 @@ class IssueCloseout:
                     or proof.get('sha') != sha or not isinstance(proof.get('urls'), list)
                     or not proof['urls'] or any(not isinstance(url, str) or not url for url in proof['urls'])
                     or not isinstance(proof.get('remainder'), str)
+                    or not isinstance(proof.get('details', ''), str)
                     or not proof['met'] and not proof['remainder'].strip()):
                 return stop('criteria_evidence_incomplete')
         checked = [c for c in criteria if self.evidence[c]['met']]
@@ -67,6 +68,7 @@ class IssueCloseout:
         summary = '\n'.join([f"[PR #{expected['pr']}](https://github.com/{expected['repository']}/pull/{expected['pr']}); merge {sha}",
             marker,
             *[f"- [{'x' if c in checked else ' '}] {c}: " + ', '.join(self.evidence[c]['urls'])
+              + ('; ' + self.evidence[c]['details'] if self.evidence[c].get('details') else '')
               + (f"; remains: {remaining[c]}" if c in remaining else '') for c in criteria],
             'CI: ' + ', '.join(r['html_url'] for r in progress['main_ci']['runs'])])
         state = state | dict(format='comment-report-v1', binding=self.binding, prepared=dict(checked=checked, remaining=remaining,

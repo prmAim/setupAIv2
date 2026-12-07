@@ -22,6 +22,7 @@ def candidate_fixture(root, monkeypatch, *, grant_candidate=False, packet_input=
     from tools.orbita_operator_adapters import assemble_queue_candidate
     cycle, fixture, remote = fixture_cycle(assembly or root)
     base = {p: b'class Fixture {}\n' for scope in queue.profiles() for p in scope['writable_files']}
+    base['backend/pom.xml'] = b'<project>fixture dependencies</project>\n'
     modes = dict.fromkeys(base, '100644')
     monkeypatch.setattr(packets, 'TREE', tree_id(base, modes))
     monkeypatch.setattr(packets, 'OWNER', 123)
@@ -111,6 +112,7 @@ def candidate_fixture(root, monkeypatch, *, grant_candidate=False, packet_input=
     if complete:
         fixture.snapshot = project.snapshot
         remote.candidate_snapshot = project.snapshot
+        remote.candidate_files = project.files
     claim = dict(repo=packet['repository'], number=20, owner=packet['owner'], run_id=packet['tasks'][0]['run'], claim_id=42)
     bound = queue.claim_profile(cycle.recovery, claim, repository=packet['repository'],
                                 revision=packet['initial_revision'], tree=packet['initial_tree'])

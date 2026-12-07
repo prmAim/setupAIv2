@@ -9,6 +9,15 @@ def completion_ports(remote, packet, goal):
     remote.issue.update(criteria=goal['criteria'], revision=goal['revision'], checked=[goal['criteria'][1]])
     remote.observations = None
     remote.review_rows = []
+    remote.history = lambda binding: {}
+    remote.result_reviews = []
+    remote.result_review_approved = True
+
+    def review_result(receipt):
+        from tools.cycle_recovery import fingerprint
+        remote.result_reviews.append(receipt)
+        return dict(binding=fingerprint(receipt), approved=remote.result_review_approved, independent=True,
+                    reviewer='synthetic-result-review', findings=[])
 
     def prepare(claim, profile, data, *, tested_tree):
         assert tested_tree == remote.candidate_snapshot()['tree']
@@ -39,8 +48,39 @@ def completion_ports(remote, packet, goal):
     remote.orbita_tree_payload = lambda data: dict(base_tree=packet['initial_tree'], tree=[
         dict(path=p, mode='100644', type='blob', content=s) for p, s in json.loads(data).items()])
     return dict(publisher=remote, review=review, merge_remote=remote, ci_request=ci,
+        history=lambda binding: remote.history(binding), review_result=review_result,
         observations=evidence, issue_remote_for_claim=lambda *args: remote,
         permission=lambda phase, *_: phase in ('claim', 'engineering', 'publish', 'review', 'merge', 'closeout'))
+
+
+def historical_a191(remote, binding):
+    from hashlib import sha256
+    files = remote.candidate_files()
+    code = next(p for p in files if '/main/' in p and files[p] == b'class Fixture {}\n')
+    test = next(p for p in files if '/test/' in p)
+    return {'a191_buy_sell': dict(repository=binding['repository'], issue=20,
+        criterion='20.2', observation='a191_buy_sell', tree='e' * 40,
+        status='passed', scope='synthetic', urls=['https://example.invalid/history/a191'],
+        coverage_complete=True, inputs={kind: {path: sha256(files[path]).hexdigest()}
+            for kind, path in [('code', code), ('dependencies', 'backend/pom.xml'), ('tests', test)]})}
+
+
+def current_without_a191(binding):
+    return {name: dict(binding=binding, status='passed', scope='synthetic',
+        urls=['https://example.invalid/current/' + name]) for row in matrix(20)
+        for name in row['observations'] if name != 'a191_buy_sell'}
+
+
+def test_historical_a191_completes_only_with_applicability_and_result_review(tmp_path, monkeypatch):
+    cycle, packet, _, _, remote, _ = candidate_fixture(tmp_path, monkeypatch, grant_candidate=True, complete=True)
+    remote.observations = current_without_a191
+    remote.history = lambda binding: historical_a191(remote, binding)
+    result = cycle.run(packet['tasks'][0]['run'])
+    assert result['next_action'] == 'closeout_confirmed', result
+    assert remote.result_reviews[-1]['evidence'][matrix(20)[1]['criterion']]['history']['a191_buy_sell']['applicability'] == 'applicable'
+    assert 'Historical acceptance' in remote.comments[-1]['body']
+    assert 'a191_buy_sell: applicable' in remote.comments[-1]['body']
+    assert remote.issue['checked'] == [matrix(20)[1]['criterion']]
 
 
 def test_changed20_completes_with_each_criterion_and_exact_main_ci(tmp_path, monkeypatch):
@@ -86,7 +126,12 @@ def test_foreign_evidence_stays_stopped_after_original_inputs_restored(tmp_path,
     assert remote.effects == ['claim', 'ref', 'pr', 'merge']
 
 
-def test_completion_rehearsal_restarts_without_repeating_external_writes(tmp_path):
+@pytest.mark.parametrize('scenario,expected', [
+    ('current', 'closeout_confirmed'), ('historical', 'closeout_confirmed'),
+    ('code-changed', 'stop'), ('dependencies-changed', 'stop'), ('tests-changed', 'stop'),
+    ('unknown', 'stop'), ('permission-missing', 'stop'), ('refreshed', 'closeout_confirmed'),
+    ('review-refused', 'stop')])
+def test_completion_rehearsal_restarts_without_repeating_external_writes(tmp_path, scenario, expected):
     import os
     import subprocess
     import sys
@@ -100,15 +145,26 @@ def test_completion_rehearsal_restarts_without_repeating_external_writes(tmp_pat
     reports = []
     for _ in range(2):
         process = subprocess.run([sys.executable, '-B', '-m', 'tools.orbita_operator', 'queue-packet',
-            'rehearse-completion', '--packet', str(path), '--root', str(tmp_path / 'state')],
+            'rehearse-completion', '--packet', str(path), '--root', str(tmp_path / 'state'), '--scenario', scenario],
             capture_output=True, text=True, timeout=180,
             env=os.environ | dict(SETUPAIV2_QUEUE_OPERATOR_COMMIT=packet['operator_commit'],
                                   SETUPAIV2_QUEUE_RUNTIME_IMAGE=packet['runtime_image']))
         assert process.returncode == 0, process.stderr[-3000:] + process.stdout[-2000:]
         reports.append(json.loads(process.stdout))
+    # Re-entry observes a saved stop during admission, not its original stage.
     assert reports[0]['completion'] == reports[1]['completion']
+    assert reports[0]['evidence'] == reports[1]['evidence']
+    assert reports[0]['result_review'] == reports[1]['result_review']
+    assert reports[0]['result'].get('stop_reason') == reports[1]['result'].get('stop_reason')
+    assert reports[0]['stage'] == expected
     assert [r['synthetic_runner_calls'] for r in reports] == [3, 0]
-    assert reports[1]['effects'] == ['claim', 'ref', 'pr', 'merge', 'comment', 'close']
+    assert reports[0]['effects'] == reports[1]['effects']
+    assert ('close' in reports[1]['effects']) == (expected == 'closeout_confirmed')
+    if expected == 'stop':
+        assert reports[0]['result']['stop_reason'] == (
+            'queue_result_review_unconfirmed' if scenario == 'review-refused' else 'queue_criteria_incomplete')
+    if scenario not in ('current', 'review-refused'):
+        assert reports[0]['evidence']['evidence'][matrix(20)[1]['criterion']]['accepted'] == matrix(20)[1]['accepted']
     assert reports[0]['live_calls'] == reports[1]['live_calls'] == 0
 
 

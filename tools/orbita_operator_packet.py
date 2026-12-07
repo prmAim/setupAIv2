@@ -135,6 +135,9 @@ def main(argv=None):
         rehearse = sub.add_parser(action)
         rehearse.add_argument('--packet', required=True, type=Path)
         rehearse.add_argument('--root', required=True, type=Path)
+        if action in ('rehearse-completion', 'rehearse-completion-host'):
+            from tools.verify_profile_queue_completion import SCENARIOS
+            rehearse.add_argument('--scenario', choices=SCENARIOS, default='current')
     args = parser.parse_args(argv)
     try:
         if args.action == 'prepare':
@@ -161,7 +164,7 @@ def main(argv=None):
                 return 0
             if args.action == 'rehearse-completion':
                 from tools.verify_profile_queue_completion import rehearse
-                print(canonical(rehearse(args.root / 'orbita' / 'completion', packet)))
+                print(canonical(rehearse(args.root / 'orbita' / 'completion', packet, args.scenario)))
                 return 0
             from tools.verify_profile_queue import main as rehearsal
             rehearsal(['--root', str(args.root), '--packet', str(args.packet)])
