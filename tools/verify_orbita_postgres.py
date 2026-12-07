@@ -75,19 +75,26 @@ def verify(bundle, *, capital_only=False, ordering_only=False, currency_only=Fal
         commands = CURRENCY_COMMANDS
     if backend_only:
         commands = COMMANDS[-1:]
-    if not reviewed_it_run(tree_id(files, bundle['modes']), commands):
+    result = run_reviewed(files, bundle['modes'], commands, deadline=deadline)
+    if result['status'] == 'passed' and (commands == COMMANDS or backend_only):
+        return check_it_coverage(result, files)
+    return result
+
+
+def run_reviewed(files, modes, commands, *, deadline):
+    if not reviewed_it_run(tree_id(files, modes), commands):
         raise ValueError('reviewed Orbita tree required')
     with tempfile.TemporaryDirectory() as tmp:
         archive = str(Path(tmp) / 'images.tar')
-        docker_command(deadline, 'image', 'save', '-o', archive, *IMAGES)
-        with it_engine(deadline) as name:
+        def control(deadline, *args, **kwargs):
+            if not kwargs.get('capture_output'):
+                kwargs['stdout'] = subprocess.DEVNULL
+            return docker_command(deadline, *args, **kwargs)
+        control(deadline, 'image', 'save', '-o', archive, *IMAGES)
+        with it_engine(deadline, command=control) as name:
             with open(archive, 'rb') as stream:
-                docker_command(deadline, 'exec', '-i', name, 'docker', 'load', stdin=stream)
-            result = run(files, bundle['modes'], IT_RUNNER_IMAGE, it_network=name,
-                         commands=commands, deadline=deadline)
-            if result['status'] == 'passed' and (commands == COMMANDS or backend_only):
-                return check_it_coverage(result, files)
-            return result
+                control(deadline, 'exec', '-i', name, 'docker', 'load', stdin=stream)
+            return run(files, modes, IT_RUNNER_IMAGE, it_network=name, commands=commands, deadline=deadline)
 
 
 if __name__ == '__main__':
