@@ -1,0 +1,62 @@
+[
+  {
+    "id": "20.1",
+    "criterion": "Проверить окна оценок и ресурсов, собственные деньги в валюте расчётов, комиссии, обязательный резерв и доступные бумаги. Неполные или просроченные данные исключают зависимую отправку. Ставки реального тарифа не подставлять из тестов.",
+    "source": "https://github.com/prmAim/orbita/issues/20",
+    "observations": ["resource_windows", "own_settlement_cash", "fees_for_volume", "mandatory_reserve", "available_securities", "incomplete_stale_no_send", "no_fixture_tariff"],
+    "evidence_source": "Наблюдения имитатора банковских оценок и ресурсов, независимый счётчик PostOrder; данные тарифа имеют явно указанное происхождение.",
+    "applicability": "Точное дерево, head, merge SHA, репозиторий, Issue и digest критериев; актуальные наблюдения всех перечисленных условий.",
+    "accepted": [],
+    "remainder": "Стенд не квалифицирует реальный тариф и внешние HALTED/SELL; отсутствие наблюдения сохраняет конкретный остаток."
+  },
+  {
+    "id": "20.2",
+    "criterion": "На имитаторе сверить направление, инструмент, лоты и лимит: граничную цену округлить по шагу; повторить покупку и продажу валютной пары в A191. Счёт автоследования используется только для чтения.",
+    "source": "https://github.com/prmAim/orbita/issues/20",
+    "observations": ["direction_instrument_lots_limit", "price_step_boundary", "a191_buy_sell", "follower_read_only"],
+    "evidence_source": "Наблюдаемые запросы SDK на имитаторе, BUY/SELL CNY/RUB через GetPositions.money, валютный UID и независимые счётчики записи.",
+    "applicability": "Историческое принятие сохраняется отдельно; #111 требует актуальные наблюдения точного дерева. Перенос истории реализуется в #112.",
+    "accepted": ["https://github.com/prmAim/orbita/pull/63", "https://github.com/prmAim/orbita/actions/runs/46618447268"],
+    "remainder": "A191 принята на стенде. Без актуального доказательства или отдельно проверенной применимости старый PASS не переносится."
+  },
+  {
+    "id": "20.3",
+    "criterion": "При потере ответа на PostOrder имитатор видит одну отправку. Запросить GetOrderState по сохранённым счёту и UUID с ORDER_ID_TYPE_REQUEST, проверить возвращённые идентификаторы и стадии. Перевести лоты стадий и штуки TradesStream к сопоставимому объёму; вернуть доказательства частичного исполнения, отмены, отказа или неопределённости.",
+    "source": "https://github.com/prmAim/orbita/issues/20",
+    "observations": ["lost_post_one_send", "saved_account_uuid_request", "response_identity_stages", "lots_stream_units", "partial_cancel_reject_unknown"],
+    "evidence_source": "Имитатор PostOrder/GetOrderState/TradesStream с независимым счётчиком отправок и проверкой возвращённых координатору доказательств.",
+    "applicability": "Точная привязка наблюдений; отсутствие ответа или противоречие не заменяется успешным результатом модели.",
+    "accepted": ["https://github.com/prmAim/orbita/commit/ec54e9907dc0c0c77e6a0d5e13f773bd2e1b4894"],
+    "remainder": "Принято исправление Ф-03/R52; внешняя квалификация HALTED/INSUFFICIENT_RESOURCES и SELL остаётся вне стендового доказательства."
+  },
+  {
+    "id": "21.1",
+    "criterion": "Зафиксировать намерение, резерв и начало отправки до внешнего действия. При неизвестном исходе отправки или COMMIT сверяться с долговечным состоянием. На имитаторе и PostgreSQL проверить независимые счётчики отправок и сделок, позицию и резерв при обоих порядках доставки потока и снимка.",
+    "source": "https://github.com/prmAim/orbita/issues/21",
+    "observations": ["intent_reserve_before_send", "unknown_send_commit_reconcile", "stream_snapshot_both_orders", "independent_send_trade_position_reserve"],
+    "evidence_source": "Имитатор и изолированный PostgreSQL, независимые счётчики и наблюдение долговечного состояния при обеих доставках.",
+    "applicability": "Принятый протокол сохраняется; текущий код, зависимости и тесты требуют актуальных доказательств либо проверки истории в #112.",
+    "accepted": ["https://github.com/prmAim/orbita/blob/1b26eef7461ecbfbc2164fc24893009b5e779efc/docs/acceptance/task-audit-v0.149.md#mirror-partial-fill"],
+    "remainder": "Стендовый протокол принят, но автоматически не подтверждает другое дерево; исполнение #21 вне #111."
+  },
+  {
+    "id": "21.2",
+    "criterion": "Соблюдать прежний срок активной заявки, учесть исполнения во время отмены, при конкуренции за ресурсы и встречных заявках. A222: ожидание касается одного инструмента; доказанный порядок позволяет продолжить; расхождение 75/72 оставляет паузу.",
+    "source": "https://github.com/prmAim/orbita/issues/21",
+    "observations": ["original_active_deadline", "fill_during_cancel", "resource_opposing_contention", "a222_instrument_wait", "proven_order_continue", "75_72_pause"],
+    "evidence_source": "Независимая последовательность имитатора и БД: активная заявка, отмена, конкуренция, A222 и расхождение 75/72.",
+    "applicability": "Точные дерево и критерии; общий GREEN очереди не доказывает каждый порядок событий.",
+    "accepted": [],
+    "remainder": "Нужны наблюдения всех перечисленных порядков; исполнение #21 вне #111."
+  },
+  {
+    "id": "21.3",
+    "criterion": "Для нескольких пропущенных сроков 02:00 МСК сохранить один актуальный пересчёт, режим и выполненный срок атомарно. Показать состояния до и после COMMIT, при потере его ответа, при ручной остановке и повторном рестарте. Отказ БД блокирует отправки и отмены (R45).",
+    "source": "https://github.com/prmAim/orbita/issues/21",
+    "observations": ["missed_0200_single_recalculation", "atomic_mode_completed_deadline", "before_after_commit", "lost_commit_response", "manual_stop_restart", "db_failure_no_send_cancel"],
+    "evidence_source": "Долговечное состояние PostgreSQL до/после COMMIT и после рестартов, часы сценария и независимые счётчики отправок/отмен.",
+    "applicability": "Точная привязка и наблюдение повторного рестарта; неизвестный COMMIT остаётся неизвестным до сверки.",
+    "accepted": [],
+    "remainder": "Нужны актуальные проверки единственности и отказа БД; исполнение #21 вне #111."
+  }
+]

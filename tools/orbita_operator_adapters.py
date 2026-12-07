@@ -35,7 +35,10 @@ class QueueProject(OperatorProject):
     packet: dict | None = None
     queue_window: object = None
     bind_claim: object = None
-    candidate_only = True
+    candidate_only: bool = True
+    next_enabled = False
+    stop_on_completion_refusal = True
+    evidence_matrix: tuple = ()
 
     def claim_profile(self, claim):
         return self.bind_claim(claim)
@@ -47,7 +50,8 @@ class QueueProject(OperatorProject):
             identity=self.identity, baseline=tree_id(self.baseline, self.file_modes),
             modes=self.file_modes, skills=self.role.profile_digest, bundle=bundle_digest(self.role.bundle),
             models=[model.model_dump(mode='json') for model in self.role.app_config.models],
-            retry_max_attempts=self.role.app_config.llm_call.retry_max_attempts))
+            retry_max_attempts=self.role.app_config.llm_call.retry_max_attempts,
+            evidence_matrix=self.evidence_matrix))
 
     def admit(self, cycle, task, claim):
         packet = self.packet
@@ -70,7 +74,7 @@ class QueueProject(OperatorProject):
 
 
 def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body, role,
-                             github, post, runner, parent_date):
+                             github, post, runner, parent_date, completion=None):
     """Build the first task only. Publication and closeout have no adapters yet."""
     from langchain_core.tools import tool
     packet, goal = json.loads(canonical([packet, goal]))
@@ -94,6 +98,15 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
     selection = dict(version=2, repo=packet['repository'], base='main', order='number_ascending',
                      trusted_user_ids=[packet['owner']], required_skills=[], required_mcp=[])
     policy = dict(merge=False, budget=1, required_checks=['targeted', 'full'])
+    rows = ()
+    if completion is not None:
+        from tools.orbita_queue_evidence import matrix
+        from tools.orbita_queue_publication import QueuePublicationProfile
+        rows = tuple(matrix(20))
+        if goal['criteria'] != [row['criterion'] for row in rows]:
+            raise ScopeStop('queue_criteria_changed')
+        profile = QueuePublicationProfile(profile.revision, profile.project_tree, canonical(packet), profile.image)
+        policy['merge'] = True
     current = {}
 
     def bind_claim(claim):
@@ -130,8 +143,9 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
         context = candidate_binding(packet, current['bound'], base, candidate, file_modes)
         result = check_candidate(context, candidate, file_modes, recovery, deadline=deadline,
                                  runner=runner, baseline_reproduction=context['tree'] == context['base_tree'])
+        proof = dict(full=result | dict(context=context)) if completion is not None else result
         return snapshot() | dict(status='success' if result['status'] == 'passed' else 'failure',
-                                 checks=['targeted', 'full'], evidence=result)
+                                 checks=['targeted', 'full'], evidence=proof)
 
     project = QueueProject(draft=Draft(profile, None, None, None, None, state / 'draft.sqlite'),
         baseline=base, file_modes=file_modes, role=role, tools=(read_candidate, write_candidate),
@@ -140,9 +154,42 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
         target=goal, identity=dict(repository_id=packet['repository_id'], issue_node_id=first['node_id']),
         body_digest=fingerprint(issue_body), issue_snapshot=fingerprint([issue_body, goal]), approval='',
         verify_actor=None, packet=packet, queue_window=window, bind_claim=bind_claim)
+    if completion is not None:
+        from tools.cycle_ci import MainCI
+        from tools.orbita_queue_evidence import evaluate
+
+        def evidence(sha):
+            saved = recovery.progress('profile:' + run)
+            expected = saved['expected']
+            binding = dict(repository=packet['repository'], issue=20, head=expected['head'],
+                tree=expected['tree'], merge_sha=sha, criteria=fingerprint(rows))
+            observations = completion['observations'](binding)
+            try:
+                proof = evaluate(rows, binding, observations)
+            except ScopeStop as error:
+                window.stop(str(error))
+            receipt = dict(binding=binding, observations=observations, evidence=proof)
+            if recovery.initial_progress('queue-evidence:' + run, receipt) != receipt:
+                window.stop('queue_evidence_changed')
+            return proof
+
+        project = replace(project, candidate_only=False, evidence_matrix=rows,
+            draft=replace(project.draft, publisher=completion['publisher']),
+            review=completion['review'], remote=completion['merge_remote'],
+            ci=MainCI(packet['repository'], {int(k): v for k, v in packet['main_ci'].items()}, completion['ci_request']),
+            evidence=evidence, issue_remote_for_claim=completion['issue_remote_for_claim'],
+            permission=completion['permission'])
     project = replace(project, approval=project.scope(selection, policy, packet['owner'], profile.revision))
     for name in ('claims', 'execution'):
         (state / name).mkdir(exist_ok=True)
     return ProfileCycle(recovery, 'orbita', selection, revision=profile.revision, policy=policy,
         owner=packet['owner'], github=github, post=post, claim_state=state / 'claims',
         execution_state=state / 'execution', project=project)
+
+
+def assemble_queue_completion(packet, *, publisher, review, merge_remote, ci_request,
+                              observations, issue_remote_for_claim, permission, **candidate):
+    """Changed first task only; trusted operator ports supply every external effect."""
+    return assemble_queue_candidate(packet, **candidate, completion=dict(publisher=publisher,
+        review=review, merge_remote=merge_remote, ci_request=ci_request, observations=observations,
+        issue_remote_for_claim=issue_remote_for_claim, permission=permission))

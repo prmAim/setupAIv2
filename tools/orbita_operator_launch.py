@@ -127,7 +127,8 @@ def launch_queue(args, packet, *, offline=False):
             '--mount', bind(source / 'infra/deerflow/engineering-skills', '/bundle'),
             '--mount', bind(packet_path, '/packet.json'), '--mount', bind(state, '/state', True),
             '--entrypoint', WORKER_PYTHON, image, '-B', '-m', 'tools.orbita_operator',
-            'queue-packet', 'rehearse-candidate' if getattr(args, 'action', None) == 'rehearse-candidate-host' else 'rehearse',
+            'queue-packet', {'rehearse-candidate-host': 'rehearse-candidate',
+                             'rehearse-completion-host': 'rehearse-completion'}.get(getattr(args, 'action', None), 'rehearse'),
             '--packet', '/packet.json', '--root', '/state']
         cid = subprocess.check_output(docker + worker, text=True).strip()
         if not re.fullmatch('[0-9a-f]{64}', cid):
