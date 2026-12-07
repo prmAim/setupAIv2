@@ -29,6 +29,8 @@ class EvidenceTests(unittest.TestCase):
             scope='synthetic', urls=['https://example.invalid/new-failure'])}
         self.assertFalse(evaluate(rows, binding, failed_current, history=history,
                                   files=files)[rows[1]['criterion']]['met'])
+        self.assertIn('current verification: failed', evaluate(rows, binding, failed_current,
+            history=history, files=files)[rows[1]['criterion']]['details'])
         for path in files:
             with self.subTest(changed=path):
                 changed = evaluate(rows, binding, observations, history=history,

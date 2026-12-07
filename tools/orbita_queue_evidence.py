@@ -76,7 +76,8 @@ def evaluate(rows, binding, observations, *, history=None, files=None):
             details=('Historical acceptance: ' + ', '.join(row['accepted']) + '; ' if row['accepted'] else '')
                 + 'Current tree: ' + binding['tree'] + '; '
                 + ', '.join(name + ': ' + item['applicability']
-                            + ('; current verification supplied' if name in observations else '')
+                            + ('; current verification: ' + str(observations[name].get('status', 'unconfirmed'))
+                               if name in observations else '')
                             for name, item in historical.items()),
             urls=list(dict.fromkeys(urls)), remainder=('Missing: ' + ', '.join(missing)
                 + '; ' + row['remainder']) if missing else '')
