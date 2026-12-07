@@ -95,6 +95,18 @@ class ProfileCycle:
         try:
             if pilot:
                 window = PilotWindow.for_controller(self.recovery, run)
+            elif getattr(project, 'queue_window', None) is not None:
+                from tools.orbita_queue_window import QueueWindow
+                window = project.queue_window
+                if (not isinstance(window, QueueWindow) or window.run != run
+                        or window.recovery.path != self.recovery.path
+                        or window.repository != self.profile['repo']):
+                    raise PilotStop('queue_window_changed')
+                window.start()
+                if task is None and window.number == 20:
+                    task = window.expected_task()
+                if task != window.expected_task():
+                    raise PilotStop('queue_task_changed')
             if task is not None and (not isinstance(task, dict) or task.get('run_id') != run
                     or task.get('repository') != self.profile['repo'] or task.get('ready') is not True
                     or type(task.get('issue_number')) is not int or task['issue_number'] <= 0):
@@ -125,6 +137,8 @@ class ProfileCycle:
                 publisher=repr(project.draft.profile))))
             if pilot:
                 binding['orbita_approval'] = project.approval
+            elif window:
+                binding['queue_budget'] = window.binding
             state = self.recovery.progress(key) or {}
             if state.get('binding', binding) != binding:
                 return save(next_action='stop', stop_reason='profile_binding_changed', approvals=None)
@@ -186,6 +200,8 @@ class ProfileCycle:
                 claim = {name: claim[name] for name in ('repo', 'number', 'run_id', 'owner', 'claim_id')}
                 save(claim=claim)
             claim = state['claim']
+            if window and not pilot:
+                window.verify_claim(claim)
 
             def verify_discussion():
                 if 'owner_notice' in state:
@@ -273,12 +289,17 @@ class ProfileCycle:
 
                     def execute(self, *args):
                         authorize('engineering')
-                        return project.role.execute(*args)
+                        if window and not pilot:
+                            window.before_role(args[0])
+                        result = project.role.execute(*args)
+                        if window:
+                            window.remaining()
+                        return result
 
                 engineering = resume_engineering(self.recovery, engineering_run, Role(), goal,
                     tools, snapshot, check, profile_revision=self.revision,
                     requirements=getattr(project, 'requirements', None), owner_patch=owner_patch,
-                    max_repairs=project.max_repairs if pilot else 3)
+                    max_repairs=project.max_repairs if pilot else window.max_repairs if window else 3)
                 checkpoint = self.recovery.progress('engineering:' + engineering_run)
                 save(engineering=engineering, engineering_checkpoint=checkpoint,
                      counters={name: record['status'] for name, record in checkpoint['records'].items()})
@@ -393,8 +414,10 @@ class ProfileCycle:
                         return window.observe('main', [sha, base], lambda: project.ci.observe(sha, base),
                             lambda row: row['status'] == 'success')
                 ci = TimedCI()
-            next_work = None if pilot else NextWork(lambda: select([controller.name], {controller.name: controller.profile},
-                controller.github), project.receiver, lambda: authorize('next'),
+            def select_next():
+                selected = select([controller.name], {controller.name: controller.profile}, controller.github)
+                return window.selection(selected) if window and not pilot else selected
+            next_work = None if pilot else NextWork(select_next, project.receiver, lambda: authorize('next'),
                 allow_partial=self.policy.get('allow_partial', False))
             stage = 'completion'
             completion = finish_cycle(self.recovery, run, expected, merge_remote, merge_authorize, [],

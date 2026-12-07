@@ -66,12 +66,13 @@ def bind(path, target, writable=False):
 
 
 @contextmanager
-def archived_worker_source(expected_revision):
+def archived_worker_source(expected_revision, *, include_tests=False):
     repo = Path(__file__).resolve().parents[1]
     revision = subprocess.check_output(['git','-C',repo,'rev-parse','HEAD'], text=True).strip()
     if revision != expected_revision:
         raise PilotStop('operator_revision_changed')
-    archive = subprocess.check_output(['git','-C',repo,'archive',revision,'tools','infra/deerflow/engineering-skills'])
+    archive = subprocess.check_output(['git','-C',repo,'archive',revision,'tools','infra/deerflow/engineering-skills',
+                                      *(['tests/deerflow'] if include_tests else [])])
     with tempfile.TemporaryDirectory(prefix='orbita-pilot-') as temp:
         source = Path(temp)
         with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
@@ -79,6 +80,54 @@ def archived_worker_source(expected_revision):
                 raise PilotStop('unexpected_operator_source')
             tar.extractall(source, filter='data')
         yield source
+
+
+def launch_queue(args, packet, *, offline=False):
+    """Host composition for the disabled pair; only fixture execution is wired."""
+    from tools.orbita_operator_packet import validate, local_revision
+    validate(packet)
+    if packet['operator_commit'] != local_revision():
+        raise PilotStop('queue_operator_revision_changed')
+    if not offline:
+        raise PilotStop('queue_live_disabled')
+    if sys.platform != 'linux':
+        raise PilotStop('operator_host_unprepared')
+    if args.root.is_symlink():
+        raise PilotStop('invalid_mount_path')
+    args.root.mkdir(parents=True, exist_ok=True)
+    state = args.root.resolve(strict=True)
+    if any(path.name not in ('orbita', 'fortune') or path.is_symlink() or not path.is_dir()
+           for path in state.iterdir()):
+        raise PilotStop('unexpected_queue_state')
+    with locked(state), archived_worker_source(packet['operator_commit'], include_tests=True) as source:
+        packet_path = source / 'queue-packet.json'
+        packet_path.write_text(json.dumps(dict(packet=packet, digest=fingerprint(packet))), encoding='utf-8')
+        docker = ['docker', '--host', 'unix:///var/run/docker.sock', '--config', str(source)]
+        name = 'setupai-orbita-queue-' + packet['tasks'][0]['run']
+        binding = fingerprint(['offline-queue', packet, str(state)])
+        image = packet['runtime_image']
+        if subprocess.check_output(docker + ['image', 'inspect', '--format', '{{.Id}}', image], text=True).strip() != image:
+            raise PilotStop('operator_dependency_changed')
+        reconcile_worker(docker, name, binding, image)
+        worker = ['create', '--name', name, '--label', 'setupai.orbita.pilot=' + binding,
+            *WORKER_LIMITS, '--network=none',
+            '--env=PYTHONPATH=/probe:/tests:/opt/setupaiv2-runtime',
+            '--env=SETUPAIV2_QUEUE_OPERATOR_COMMIT=' + packet['operator_commit'],
+            '--env=SETUPAIV2_QUEUE_RUNTIME_IMAGE=' + image,
+            '--mount', bind(source / 'tools', '/probe/tools'),
+            '--mount', bind(source / 'tests/deerflow', '/tests'),
+            '--mount', bind(source / 'infra/deerflow/engineering-skills', '/bundle'),
+            '--mount', bind(packet_path, '/packet.json'), '--mount', bind(state, '/state', True),
+            '--entrypoint', WORKER_PYTHON, image, '-B', '-m', 'tools.orbita_operator',
+            'queue-packet', 'rehearse', '--packet', '/packet.json', '--root', '/state']
+        cid = subprocess.check_output(docker + worker, text=True).strip()
+        if not re.fullmatch('[0-9a-f]{64}', cid):
+            raise PilotStop('worker_identity_unconfirmed')
+        try:
+            return subprocess.run(docker + ['start', '-a', cid],
+                                  timeout=packet['limits']['total_seconds'] + 60).returncode
+        finally:
+            subprocess.run(docker + ['rm', '-f', cid], check=True, timeout=30, stdout=subprocess.DEVNULL)
 
 
 @contextmanager

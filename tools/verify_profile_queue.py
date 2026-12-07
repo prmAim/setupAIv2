@@ -194,6 +194,16 @@ def worker(root, repository, run, task=None, packet_path=None):
             repository=repository, revision=fixture.profile.revision, tree=fixture.profile.project_tree,
             predecessor=(execution_packet['tasks'][0]['run'] if execution_packet
                 else fingerprint([repository, 'first'])[:32]) if claim['number'] == 21 else None)
+    if execution_packet:
+        from tools.orbita_queue_window import QueueWindow
+        project.queue_window = QueueWindow(cycle.recovery, execution_packet, run, repository=repository)
+        check = project.check
+        def budgeted_check(*, deadline):
+            deadline.timeout(120)
+            result = check()
+            deadline.timeout(120)
+            return result
+        project.check = budgeted_check
 
     from tools.verify_profile_cycle import invoke_native
     result = invoke_native(cycle, fixture, root, run, dict(task=task))['cycle']
@@ -209,6 +219,10 @@ def worker(root, repository, run, task=None, packet_path=None):
         constraints=saved['goal']['constraints'],
         claim_profile=saved.get('claim_profile'),
         execution_packet=fingerprint(execution_packet) if execution_packet else None,
+        budget=(dict(binding=project.queue_window.binding,
+                     task=cycle.recovery.progress(project.queue_window.task.key),
+                     ci=cycle.recovery.progress(project.queue_window.task.key + ':ci'))
+                if execution_packet else None),
         core=core_fingerprint(), base=fixture.profile.revision, merge=saved['completion']['merge_commit'])))
 
 
@@ -237,11 +251,18 @@ def main(argv=None):
         previous_merge = None
         task = None
         for _ in range(3):
-            process = subprocess.run([sys.executable, '-B', '-m', 'tools.verify_profile_queue', '--worker',
+            command = [sys.executable, '-B', '-m', 'tools.verify_profile_queue', '--worker',
                 '--root', str(root), '--repository', repository, '--run', run,
                 *(['--packet', str(args.packet.resolve())] if args.packet else []),
-                *(['--task', json.dumps(task)] if task else [])],
-                capture_output=True, text=True, timeout=120)
+                *(['--task', json.dumps(task)] if task else [])]
+            if execution_packet and repository == 'fixture/orbita':
+                from tools.orbita_queue_window import QueueWindow
+                root.mkdir(parents=True, exist_ok=True)
+                window = QueueWindow(Recovery(root / 'controller.sqlite'), execution_packet, run,
+                                     repository=repository)
+                process = window.supervise(command)
+            else:
+                process = subprocess.run(command, capture_output=True, text=True, timeout=120)
             require(process.returncode == 0, process.stderr[-3000:] + process.stdout[-1000:])
             report = json.loads(process.stdout)
             require(not reports or reports[0]['core'] == report['core'], 'core changed between profiles')

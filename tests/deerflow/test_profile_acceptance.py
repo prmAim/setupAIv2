@@ -55,6 +55,9 @@ def test_two_issues_and_another_profile_use_one_controller_without_manual_handof
         assert run['constraints'] == ['offline', fingerprint([packet['repository'], packet['snapshot_main'], scope]),
                                       fingerprint(execution)]
         assert run['execution_packet'] == fingerprint(execution)
+        assert run['budget']['binding']['packet'] == fingerprint(execution)
+        assert run['budget']['ci']['used'] < execution['limits']['ci_seconds_per_task']
+        assert run['budget']['ci']['since'] is None
         bound = run['claim_profile']
         assert bound['profile'] == scope
         assert bound['claim']['number'] == scope['issue']
