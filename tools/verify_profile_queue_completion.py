@@ -1,4 +1,4 @@
-"""Offline changed-#20 closeout probe; source, observations and effects are fixtures."""
+"""Offline #20 closeout probe; source, observations and effects are fixtures."""
 import tempfile
 from pathlib import Path
 
@@ -7,7 +7,7 @@ from tools.orbita_operator_queue import ScopeStop
 from tools.orbita_queue_rehearsal import bind_rehearsal
 
 SCENARIOS = ('current', 'historical', 'code-changed', 'dependencies-changed', 'tests-changed',
-             'unknown', 'permission-missing', 'refreshed', 'review-refused')
+             'unknown', 'permission-missing', 'refreshed', 'review-refused', 'no-changes')
 
 
 def configure_history(remote, scenario):
@@ -49,8 +49,10 @@ def rehearse(root, packet, scenario='current'):
         raise ScopeStop('queue_rehearsal_scenario_changed')
     with tempfile.TemporaryDirectory(prefix='completion-fixture-') as temporary, pytest.MonkeyPatch.context() as pins:
         cycle, synthetic, _, runs, remote, _ = candidate_fixture(root, pins,
-            grant_candidate=True, packet_input=packet, assembly=Path(temporary), complete=True)
-        configure_history(remote, scenario)
+            grant_candidate=True, packet_input=packet, assembly=Path(temporary), complete=True,
+            no_changes=scenario == 'no-changes')
+        if scenario != 'no-changes':
+            configure_history(remote, scenario)
         result = cycle.run(run)
         stopped = scenario in ('code-changed', 'dependencies-changed', 'tests-changed',
                                'unknown', 'permission-missing', 'review-refused')
@@ -60,7 +62,7 @@ def rehearse(root, packet, scenario='current'):
         if result.get('next_action') != expected_stage or result.get('stop_reason') != expected_reason:
             raise ScopeStop(result.get('stop_reason') or 'queue_completion_unconfirmed')
         completion = result.get('completion')
-        effects = ['claim', 'ref', 'pr', 'merge']
+        effects = ['claim'] if scenario == 'no-changes' else ['claim', 'ref', 'pr', 'merge']
         if scenario != 'review-refused':
             effects.append('comment')
         if not stopped:

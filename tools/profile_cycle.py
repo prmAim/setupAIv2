@@ -248,6 +248,10 @@ class ProfileCycle:
                     or state.get('goal', goal) != goal):
                 return save(next_action='stop', stop_reason='goal_changed', approvals=None)
             save(goal=goal)
+            if getattr(project, 'no_changes', False) is True:
+                from tools.profile_no_changes import finish_unchanged
+                stage = 'completion'
+                return finish_unchanged(self, run, state, claim, goal, baseline, modes, authorize, save)
             authorize('engineering')
             project.role.validate(project.tools)
             self.recovery.save(run, goal, baseline, {}, 'engineering', modes=modes)

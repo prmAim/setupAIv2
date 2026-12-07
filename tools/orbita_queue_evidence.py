@@ -71,7 +71,7 @@ def evaluate(rows, binding, observations, *, history=None, files=None):
                 missing.append(name + ': unconfirmed')
             else:
                 urls.extend(links)
-        result[row['criterion']] = dict(met=not missing, sha=binding['merge_sha'],
+        result[row['criterion']] = dict(met=not missing, sha=binding.get('main_sha', binding.get('merge_sha')),
             accepted=row['accepted'], history=historical,
             details=('Historical acceptance: ' + ', '.join(row['accepted']) + '; ' if row['accepted'] else '')
                 + 'Current tree: ' + binding['tree'] + '; '

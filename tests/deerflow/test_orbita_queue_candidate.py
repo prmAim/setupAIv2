@@ -18,7 +18,8 @@ from tools.project_gate import tree_id
 from tools.verify_orbita_postgres import IMAGES
 
 
-def candidate_fixture(root, monkeypatch, *, grant_candidate=False, packet_input=None, assembly=None, complete=False):
+def candidate_fixture(root, monkeypatch, *, grant_candidate=False, packet_input=None, assembly=None, complete=False,
+                      no_changes=False):
     from tools.orbita_operator_adapters import assemble_queue_candidate
     cycle, fixture, remote = fixture_cycle(assembly or root)
     base = {p: b'class Fixture {}\n' for scope in queue.profiles() for p in scope['writable_files']}
@@ -66,6 +67,7 @@ def candidate_fixture(root, monkeypatch, *, grant_candidate=False, packet_input=
             return self
 
         def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            assert not no_changes, 'Already satisfied fixture must not execute engineering roles'
             text = '\n'.join(str(m.content) for m in messages)
             phase = next(p for p in ('plan', 'implement', 'review-standards', 'review-spec', 'pr')
                          if f'"phase":"{p}"' in text)
@@ -105,6 +107,10 @@ def candidate_fixture(root, monkeypatch, *, grant_candidate=False, packet_input=
         from test_orbita_queue_completion import completion_ports
         assemble_queue_candidate = assemble_queue_completion
         extra = completion_ports(remote, packet, goal)
+        if no_changes:
+            extra['no_changes'] = True
+            remote.merge_sha = packet['initial_revision']
+            remote.issue['main_sha'] = packet['initial_revision']
     cycle = assemble_queue_candidate(packet, state=root / 'queue', baseline=base, modes=modes,
         goal=goal, issue_body='', role=fixture.role, github=github, post=remote.post,
         runner=runner, parent_date='2026-12-07T00:00:00Z', **extra)

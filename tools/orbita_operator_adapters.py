@@ -39,6 +39,7 @@ class QueueProject(OperatorProject):
     next_enabled = False
     stop_on_completion_refusal = True
     evidence_matrix: tuple = ()
+    no_changes: bool = False
 
     def claim_profile(self, claim):
         return self.bind_claim(claim)
@@ -51,7 +52,7 @@ class QueueProject(OperatorProject):
             modes=self.file_modes, skills=self.role.profile_digest, bundle=bundle_digest(self.role.bundle),
             models=[model.model_dump(mode='json') for model in self.role.app_config.models],
             retry_max_attempts=self.role.app_config.llm_call.retry_max_attempts,
-            evidence_matrix=self.evidence_matrix))
+            evidence_matrix=self.evidence_matrix, no_changes=self.no_changes))
 
     def admit(self, cycle, task, claim):
         packet = self.packet
@@ -162,7 +163,8 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
             saved = recovery.progress('profile:' + run)
             expected = saved['expected']
             binding = dict(repository=packet['repository'], issue=20, head=expected['head'],
-                tree=expected['tree'], merge_sha=sha, criteria=fingerprint(rows))
+                tree=expected['tree'], criteria=fingerprint(rows))
+            binding['main_sha' if project.no_changes else 'merge_sha'] = sha
             observations = completion['observations'](binding)
             history = completion['history'](binding)
             try:
@@ -191,6 +193,7 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
             return proof
 
         project = replace(project, candidate_only=False, evidence_matrix=rows,
+            no_changes=completion['no_changes'],
             draft=replace(project.draft, publisher=completion['publisher']),
             review=completion['review'], remote=completion['merge_remote'],
             ci=MainCI(packet['repository'], {int(k): v for k, v in packet['main_ci'].items()}, completion['ci_request']),
@@ -205,9 +208,12 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
 
 
 def assemble_queue_completion(packet, *, publisher, review, merge_remote, ci_request,
-                              observations, history, review_result, issue_remote_for_claim, permission, **candidate):
-    """Changed first task only; trusted operator ports supply every external effect."""
+                              observations, history, review_result, issue_remote_for_claim, permission,
+                              no_changes=False, **candidate):
+    """First task only; trusted operator ports supply every external effect."""
+    if type(no_changes) is not bool:
+        raise ScopeStop('queue_completion_mode_invalid')
     return assemble_queue_candidate(packet, **candidate, completion=dict(publisher=publisher,
         review=review, merge_remote=merge_remote, ci_request=ci_request, observations=observations,
-        history=history, review_result=review_result,
+        history=history, review_result=review_result, no_changes=no_changes,
         issue_remote_for_claim=issue_remote_for_claim, permission=permission))

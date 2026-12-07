@@ -130,7 +130,7 @@ def test_foreign_evidence_stays_stopped_after_original_inputs_restored(tmp_path,
     ('current', 'closeout_confirmed'), ('historical', 'closeout_confirmed'),
     ('code-changed', 'stop'), ('dependencies-changed', 'stop'), ('tests-changed', 'stop'),
     ('unknown', 'stop'), ('permission-missing', 'stop'), ('refreshed', 'closeout_confirmed'),
-    ('review-refused', 'stop')])
+    ('review-refused', 'stop'), ('no-changes', 'closeout_confirmed')])
 def test_completion_rehearsal_restarts_without_repeating_external_writes(tmp_path, scenario, expected):
     import os
     import subprocess
@@ -157,15 +157,19 @@ def test_completion_rehearsal_restarts_without_repeating_external_writes(tmp_pat
     assert reports[0]['result_review'] == reports[1]['result_review']
     assert reports[0]['result'].get('stop_reason') == reports[1]['result'].get('stop_reason')
     assert reports[0]['stage'] == expected
-    assert [r['synthetic_runner_calls'] for r in reports] == [3, 0]
+    assert [r['synthetic_runner_calls'] for r in reports] == ([0, 0] if scenario == 'no-changes' else [3, 0])
     assert reports[0]['effects'] == reports[1]['effects']
     assert ('close' in reports[1]['effects']) == (expected == 'closeout_confirmed')
     if expected == 'stop':
         assert reports[0]['result']['stop_reason'] == (
             'queue_result_review_unconfirmed' if scenario == 'review-refused' else 'queue_criteria_incomplete')
-    if scenario not in ('current', 'review-refused'):
+    if scenario not in ('current', 'review-refused', 'no-changes'):
         assert reports[0]['evidence']['evidence'][matrix(20)[1]['criterion']]['accepted'] == matrix(20)[1]['accepted']
     assert reports[0]['live_calls'] == reports[1]['live_calls'] == 0
+    if scenario == 'no-changes':
+        assert reports[0]['effects'] == ['claim', 'comment', 'close']
+        assert reports[0]['completion']['verified_main'] == packet['initial_revision']
+        assert 'merge_commit' not in reports[0]['completion']
 
 
 @pytest.mark.parametrize('failure', ['review_head', 'ci_sha', 'criteria', 'unknown_comment'])
