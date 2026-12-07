@@ -426,11 +426,18 @@ class ProfileCycle:
             def select_next():
                 selected = select([controller.name], {controller.name: controller.profile}, controller.github)
                 return window.selection(selected) if window and not pilot else selected
-            next_work = None if pilot else NextWork(select_next, project.receiver, lambda: authorize('next'),
+            next_work = None if pilot or getattr(project, 'next_enabled', True) is False else NextWork(select_next, project.receiver, lambda: authorize('next'),
                 allow_partial=self.policy.get('allow_partial', False))
             stage = 'completion'
             completion = finish_cycle(self.recovery, run, expected, merge_remote, merge_authorize, [],
                 budget=self.policy['budget'], ci=ci, closeout=Closeout(), next_work=next_work)
+            if getattr(project, 'stop_on_completion_refusal', False):
+                save(completion=completion)
+                if completion['next_action'] == 'stop':
+                    window.stop(completion.get('stop_reason') or 'queue_completion_unconfirmed')
+                if (completion['next_action'] == 'closeout_confirmed'
+                        and not completion['closeout']['complete']):
+                    window.stop('queue_criteria_incomplete')
             return save(completion=completion, next_action=completion['next_action'],
                         stop_reason=completion.get('stop_reason'))
         except PilotStop as error:

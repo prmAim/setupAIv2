@@ -18,7 +18,7 @@ from tools.project_gate import tree_id
 from tools.verify_orbita_postgres import IMAGES
 
 
-def candidate_fixture(root, monkeypatch, *, grant_candidate=False, packet_input=None, assembly=None):
+def candidate_fixture(root, monkeypatch, *, grant_candidate=False, packet_input=None, assembly=None, complete=False):
     from tools.orbita_operator_adapters import assemble_queue_candidate
     cycle, fixture, remote = fixture_cycle(assembly or root)
     base = {p: b'class Fixture {}\n' for scope in queue.profiles() for p in scope['writable_files']}
@@ -41,6 +41,9 @@ def candidate_fixture(root, monkeypatch, *, grant_candidate=False, packet_input=
     edited = base | {path: b'class Changed {}\n'}
     goal = dict(repository=packet['repository'], issue_number=20, revision=packet['initial_revision'],
                 goal='Fixture candidate', criteria=['fixture requirement'], constraints=['offline'], decisions=[])
+    if complete:
+        from tools.orbita_queue_evidence import matrix
+        goal['criteria'] = [row['criterion'] for row in matrix(20)]
     observed, runs = [], []
 
     def github(args):
@@ -72,7 +75,7 @@ def candidate_fixture(root, monkeypatch, *, grant_candidate=False, packet_input=
                 observed.append(json.loads(outputs[-1].content))
                 reply = AIMessage(content='', tool_calls=[dict(name='write_candidate', args={'edits': {path: edited[path].decode()}}, id='write')])
             else:
-                answer = {'plan': {'fixture requirement': ['targeted', 'full']}} if phase == 'plan' else (
+                answer = {'plan': {c: ['targeted', 'full'] for c in goal['criteria']}} if phase == 'plan' else (
                     dict(approved=True, head=project.snapshot()['head'], findings=[]) if phase.startswith('review') else dict(body=PR_BODY))
                 reply = AIMessage(content=json.dumps(answer))
             return ChatResult(generations=[ChatGeneration(message=reply)])
@@ -95,14 +98,24 @@ def candidate_fixture(root, monkeypatch, *, grant_candidate=False, packet_input=
             tracked_inputs_unchanged=True, network='orbita-it-' + 'a' * 32, container='c' * 64,
             stages=[dict(directory=directory, command=list(argv), exit=int(red), missing_classes=[], test_reports=rows)])
 
+    extra = {}
+    if complete:
+        from tools.orbita_operator_adapters import assemble_queue_completion
+        from test_orbita_queue_completion import completion_ports
+        assemble_queue_candidate = assemble_queue_completion
+        extra = completion_ports(remote, packet, goal)
     cycle = assemble_queue_candidate(packet, state=root / 'queue', baseline=base, modes=modes,
         goal=goal, issue_body='', role=fixture.role, github=github, post=remote.post,
-        runner=runner, parent_date='2026-12-07T00:00:00Z')
+        runner=runner, parent_date='2026-12-07T00:00:00Z', **extra)
     project = cycle.project
+    if complete:
+        fixture.snapshot = project.snapshot
+        remote.candidate_snapshot = project.snapshot
     claim = dict(repo=packet['repository'], number=20, owner=packet['owner'], run_id=packet['tasks'][0]['run'], claim_id=42)
     bound = queue.claim_profile(cycle.recovery, claim, repository=packet['repository'],
                                 revision=packet['initial_revision'], tree=packet['initial_tree'])
     clock, now = clock_now()
+    now = int(now)  # Integer endpoints avoid rounding a 3600-second grant above its limit.
     for files in ([base, edited] if grant_candidate else [base]):
         context = candidate_binding(packet, bound, base, files, modes)
         digest = fingerprint(context)

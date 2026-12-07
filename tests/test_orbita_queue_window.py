@@ -148,7 +148,7 @@ class QueueBudgetTests(unittest.TestCase):
 
     def test_host_offline_launch_has_no_secrets_socket_or_network_and_cleans_timeout(self):
         root = Path(self.tmp.name)
-        args = SimpleNamespace(root=root / 'state')
+        args = SimpleNamespace(root=root / 'state', action='rehearse-completion-host')
         @contextmanager
         def archive(*a, **kw):
             yield root
@@ -166,6 +166,7 @@ class QueueBudgetTests(unittest.TestCase):
             with self.assertRaises(subprocess.TimeoutExpired):
                 launcher.launch_queue(args, self.packet, offline=True)
         create = observed[-1]
+        self.assertIn('rehearse-completion', create)
         self.assertIn('--network=none', create)
         self.assertIn('--read-only', create)
         self.assertIn('--user=1000:1000', create)
