@@ -7,6 +7,43 @@ from tools.orbita_operator_queue import ScopeStop
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_historical_pass_requires_unchanged_code_dependencies_and_tests(self):
+        from hashlib import sha256
+        rows = matrix(20)
+        binding = dict(repository='prmAim/orbita', issue=20, head='a' * 40,
+                       tree='b' * 40, merge_sha='c' * 40, criteria='d' * 64)
+        files = {'src/order.java': b'code', 'pom.xml': b'deps', 'test/order.java': b'test'}
+        history = {'a191_buy_sell': dict(repository=binding['repository'], issue=20,
+            criterion='20.2', observation='a191_buy_sell', tree='e' * 40,
+            status='passed', scope='synthetic', urls=['https://example.invalid/a191'],
+            coverage_complete=True, inputs={kind: {path: sha256(files[path]).hexdigest()}
+                for kind, path in zip(('code', 'dependencies', 'tests'), files)})}
+        observations = {name: dict(binding=binding, status='passed', scope='synthetic',
+            urls=['https://example.invalid/' + name]) for row in rows for name in row['observations']
+            if name != 'a191_buy_sell'}
+        proof = evaluate(rows, binding, observations, history=history, files=files)[rows[1]['criterion']]
+        self.assertTrue(proof['met'])
+        self.assertEqual(proof['history']['a191_buy_sell']['applicability'], 'applicable')
+        self.assertEqual(proof['accepted'], rows[1]['accepted'])
+        for path in files:
+            with self.subTest(changed=path):
+                changed = evaluate(rows, binding, observations, history=history,
+                                   files=files | {path: b'changed'})[rows[1]['criterion']]
+                self.assertFalse(changed['met'])
+                self.assertEqual(changed['history']['a191_buy_sell']['applicability'], 'changed')
+                self.assertIn('current verification required', changed['remainder'])
+        for update in (dict(coverage_complete=False), dict(inputs={}), dict(status='failed'),
+                       dict(scope='model'), dict(urls=[])):
+            with self.subTest(unknown=update):
+                uncertain = {'a191_buy_sell': history['a191_buy_sell'] | update}
+                self.assertFalse(evaluate(rows, binding, observations, history=uncertain,
+                                          files=files)[rows[1]['criterion']]['met'])
+        for field, value in dict(repository='foreign/repo', issue=21, criterion='20.3',
+                                 observation='other').items():
+            with self.subTest(foreign=field), self.assertRaisesRegex(ScopeStop, 'queue_history_binding_changed'):
+                evaluate(rows, binding, observations,
+                         history={'a191_buy_sell': history['a191_buy_sell'] | {field: value}}, files=files)
+
     def test_publication_rejects_missing_full_integration_class(self):
         from tools.orbita_operator_packet import packet_for
         from tools.orbita_queue_publication import QueuePublicationProfile

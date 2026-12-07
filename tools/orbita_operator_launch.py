@@ -130,6 +130,8 @@ def launch_queue(args, packet, *, offline=False):
             'queue-packet', {'rehearse-candidate-host': 'rehearse-candidate',
                              'rehearse-completion-host': 'rehearse-completion'}.get(getattr(args, 'action', None), 'rehearse'),
             '--packet', '/packet.json', '--root', '/state']
+        if getattr(args, 'action', None) == 'rehearse-completion-host':
+            worker.extend(['--scenario', args.scenario])
         cid = subprocess.check_output(docker + worker, text=True).strip()
         if not re.fullmatch('[0-9a-f]{64}', cid):
             raise PilotStop('worker_identity_unconfirmed')

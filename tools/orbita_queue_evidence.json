@@ -15,7 +15,7 @@
     "source": "https://github.com/prmAim/orbita/issues/20",
     "observations": ["direction_instrument_lots_limit", "price_step_boundary", "a191_buy_sell", "follower_read_only"],
     "evidence_source": "Наблюдаемые запросы SDK на имитаторе, BUY/SELL CNY/RUB через GetPositions.money, валютный UID и независимые счётчики записи.",
-    "applicability": "Историческое принятие сохраняется отдельно; #111 требует актуальные наблюдения точного дерева. Перенос истории реализуется в #112.",
+    "applicability": "Историческое принятие сохраняется отдельно. Адаптер сравнивает полный закреплённый перечень влияющих входов кода, зависимостей и тестов с текущим деревом; изменение или неясность требуют актуального наблюдения. Независимое ревью проверяет смысловую достаточность, но не заменяет подтверждения адаптера.",
     "accepted": ["https://github.com/prmAim/orbita/pull/63", "https://github.com/prmAim/orbita/actions/runs/46618447268"],
     "remainder": "A191 принята на стенде. Без актуального доказательства или отдельно проверенной применимости старый PASS не переносится."
   },
@@ -35,7 +35,7 @@
     "source": "https://github.com/prmAim/orbita/issues/21",
     "observations": ["intent_reserve_before_send", "unknown_send_commit_reconcile", "stream_snapshot_both_orders", "independent_send_trade_position_reserve"],
     "evidence_source": "Имитатор и изолированный PostgreSQL, независимые счётчики и наблюдение долговечного состояния при обеих доставках.",
-    "applicability": "Принятый протокол сохраняется; текущий код, зависимости и тесты требуют актуальных доказательств либо проверки истории в #112.",
+    "applicability": "Принятый протокол сохраняется; текущий код, зависимости и тесты требуют актуальных доказательств либо подтверждённой адаптером применимости истории. Сборка исполнения #21 остаётся отдельным этапом.",
     "accepted": ["https://github.com/prmAim/orbita/blob/1b26eef7461ecbfbc2164fc24893009b5e779efc/docs/acceptance/task-audit-v0.149.md#mirror-partial-fill"],
     "remainder": "Стендовый протокол принят, но автоматически не подтверждает другое дерево; исполнение #21 вне #111."
   },
