@@ -200,8 +200,16 @@ class ProfileCycle:
                     wait_for_owner(claim['repo'], claim['number'], error.comment_id)
                     raise PermissionError('owner_decision_required') from None
 
+            def verify_claim_profile():
+                factory = getattr(project, 'claim_profile', None)
+                receipt = json.loads(canonical(factory(claim))) if factory else None
+                if state.get('claim_profile', receipt) != receipt:
+                    raise ValueError('claim_profile_changed')
+                return receipt
+
             def authorize(phase):
                 verify_discussion()
+                verify_claim_profile()
                 if (pilot and project.scope(self.profile, self.policy, self.owner, self.revision) != binding['orbita_approval']
                         or self.policy != binding['policy'] or self.profile != binding['profile']
                         or self.revision != binding['revision']
@@ -215,6 +223,7 @@ class ProfileCycle:
 
             stage = 'engineering'
             verify_discussion()
+            save(claim_profile=verify_claim_profile())
             goal = json.loads(canonical(project.goal(claim)))
             if (goal['repository'] != claim['repo'] or goal['issue_number'] != claim['number']
                     or state.get('goal', goal) != goal):

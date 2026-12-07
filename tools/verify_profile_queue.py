@@ -22,8 +22,9 @@ class QueueRemote:
         self.remotes = remotes
 
     def current_main(self):
+        from tools.orbita_operator_queue import REVISION
         merged = [remote for remote in self.remotes.values() if remote.merged]
-        return merged[-1].merge_sha if merged else 'a' * 40
+        return merged[-1].merge_sha if merged else REVISION
 
     def issue_row(self, number):
         item = self.remotes[number]
@@ -152,6 +153,7 @@ def worker(root, repository, run, task=None):
         with pin.open('x') as stream:
             json.dump(remote.current_main(), stream)
     fixture.profile = replace(fixture.profile, revision=json.loads(pin.read_text()))
+    cycle.revision = fixture.profile.revision
     cycle.profile = cycle.profile | dict(repo=repository)
     cycle.name = repository.split('/')[1]
     cycle.recovery = Recovery(root / 'controller.sqlite')
@@ -179,6 +181,11 @@ def worker(root, repository, run, task=None):
     project.review, project.remote = remote.review, remote
     project.issue_remote, project.receiver = remote, remote
     project.ci = MainCI(repository, {10: '.github/workflows/ci.yml'}, remote.ci)
+    if scopes:
+        from tools.orbita_operator_queue import claim_profile
+        project.claim_profile = lambda claim: claim_profile(cycle.recovery, claim,
+            repository=repository, revision=fixture.profile.revision, tree=fixture.profile.project_tree,
+            predecessor=fingerprint([repository, 'first'])[:32] if claim['number'] == 21 else None)
 
     from tools.verify_profile_cycle import invoke_native
     result = invoke_native(cycle, fixture, root, run, dict(task=task))['cycle']
@@ -192,6 +199,7 @@ def worker(root, repository, run, task=None):
     print(json.dumps(dict(status='passed', next_action=result['next_action'],
         task=saved['completion'].get('task'), completed=completed, counts=counts,
         constraints=saved['goal']['constraints'],
+        claim_profile=saved.get('claim_profile'),
         core=core_fingerprint(), base=fixture.profile.revision, merge=saved['completion']['merge_commit'])))
 
 

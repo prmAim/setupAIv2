@@ -4,11 +4,150 @@ from contextlib import redirect_stdout
 import json
 from io import StringIO
 import subprocess
+import copy
+from pathlib import Path
+import tempfile
 from unittest.mock import patch
 
 from tools import orbita_operator_queue as queue
 from tools import orbita_operator
 from tools.orbita_runner import reviewed_it_run, verify_stage
+from tools.cycle_recovery import Recovery
+
+
+class QueueClaimTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.recovery = Recovery(Path(self.tmp.name) / 'controller.sqlite')
+        self.first, self.second = '1' * 32, '2' * 32
+        self.sha, self.tree = 'e' * 40, 'f' * 40
+        self.claim = dict(repo='prmAim/orbita', number=21, run_id=self.second, owner=123, claim_id=42)
+        self.task = dict(repository='prmAim/orbita', issue_number=21, run_id=self.second, ready=True)
+        self.previous = dict(binding=dict(expected=dict(repository='prmAim/orbita', issue_number=20, base='main')),
+            merge='merged', merge_commit=self.sha, next_action='dispatched', task=self.task,
+            main_ci=dict(status='success', runs=[dict(head_sha=self.sha, event='push', head_branch='main',
+                status='completed', conclusion='success')]),
+            closeout=dict(complete=True, receipts=dict(criteria={}, comment={}, close={}),
+                readback=dict(repository='prmAim/orbita', issue_number=20, main_sha=self.sha,
+                    state='closed', state_reason='completed')))
+        self.recovery.progress(self.first, self.previous)
+        self.recovery.next_task(self.first, 'prmAim/orbita', [self.task], merged=True)
+
+    def bind(self, **changes):
+        return queue.claim_profile(self.recovery, self.claim, **(dict(repository='prmAim/orbita',
+            revision=self.sha, tree=self.tree, predecessor=self.first) | changes))
+
+    def test_restart_keeps_exact_claim_profile_and_confirmed_merge_base(self):
+        first = self.bind()
+        self.recovery = Recovery(self.recovery.path)
+        self.assertEqual(self.bind(), first)
+        self.assertEqual(first['revision'], self.previous['merge_commit'])
+        self.assertEqual(first['profile'], queue.profile_for(21))
+        self.assertFalse(first['live_authorized'])
+        self.claim['claim_id'] += 1
+        with self.assertRaisesRegex(queue.ScopeStop, 'queue_claim_profile_changed'):
+            self.bind()
+
+    def test_unconfirmed_predecessor_cannot_supply_second_base(self):
+        mutations = [lambda p: p['main_ci'].update(status='failure'),
+            lambda p: p['main_ci']['runs'][0].update(head_sha='a' * 40),
+            lambda p: p['main_ci']['runs'][0].update(event='pull_request'),
+            lambda p: p['closeout'].update(complete=False),
+            lambda p: p['closeout']['readback'].update(state='open'),
+            lambda p: p['closeout']['readback'].update(state_reason='not_planned'),
+            lambda p: p.update(next_action='dispatch'),
+            lambda p: p['task'].update(run_id='3' * 32),
+            lambda p: p['binding']['expected'].update(repository='other/repo'),
+            lambda p: p['binding']['expected'].update(issue_number=19)]
+        for mutate in mutations:
+            with self.subTest(mutation=mutate):
+                previous = copy.deepcopy(self.previous)
+                mutate(previous)
+                self.recovery.progress(self.first, previous)
+                with self.assertRaisesRegex(queue.ScopeStop, 'queue_predecessor_unconfirmed'):
+                    self.bind()
+                self.assertIsNone(self.recovery.progress('queue-profile:' + self.second))
+        self.recovery.progress(self.first, self.previous)
+        for changes in (dict(revision=queue.REVISION), dict(predecessor='3' * 32), dict(predecessor=None)):
+            with self.subTest(changes=changes), self.assertRaises(queue.ScopeStop):
+                self.bind(**changes)
+
+    def test_initial_claim_requires_pinned_base_and_own_scope(self):
+        self.claim.update(number=20, run_id=self.first)
+        receipt = self.bind(revision=queue.REVISION, tree=queue.TREE, predecessor=None)
+        self.assertEqual(receipt['profile'], queue.profile_for(20))
+        with self.assertRaisesRegex(queue.ScopeStop, 'queue_initial_base_changed'):
+            self.bind(predecessor=None)
+
+    def checkpoint(self):
+        bound = self.bind()
+        self.recovery.progress('profile:' + self.second, dict(claim=self.claim, claim_profile=bound,
+            binding=dict(profile=dict(repo='prmAim/orbita'), revision=self.sha)))
+        return bound
+
+    def test_operator_exports_second_claim_merge_and_keeps_new_tree_out_of_it(self):
+        bound = self.checkpoint()
+        files = {p: b'merged content' for p in queue.profile_for(21)['writable_files']}
+        modes = dict.fromkeys(files, '100644')
+        for action, expected_code in [('stage', 0), ('check', 1)]:
+            with patch('tools.orbita_runner.export_tree', return_value=(files, modes, self.tree)) as export, \
+                    patch('tools.project_gate.tree_id', return_value=self.tree), \
+                    patch('tools.verify_orbita_postgres.run_reviewed') as runner, redirect_stdout(StringIO()) as out:
+                code = orbita_operator.main(['queue-offline', action, '--issue', '21', '--repository', 'fixture',
+                    '--controller-state', str(self.recovery.path), '--run', self.second, '--predecessor', self.first])
+            self.assertEqual(code, expected_code)
+            export.assert_called_once_with(Path('fixture'), self.sha, expected_tree=self.tree)
+            runner.assert_not_called()
+            result = json.loads(out.getvalue())
+            if action == 'stage':
+                self.assertEqual(result['claim_profile'], bound)
+                self.assertEqual(result['revision'], self.sha)
+            else:
+                self.assertEqual(result['reason'], 'candidate_requires_it_review')
+
+    def test_checkpoint_cannot_select_another_issue_profile(self):
+        self.checkpoint()
+        with patch('tools.orbita_runner.export_tree') as export, redirect_stdout(StringIO()) as out:
+            code = orbita_operator.main(['queue-offline', 'stage', '--issue', '20', '--repository', 'fixture',
+                '--controller-state', str(self.recovery.path), '--run', self.second, '--predecessor', self.first])
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(out.getvalue())['reason'], 'queue_checkpoint_claim_mismatch')
+        export.assert_not_called()
+
+    def test_operator_reads_real_local_merge_commit_from_second_checkpoint(self):
+        repo = Path(self.tmp.name) / 'orbita'
+        repo.mkdir()
+        def git(*args):
+            return subprocess.run(['git', '-C', str(repo), '-c', 'user.name=Offline fixture',
+                '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', *args],
+                check=True, capture_output=True, text=True).stdout.strip()
+        git('init', '-b', 'main')
+        for path in queue.profile_for(21)['writable_files']:
+            target = repo / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text('before issue 20\n')
+        git('add', '.')
+        git('commit', '-m', 'Fixture baseline')
+        git('switch', '-c', 'issue-20')
+        (repo / queue.profile_for(21)['writable_files'][0]).write_text('confirmed issue 20 change\n')
+        git('add', '.')
+        git('commit', '-m', 'Fixture issue 20')
+        git('switch', 'main')
+        git('merge', '--no-ff', '-m', 'Fixture merge 20', 'issue-20')
+        self.sha, self.tree = git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}')
+        self.previous['merge_commit'] = self.sha
+        self.previous['main_ci']['runs'][0]['head_sha'] = self.sha
+        self.previous['closeout']['readback']['main_sha'] = self.sha
+        self.recovery.progress(self.first, self.previous)
+        self.checkpoint()
+        with patch('tools.verify_orbita_postgres.run_reviewed') as runner, redirect_stdout(StringIO()) as out:
+            code = orbita_operator.main(['queue-offline', 'stage', '--issue', '21', '--repository', str(repo),
+                '--controller-state', str(self.recovery.path), '--run', self.second, '--predecessor', self.first])
+        result = json.loads(out.getvalue())
+        self.assertEqual((code, result['revision'], result['tree']), (0, self.sha, self.tree))
+        self.assertEqual(result['claim_profile']['profile'], queue.profile_for(21))
+        runner.assert_not_called()
 
 
 class OfflineQueueOperatorTests(unittest.TestCase):
