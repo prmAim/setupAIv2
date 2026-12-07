@@ -59,6 +59,16 @@ class QueueBudgetTests(unittest.TestCase):
             reopened.remaining()
         self.assertEqual(self.recovery.progress(self.window.key + ':stop')['reason'], 'pilot_deadline_exceeded')
 
+    def test_report_readback_preserves_recorded_stop_before_reconstruction(self):
+        from tools.verify_profile_queue import read_report
+        self.window.start()
+        with self.assertRaisesRegex(pilot.PilotStop, 'queue_deadline_exceeded'):
+            self.window.stop('queue_deadline_exceeded')
+        before = self.recovery.path.read_bytes()
+        with self.assertRaisesRegex(pilot.PilotStop, 'queue_deadline_exceeded'):
+            read_report(self.recovery, self.packet['repository'], self.window.run, self.packet)
+        self.assertEqual(self.recovery.path.read_bytes(), before)
+
     def test_ci_pr_and_main_share_allowance_across_restart_and_lost_response(self):
         self.window.start()
         self.window.begin_ci('pr', 'head')

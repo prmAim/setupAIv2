@@ -179,3 +179,13 @@ def test_queue_resumes_after_completed_predecessor_window_expires(tmp_path, monk
     recovery.progress(first_run, completion)
     with pytest.raises(RuntimeError, match='queue report completion unconfirmed'):
         verify_profile_queue.read_report(recovery, 'fixture/orbita', first_run, packet)
+    completion['closeout']['readback']['state'] = 'closed'
+    recovery.progress(first_run, completion)
+    # A supervisor can persist expiry after the last worker wrote its report.
+    # Confirmed reports must not mask that explicit, durable refusal as PASS.
+    recovery.progress(queue_key + ':stop', dict(run=second_run, reason='queue_deadline_exceeded'))
+    before = recovery.path.read_bytes()
+    with pytest.raises(PilotStop, match='queue_deadline_exceeded'):
+        verify_profile_queue.main(argv)
+    assert capsys.readouterr().out == ''
+    assert recovery.path.read_bytes() == before

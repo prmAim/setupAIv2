@@ -147,6 +147,11 @@ def report_evidence(recovery, repository, run):
 
 
 def read_report(recovery, repository, run, packet):
+    if packet:
+        from tools.orbita_pilot_worker import PilotStop
+        stopped = recovery.progress('queue-window:' + packet['tasks'][0]['run'] + ':stop')
+        if stopped is not None:
+            raise PilotStop(stopped['reason'])
     record = recovery.progress('queue-report:' + run)
     if record is None:
         completion = recovery.progress(run) or {}
