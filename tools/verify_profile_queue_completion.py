@@ -2,26 +2,16 @@
 import tempfile
 from pathlib import Path
 
-from tools.cycle_recovery import Recovery, fingerprint
-from tools.orbita_operator_packet import validate
+from tools.cycle_recovery import fingerprint
 from tools.orbita_operator_queue import ScopeStop
+from tools.orbita_queue_rehearsal import bind_rehearsal
 
 
 def rehearse(root, packet):
     import pytest
     from test_orbita_queue_candidate import candidate_fixture
 
-    validate(packet)
-    root = Path(root)
-    root.mkdir(parents=True, exist_ok=True)
-    journal = Recovery(root / 'rehearsal.sqlite')
-    run = packet['tasks'][0]['run']
-    digest = fingerprint(packet)
-    if journal.progress(run + ':stop') is not None:
-        raise ScopeStop('queue_rehearsal_binding_changed')
-    if journal.initial_progress(run, dict(packet=digest)) != dict(packet=digest):
-        journal.initial_progress(run + ':stop', dict(reason='queue_rehearsal_binding_changed'))
-        raise ScopeStop('queue_rehearsal_binding_changed')
+    root, journal, run, digest = bind_rehearsal(root, packet)
     with tempfile.TemporaryDirectory(prefix='completion-fixture-') as temporary, pytest.MonkeyPatch.context() as pins:
         cycle, synthetic, _, runs, remote, _ = candidate_fixture(root, pins,
             grant_candidate=True, packet_input=packet, assembly=Path(temporary), complete=True)

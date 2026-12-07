@@ -1,11 +1,39 @@
 """Criteria evidence at the operator's public completion boundary."""
 import unittest
+import json
 
 from tools.orbita_queue_evidence import evaluate, matrix
 from tools.orbita_operator_queue import ScopeStop
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_publication_rejects_missing_full_integration_class(self):
+        from tools.orbita_operator_packet import packet_for
+        from tools.orbita_queue_publication import QueuePublicationProfile
+        from tools.cycle_recovery import canonical, fingerprint
+        from tools.verify_orbita_postgres import IMAGES
+        packet = packet_for('a' * 40, 'sha256:' + 'b' * 64, '1' * 32,
+                            dict.fromkeys(IMAGES, 'sha256:' + 'c' * 64))
+        task = packet['tasks'][0]
+        profile = QueuePublicationProfile(packet['initial_revision'], packet['initial_tree'],
+                                          canonical(packet), packet['runner_image'])
+        files = task['profile']['writable_files']
+        records = [dict(kind='failsafe-reports' if p.endswith('IT.java') else 'surefire-reports',
+            name='TEST-' + p.removeprefix('backend/src/test/java/').removesuffix('.java').replace('/', '.') + '.xml',
+            tests=1, failures=0, errors=0, skipped=0) for p in files
+            if p.startswith('backend/src/test/java/') and p.endswith(('Test.java', 'IT.java'))]
+        tree = 'e' * 40
+        context = dict(packet=fingerprint(packet), tree=tree, base_tree=profile.project_tree,
+            base_revision=profile.revision, claim=dict(repo=packet['repository'], number=20,
+            run_id=task['run'], owner=packet['owner']), checks=task['profile']['checks'], runner_image=profile.image)
+        reports = [dict(status='passed', tree=tree, image=profile.image, tracked_inputs_unchanged=True,
+            stages=[dict(directory=c['cwd'], command=c['argv'], exit=0, missing_classes=[], test_reports=records)])
+            for c in context['checks']]
+        proof = dict(full=dict(status='passed', binding=fingerprint(context), context=context, reports=reports))
+        self.assertTrue(profile.publication_evidence(json.loads(json.dumps(proof)), tree, files))
+        with self.assertRaisesRegex(ValueError, 'queue_publication_coverage_incomplete'):
+            profile.publication_evidence(proof, tree, files + ['backend/src/test/java/example/OmittedIT.java'])
+
     def test_only_current_observed_passes_can_complete_synthetic_criteria(self):
         rows = matrix(20)
         binding = dict(repository='prmAim/orbita', issue=20, head='a' * 40,

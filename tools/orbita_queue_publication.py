@@ -54,6 +54,6 @@ class QueuePublicationProfile(OrbitaProfile):
                     or report['tracked_inputs_unchanged'] is not True or len(report['stages']) != 1):
                 raise ValueError('queue_publication_checks_changed')
             verify_stage(report['stages'][0], check['cwd'], tuple(check['argv']))
-            if index == 1:
-                check_it_coverage(report, files)
+            if index == 1 and check_it_coverage(dict(report), files)['status'] != 'passed':
+                raise ValueError('queue_publication_coverage_incomplete')
         return True
