@@ -220,6 +220,25 @@ def test_refusal_before_claim_and_model(tmp_path, changes, number, reason):
     assert fixture.seen == remote.effects == []
 
 
+def test_operator_adapter_admission_is_independent_of_pilot(tmp_path):
+    """A pair adapter must enforce its own admission before claim or inference."""
+    from dataclasses import fields
+    from tools.operator_project import OperatorProject
+
+    class DisabledPair(OperatorProject):
+        def admit(self, cycle, task, claim):
+            return 'queue_adapter_disabled'
+
+    cycle, fixture, remote, task = pilot(tmp_path)
+    cycle.project = DisabledPair(**{f.name: getattr(cycle.project, f.name)
+                                   for f in fields(OperatorProject)})
+    result = cycle.run(RUN, task=task)
+    assert result['stop_reason'] == 'queue_adapter_disabled'
+    assert result['failure_stage'] == 'admission'
+    assert cycle.recovery.progress('profile:' + RUN) == result
+    assert remote.effects == fixture.seen == []
+
+
 def test_revocation_after_claim_blocks_first_model(tmp_path):
     cycle, fixture, remote, task = pilot(tmp_path, permission=lambda phase, scope, claim: claim is None)
     result = cycle.run(RUN, task=task)

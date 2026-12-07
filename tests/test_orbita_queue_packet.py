@@ -139,6 +139,61 @@ class ITPolicyTests(unittest.TestCase):
     def admission(self):
         return policy.admit(self.context, lambda: self.grant, lambda: self.review)
 
+    def test_role_reads_dependency_but_mixed_write_leaves_saved_candidate_unchanged(self):
+        from tools.orbita_operator_candidate import QueueCandidate
+        candidate = QueueCandidate(self.packet, self.bound, self.base, self.modes,
+            self.recovery, {'criteria': ['fixture requirement']}, '2026-12-07T00:00:00Z')
+        tools = {tool.name: tool for tool in candidate.tools()}
+        writable = self.bound['profile']['writable_files'][0]
+        dependency = next(p for p in self.base if p not in self.bound['profile']['writable_files'])
+        read = json.loads(tools['read_candidate'].invoke({'paths': [dependency]}))
+        self.assertEqual(read['files'], {dependency: self.base[dependency].decode()})
+        self.assertEqual(read['requirements'], {'criteria': ['fixture requirement']})
+        before = candidate.snapshot()
+        with self.assertRaisesRegex(queue.ScopeStop, 'write_outside_issue_scope'):
+            tools['write_candidate'].invoke({'edits': {writable: 'allowed', dependency: 'forbidden'}})
+        self.assertEqual(candidate.snapshot(), before)
+        tools['write_candidate'].invoke({'edits': {writable: 'allowed'}})
+        saved = candidate.snapshot()
+        self.assertNotEqual(saved['tree'], before['tree'])
+        restarted = QueueCandidate(self.packet, self.bound, self.base, self.modes,
+            Recovery(self.recovery.path), {'criteria': ['fixture requirement']}, '2026-12-07T00:00:00Z')
+        self.assertEqual(restarted.snapshot(), saved)
+        self.assertEqual(restarted.files()[writable], b'allowed')
+
+    def test_candidate_rebinding_is_a_durable_refusal_without_exposing_local_files(self):
+        from tools.orbita_operator_candidate import QueueCandidate
+        def open_candidate(requirements):
+            return QueueCandidate(self.packet, self.bound, self.base, self.modes,
+                Recovery(self.recovery.path), requirements, '2026-12-07T00:00:00Z')
+        candidate = open_candidate({'criteria': ['original']})
+        read, _ = candidate.tools()
+        secret = Path(self.tmp.name) / 'secret.txt'
+        secret.write_text('never expose this')
+        for path in (str(secret), '../secret.txt', 'untracked.txt', str(self.recovery.path)):
+            with self.subTest(path=path), self.assertRaisesRegex(queue.ScopeStop, 'read_outside_pinned_tree'):
+                read.invoke({'paths': [path]})
+        with self.assertRaisesRegex(queue.ScopeStop, 'queue_candidate_binding_changed'):
+            open_candidate({'criteria': ['changed']})
+        # Returning the original inputs must not erase a recorded refusal.
+        with self.assertRaisesRegex(queue.ScopeStop, 'queue_candidate_binding_changed'):
+            open_candidate({'criteria': ['original']})
+
+    def test_role_cannot_add_delete_rename_or_change_file_mode(self):
+        from tools.orbita_operator_candidate import QueueCandidate
+        candidate = QueueCandidate(self.packet, self.bound, self.base, self.modes,
+            self.recovery, {'criteria': ['fixture']}, '2026-12-07T00:00:00Z')
+        _, write = candidate.tools()
+        path = self.bound['profile']['writable_files'][0]
+        before = candidate.snapshot()
+        for edits in ({'new.txt': 'added'}, {path: None}, {path: ''},
+                      {path: None, 'renamed.txt': 'renamed'},
+                      {path: {'content': 'changed', 'mode': '100755'}}):
+            with self.subTest(edits=edits), self.assertRaises(ValueError):
+                write.invoke({'edits': edits})
+            self.assertEqual(candidate.snapshot(), before)
+            self.assertEqual(candidate.files(), self.base)
+
     def save_grant(self):
         self.recovery.progress('queue-it-grant:' + self.digest, self.grant)
         self.recovery.progress('queue-it-review:' + self.digest, self.review)
@@ -282,6 +337,41 @@ class ITPolicyTests(unittest.TestCase):
             policy.check_candidate(self.context, self.files, self.modes, self.recovery, deadline=None, runner=runner)
         self.assertEqual(self.recovery.progress('queue-it-stage:' + self.digest + ':0')['report']['status'], 'passed')
         self.assertEqual(self.recovery.progress('queue-it-stage:' + self.digest + ':1')['report']['status'], 'failed')
+
+    def test_baseline_reproduction_requires_reviewed_exact_tree_and_actual_test_failure(self):
+        self.context = policy.candidate_binding(self.packet, self.bound, self.base, self.base, self.modes)
+        self.digest = fingerprint(self.context)
+        self.grant['binding'] = self.review['binding'] = self.digest
+        self.save_grant()
+        calls = []
+        def runner(files, modes, commands, **kwargs):
+            calls.append(commands)
+            report = self.report(commands)
+            report['tree'] = self.context['tree']
+            report['status'] = 'failed'
+            report['stages'][0]['exit'] = 1
+            report['stages'][0]['test_reports'][0]['failures'] = 1
+            return report
+        result = policy.check_candidate(self.context, self.base, self.modes, self.recovery,
+            deadline=None, runner=runner, baseline_reproduction=True)
+        self.assertEqual(result['status'], 'failed')
+        self.assertEqual(len(result['reports']), 1)
+        self.assertEqual(calls, [self.commands(0)])
+
+    def test_reproduction_cannot_accept_process_error_or_changed_candidate(self):
+        self.save_grant()
+        with self.assertRaisesRegex(queue.ScopeStop, 'reproduction_not_baseline'):
+            policy.check_candidate(self.context, self.files, self.modes, self.recovery,
+                deadline=None, runner=lambda *a, **k: self.fail('must not run'), baseline_reproduction=True)
+        context = policy.candidate_binding(self.packet, self.bound, self.base, self.base, self.modes)
+        digest = fingerprint(context)
+        self.recovery.progress('queue-it-grant:' + digest, self.grant | {'binding': digest})
+        self.recovery.progress('queue-it-review:' + digest, self.review | {'binding': digest})
+        report = self.report(self.commands(0)) | dict(tree=context['tree'], status='failed')
+        report['stages'][0].update(exit=1, test_reports=['invalid transport record'])
+        with self.assertRaisesRegex(queue.ScopeStop, 'checks_unconfirmed'):
+            policy.check_candidate(context, self.base, self.modes, self.recovery,
+                deadline=None, runner=lambda *a, **k: report, baseline_reproduction=True)
 
     def test_engine_cannot_start_with_changed_dependency_images(self):
         admission = self.admission()

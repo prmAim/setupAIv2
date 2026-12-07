@@ -1,6 +1,7 @@
 '''Create-only publisher. No checkout, Git hooks, credential helper, push or merge operation.'''
 
 from hashlib import sha1
+from datetime import datetime
 import json
 import os
 import re
@@ -15,6 +16,17 @@ from .draft_orbita import OrbitaProfile
 def draft_commit(revision, tree, run, date):
     actor = dict(name='SetupAI', email='setupai@users.noreply.github.com', date=date)
     return dict(message='Draft run ' + run, parents=[revision], tree=tree, author=actor, committer=actor)
+
+
+def draft_commit_id(revision, tree, run, date):
+    """Predict the exact Git object identity for the create-only publisher payload."""
+    payload = draft_commit(revision, tree, run, date)
+    author = payload['author']
+    timestamp = int(datetime.fromisoformat(author['date']).timestamp())
+    actor = f"{author['name']} <{author['email']}> {timestamp} +0000"
+    commit = (f"tree {tree}\nparent {revision}\nauthor {actor}\ncommitter {actor}\n\n"
+              f"{payload['message']}\n").encode()
+    return sha1(b'commit %d\0' % len(commit) + commit).hexdigest()
 
 
 class GitHubDrafts:

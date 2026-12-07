@@ -121,10 +121,12 @@ def admitted_deadline(admission, tree, commands, image, deadline):
     return admission.deadline(deadline)
 
 
-def check_candidate(context, files, modes, recovery, *, deadline, runner=None):
+def check_candidate(context, files, modes, recovery, *, deadline, runner=None, baseline_reproduction=False):
     """Run each fixed stage once, preserving an unknown result as a stop."""
     from tools.orbita_runner import verify_stage
     from tools.verify_orbita_postgres import run_reviewed, check_it_coverage
+    if baseline_reproduction and (context['tree'] != context['base_tree'] or context['changed']):
+        raise ScopeStop('queue_it_reproduction_not_baseline')
     digest = fingerprint(context)
     admission = admit(context, lambda: recovery.progress('queue-it-grant:' + digest),
                       lambda: recovery.progress('queue-it-review:' + digest))
@@ -150,12 +152,25 @@ def check_candidate(context, files, modes, recovery, *, deadline, runner=None):
         if saved['binding'] != digest or saved.get('authorization') != authorization:
             raise ScopeStop('queue_it_receipt_changed')
         report = saved['report']
-        if (report['status'] != 'passed' or report['tree'] != context['tree']
+        if (report['status'] not in ('passed', 'failed') or report['tree'] != context['tree']
                 or report['image'] != context['runner_image'] or report['tracked_inputs_unchanged'] is not True
                 or not re.fullmatch('orbita-it-[a-f0-9]{32}', str(report['network']))
                 or not re.fullmatch('[a-f0-9]{64}', str(report['container']))
                 or len(report['stages']) != 1):
             raise ScopeStop('queue_it_checks_unconfirmed')
+        if report['status'] == 'failed':
+            stage = report['stages'][0]
+            records = stage.get('test_reports')
+            if (not baseline_reproduction or index != 0 or type(stage.get('exit')) is not int
+                    or stage['exit'] == 0 or not isinstance(records, list) or not records
+                    or any(not isinstance(r, dict) or type(r.get('failures')) is not int or type(r.get('tests')) is not int
+                           or not 0 <= r['failures'] <= r['tests'] for r in records)
+                    or not any(r['failures'] for r in records)):
+                raise ScopeStop('queue_it_checks_unconfirmed')
+            # Validate every other field, including errors, skipped tests and
+            # the exact required classes. Only assertion failures establish RED.
+            verify_stage(stage | dict(exit=0, test_reports=[r | dict(failures=0) for r in records]), *commands[0])
+            return dict(status='failed', binding=digest, reports=[report], live_authorized=False)
         verify_stage(report['stages'][0], *commands[0])
         if index == 1 and check_it_coverage(report, files)['status'] != 'passed':
             raise ScopeStop('queue_it_coverage_unconfirmed')
