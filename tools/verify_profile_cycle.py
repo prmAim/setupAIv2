@@ -23,6 +23,15 @@ def core_fingerprint():
         for path in sorted(Path(__file__).parent.glob('*.py'))}).encode()).hexdigest()
 
 
+def read_fixture_journal(path):
+    """Read persisted fixture state and requests without creating a database."""
+    with closing(sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        row = db.execute('SELECT payload FROM state WHERE id=1').fetchone()
+        remote = json.loads(row[0]) if row else {}
+        requests = dict(Counter(row[0] for row in db.execute('SELECT kind FROM requests')))
+    return remote, requests
+
+
 def persistent_remote(fixture, path, crash, **configuration):
     from test_profile_cycle import Remote
 
@@ -80,9 +89,8 @@ def persistent_remote(fixture, path, crash, **configuration):
             return self.effect('dispatch', lambda: super(PersistentRemote, self).deliver(*args))
 
         def counts(self):
-            with closing(sqlite3.connect(path)) as db:
-                requests = Counter(row[0] for row in db.execute('SELECT kind FROM requests'))
-            return dict(requests=dict(requests), effects=dict(Counter(self.effects)))
+            _, requests = read_fixture_journal(path)
+            return dict(requests=requests, effects=dict(Counter(self.effects)))
 
     return PersistentRemote()
 

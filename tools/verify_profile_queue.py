@@ -1,5 +1,6 @@
 """Two fixture Issues and a separate profile through the same native controller."""
 import argparse
+from collections import Counter
 from dataclasses import replace
 import json
 from pathlib import Path
@@ -10,9 +11,9 @@ import sys
 import uuid
 from urllib.parse import parse_qs, urlsplit
 
-from tools.cycle_recovery import Recovery, fingerprint
+from tools.cycle_recovery import Recovery, completion_ready, fingerprint
 from tools.verify_deerflow_resume import require
-from tools.verify_profile_cycle import persistent_remote, core_fingerprint
+from tools.verify_profile_cycle import persistent_remote, core_fingerprint, read_fixture_journal
 
 
 class QueueRemote:
@@ -130,6 +131,66 @@ def orbita_scope_digests(packet):
             for scope in packet['profiles']}
 
 
+def report_evidence(recovery, repository, run):
+    """A finished worker is read back, never restarted just to recover its stdout."""
+    saved = recovery.progress('profile:' + run) or {}
+    completion = recovery.progress(run) or {}
+    handoff = recovery.handoff(run)
+    require(completion_ready(completion) and completion['closeout']['complete']
+            and saved.get('completion', completion) == completion
+            and saved.get('expected') == completion['binding']['expected']
+            and completion['binding']['expected']['repository'] == repository
+            and completion.get('next_action') in ('dispatched', 'no_work')
+            and handoff == dict(task=completion.get('task')),
+            'queue report completion unconfirmed')
+    return fingerprint([saved, completion, handoff])
+
+
+def read_report(recovery, repository, run, packet):
+    if packet:
+        from tools.orbita_pilot_worker import PilotStop
+        stopped = recovery.progress('queue-window:' + packet['tasks'][0]['run'] + ':stop')
+        if stopped is not None:
+            raise PilotStop(stopped['reason'])
+    record = recovery.progress('queue-report:' + run)
+    if record is None:
+        completion = recovery.progress(run) or {}
+        if completion.get('next_action') not in ('dispatched', 'no_work'):
+            return None
+        evidence = report_evidence(recovery, repository, run)
+        saved = recovery.progress('profile:' + run)
+        expected_budget = (dict(packet=fingerprint(packet), repository=repository,
+            runs=[packet['tasks'][0]['run'], fingerprint([packet['tasks'][0]['run'], repository, 21])[:32]])
+            if packet else None)
+        require(saved['binding'].get('queue_budget') == expected_budget,
+                'queue report packet changed')
+        counts, completed = {}, 0
+        for number in ((20, 21) if repository == 'fixture/orbita' else (1,)):
+            path = Path(recovery.path).parent / f'issue-{number}.sqlite'
+            require(path.is_file(), 'queue report remote missing')
+            remote, requests = read_fixture_journal(path)
+            effects = dict(Counter(remote.get('effects', [])))
+            require(requests == effects and all(n == 1 for n in effects.values()), 'duplicate queue effects')
+            counts[str(number)] = dict(requests=requests, effects=effects)
+            completed += remote.get('issue', {}).get('state') == 'closed'
+        report = dict(status='passed', next_action=completion['next_action'], task=completion.get('task'),
+            completed=completed, counts=counts, constraints=saved['goal']['constraints'],
+            claim_profile=saved.get('claim_profile'), execution_packet=fingerprint(packet) if packet else None,
+            budget=(dict(binding=expected_budget, task=recovery.progress('orbita-window:' + run),
+                         ci=recovery.progress('orbita-window:' + run + ':ci')) if packet else None),
+            core=core_fingerprint(), base=saved['binding']['revision'], merge=completion['merge_commit'])
+        record = recovery.initial_progress('queue-report:' + run,
+            dict(binding=fingerprint([repository, run, packet]), evidence=evidence, report=report))
+    require(record['binding'] == fingerprint([repository, run, packet])
+            and record['evidence'] == report_evidence(recovery, repository, run),
+            'queue report binding changed')
+    completion = recovery.progress(run)
+    require(record['report']['task'] == completion.get('task')
+            and record['report']['next_action'] == completion['next_action']
+            and record['report']['merge'] == completion['merge_commit'], 'queue report handoff changed')
+    return record['report']
+
+
 def worker(root, repository, run, task=None, packet_path=None):
     from test_profile_cycle import fixture_cycle
     from tools.cycle_ci import MainCI
@@ -194,22 +255,21 @@ def worker(root, repository, run, task=None, packet_path=None):
             repository=repository, revision=fixture.profile.revision, tree=fixture.profile.project_tree,
             predecessor=(execution_packet['tasks'][0]['run'] if execution_packet
                 else fingerprint([repository, 'first'])[:32]) if claim['number'] == 21 else None)
+    if execution_packet:
+        from tools.orbita_queue_window import QueueWindow
+        project.queue_window = QueueWindow(cycle.recovery, execution_packet, run, repository=repository)
+        check = project.check
+        def budgeted_check(*, deadline):
+            deadline.timeout(120)
+            result = check()
+            deadline.timeout(120)
+            return result
+        project.check = budgeted_check
 
     from tools.verify_profile_cycle import invoke_native
     result = invoke_native(cycle, fixture, root, run, dict(task=task))['cycle']
     require(result['next_action'] in ('dispatched', 'no_work'), str(result))
-    saved = cycle.recovery.progress('profile:' + run)
-    counts = {number: item.counts() for number, item in remotes.items()}
-    for item in counts.values():
-        require(item['requests'] == item['effects'] and all(n == 1 for n in item['effects'].values()),
-                'duplicate queue effects')
-    completed = sum(item.issue['state'] == 'closed' for item in remotes.values())
-    print(json.dumps(dict(status='passed', next_action=result['next_action'],
-        task=saved['completion'].get('task'), completed=completed, counts=counts,
-        constraints=saved['goal']['constraints'],
-        claim_profile=saved.get('claim_profile'),
-        execution_packet=fingerprint(execution_packet) if execution_packet else None,
-        core=core_fingerprint(), base=fixture.profile.revision, merge=saved['completion']['merge_commit'])))
+    print(json.dumps(read_report(cycle.recovery, repository, run, execution_packet)))
 
 
 def main(argv=None):
@@ -237,13 +297,30 @@ def main(argv=None):
         previous_merge = None
         task = None
         for _ in range(3):
-            process = subprocess.run([sys.executable, '-B', '-m', 'tools.verify_profile_queue', '--worker',
+            root.mkdir(parents=True, exist_ok=True)
+            recovery = Recovery(root / 'controller.sqlite')
+            packet = execution_packet if repository == 'fixture/orbita' else None
+            report = read_report(recovery, repository, run, packet)
+            command = [sys.executable, '-B', '-m', 'tools.verify_profile_queue', '--worker',
                 '--root', str(root), '--repository', repository, '--run', run,
                 *(['--packet', str(args.packet.resolve())] if args.packet else []),
-                *(['--task', json.dumps(task)] if task else [])],
-                capture_output=True, text=True, timeout=120)
-            require(process.returncode == 0, process.stderr[-3000:] + process.stdout[-1000:])
-            report = json.loads(process.stdout)
+                *(['--task', json.dumps(task)] if task else [])]
+            if report is not None:
+                # Completed predecessor windows may have expired. Their confirmed
+                # reports preserve the handoff without consuming a new task window.
+                pass
+            elif execution_packet and repository == 'fixture/orbita':
+                from tools.orbita_queue_window import QueueWindow
+                window = QueueWindow(recovery, execution_packet, run,
+                                     repository=repository)
+                process = window.supervise(command)
+            else:
+                process = subprocess.run(command, capture_output=True, text=True, timeout=120)
+            if report is None:
+                require(process.returncode == 0, process.stderr[-3000:] + process.stdout[-1000:])
+                report = read_report(recovery, repository, run, packet)
+                require(report is not None and json.loads(process.stdout) == report,
+                        'queue worker report unconfirmed')
             require(not reports or reports[0]['core'] == report['core'], 'core changed between profiles')
             if previous_merge is not None:
                 require(report['base'] == previous_merge, 'next Issue did not start from merged main')

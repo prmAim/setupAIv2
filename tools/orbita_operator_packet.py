@@ -16,6 +16,7 @@ from tools.cycle_recovery import canonical, fingerprint
 from tools.deerflow_skills import bundle_digest
 from tools.orbita_operator_queue import PACKET_DIGEST, REVISION, TREE, ScopeStop, profiles
 from tools.orbita_runner import IT_RUNNER_IMAGE
+from tools.orbita_pilot_worker import PilotStop
 from tools.select_issue import Diagnostic, unique_object
 
 REPOSITORY = 'prmAim/orbita'
@@ -129,9 +130,10 @@ def main(argv=None):
     prepare.add_argument('--engine-image-ids', required=True, type=Path)
     for action in ('inspect', 'launch'):
         sub.add_parser(action).add_argument('--packet', required=True, type=Path)
-    rehearse = sub.add_parser('rehearse')
-    rehearse.add_argument('--packet', required=True, type=Path)
-    rehearse.add_argument('--root', required=True, type=Path)
+    for action in ('rehearse', 'rehearse-host'):
+        rehearse = sub.add_parser(action)
+        rehearse.add_argument('--packet', required=True, type=Path)
+        rehearse.add_argument('--root', required=True, type=Path)
     args = parser.parse_args(argv)
     try:
         if args.action == 'prepare':
@@ -155,13 +157,13 @@ def main(argv=None):
             from tools.verify_profile_queue import main as rehearsal
             rehearsal(['--root', str(args.root), '--packet', str(args.packet)])
             return 0
-        if args.action == 'launch':
-            # No flag or JSON edit can turn this preparation command into live IO.
-            raise ScopeStop('queue_live_disabled')
+        if args.action in ('launch', 'rehearse-host'):
+            from tools.orbita_operator_launch import launch_queue
+            return launch_queue(args, packet, offline=args.action == 'rehearse-host')
         print(canonical(dict(status='passed', packet=fingerprint(packet), authorized=False,
                              tasks=[t['issue'] for t in packet['tasks']])))
         return 0
-    except ScopeStop as error:
+    except (ScopeStop, PilotStop) as error:
         reason = str(error)
     except (Diagnostic, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         reason = 'queue_packet_input_unconfirmed'
