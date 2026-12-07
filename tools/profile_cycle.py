@@ -9,6 +9,7 @@ from tools.cycle_recovery import canonical, fingerprint, finish_cycle, review_re
 from tools.orbita_pilot_worker import PilotWindow, PilotStop
 from tools.project_gate import tree_id
 from tools.select_issue import Diagnostic, select
+from tools.orbita_operator_queue import ScopeStop
 
 
 class CandidateTreeChanged(ValueError):
@@ -53,6 +54,7 @@ class ProfileCycle:
                         url=f'https://github.com/{repo}/issues/{number}#issuecomment-{comment_id}'))
 
         from tools.orbita_project import OrbitaProject, UnavailableOrbitaProject
+        from tools.operator_project import OperatorProject
         if isinstance(self.project, UnavailableOrbitaProject):
             return save(next_action='stop', stop_reason=self.project.reason, failure_stage='admission', approvals=None)
         if getattr(self.project, 'candidate_runner', False) is not True:
@@ -65,6 +67,7 @@ class ProfileCycle:
 
         project = self.project
         pilot = isinstance(project, OrbitaProject)
+        operator = isinstance(project, OperatorProject)
         owner_patch = project.owner_patch if pilot else None
         engineering_run = run if owner_patch is None else run + ':owner-patch-88'
         window = None
@@ -78,7 +81,7 @@ class ProfileCycle:
                     or issue['repository_url'] != f'https://api.github.com/repos/{repo}'
                     or not isinstance(issue['node_id'], str) or not issue['node_id']):
                 raise Diagnostic('invalid repository or issue identity')
-            if pilot and fingerprint(issue['body']) != project.body_digest:
+            if operator and fingerprint(issue['body']) != project.body_digest:
                 return None
             return dict(repository_id=repository['id'], issue_node_id=issue['node_id'])
 
@@ -123,8 +126,8 @@ class ProfileCycle:
                     or type(self.policy.get('allow_partial', False)) is not bool):
                 return save(next_action='stop', stop_reason='invalid_policy', failure_stage=stage)
             from tools.draft_orbita import OrbitaProfile
-            if pilot or self.profile['repo'] == OrbitaProfile.repo or isinstance(project.draft.profile, OrbitaProfile):
-                if not pilot:
+            if operator or self.profile['repo'] == OrbitaProfile.repo or isinstance(project.draft.profile, OrbitaProfile):
+                if not operator:
                     return save(next_action='stop', stop_reason='orbita_admission_required', failure_stage=stage)
                 refusal = project.admit(self, task, state.get('claim'))
                 if refusal:
@@ -135,9 +138,9 @@ class ProfileCycle:
                 task=task,
                 bundle=bundle_digest(project.role.bundle),
                 publisher=repr(project.draft.profile))))
-            if pilot:
+            if operator:
                 binding['orbita_approval'] = project.approval
-            elif window:
+            if window and not pilot:
                 binding['queue_budget'] = window.binding
             state = self.recovery.progress(key) or {}
             if state.get('binding', binding) != binding:
@@ -157,7 +160,7 @@ class ProfileCycle:
             if (any(type(data) is not bytes for data in baseline.values())
                     or tree_id(baseline, modes) != project.draft.profile.project_tree):
                 return save(next_action='stop', stop_reason='baseline_tree_changed')
-            if pilot and 'claim' not in state:
+            if operator and 'claim' not in state:
                 if (project.files() != baseline or project.snapshot() != dict(head=self.revision, tree=project.draft.profile.project_tree)):
                     return save(next_action='stop', stop_reason='baseline_tree_changed', failure_stage=stage)
                 if not pilot_target_matches(identity(task['repository'], task['issue_number'])):
@@ -167,7 +170,7 @@ class ProfileCycle:
                 if not project.authorize('claim', None):
                     return save(next_action='stop', stop_reason='claim_not_authorized')
                 save(claim_started=True, next_action='claim')
-                packet_issue = project.packet_issue if pilot else None
+                packet_issue = project.packet_issue if operator else None
 
                 def post(*args):
                     if (self.policy != binding['policy'] or self.profile != binding['profile']
@@ -175,7 +178,7 @@ class ProfileCycle:
                             or not project.authorize('claim', None)):
                         raise PermissionError('claim_not_authorized')
                     observed = identity(args[0], args[1])
-                    if pilot and (not pilot_target_matches(observed) or project.admit(self, task, None)):
+                    if operator and (not pilot_target_matches(observed) or project.admit(self, task, None)):
                         raise PermissionError('orbita_scope_changed')
                     save(issue_identity=observed)
                     if packet_issue is not None:
@@ -206,7 +209,7 @@ class ProfileCycle:
             def verify_discussion():
                 if 'owner_notice' in state:
                     raise PermissionError('owner_decision_required')
-                if pilot and state.get('issue_identity') != project.identity:
+                if operator and state.get('issue_identity') != project.identity:
                     raise Diagnostic('claim identity differs from approval')
                 if state.get('issue_identity') != identity(claim['repo'], claim['number']):
                     raise Diagnostic('issue identity changed or missing')
@@ -226,7 +229,7 @@ class ProfileCycle:
             def authorize(phase):
                 verify_discussion()
                 verify_claim_profile()
-                if (pilot and project.scope(self.profile, self.policy, self.owner, self.revision) != binding['orbita_approval']
+                if (operator and project.scope(self.profile, self.policy, self.owner, self.revision) != binding['orbita_approval']
                         or self.policy != binding['policy'] or self.profile != binding['profile']
                         or self.revision != binding['revision']
                         or (getattr(project, 'requirements', None) or {}) != binding['requirements']
@@ -308,6 +311,12 @@ class ProfileCycle:
                 return save(next_action=engineering['next_action'], stop_reason=engineering['stop_reason'])
             if project.snapshot() != {k: engineering[k] for k in ('head', 'tree')}:
                 return save(next_action='stop', stop_reason='candidate_changed', approvals=None)
+            if getattr(project, 'candidate_only', False) is True:
+                files = dict(project.files())
+                if not self.recovery.validate(run + ':candidate:' + engineering['tree'], goal, files, modes=modes):
+                    return save(next_action='stop', stop_reason='candidate_changed', approvals=None)
+                return save(next_action='candidate_prepared', stop_reason=None,
+                            candidate={k: engineering[k] for k in ('head', 'tree')})
             stage = 'publication'
             if 'publication' not in state:
                 def publication_authorize(*args):
@@ -425,6 +434,8 @@ class ProfileCycle:
             return save(completion=completion, next_action=completion['next_action'],
                         stop_reason=completion.get('stop_reason'))
         except PilotStop as error:
+            return save(next_action='stop', stop_reason=str(error), failure_stage=stage, approvals=None)
+        except ScopeStop as error:
             return save(next_action='stop', stop_reason=str(error), failure_stage=stage, approvals=None)
         except CandidateTreeChanged:
             return save(next_action='stop', stop_reason='candidate_changed', failure_stage=stage, approvals=None)

@@ -130,7 +130,7 @@ def main(argv=None):
     prepare.add_argument('--engine-image-ids', required=True, type=Path)
     for action in ('inspect', 'launch'):
         sub.add_parser(action).add_argument('--packet', required=True, type=Path)
-    for action in ('rehearse', 'rehearse-host'):
+    for action in ('rehearse', 'rehearse-host', 'rehearse-candidate', 'rehearse-candidate-host'):
         rehearse = sub.add_parser(action)
         rehearse.add_argument('--packet', required=True, type=Path)
         rehearse.add_argument('--root', required=True, type=Path)
@@ -146,20 +146,24 @@ def main(argv=None):
                 stream.write(canonical(dict(packet=packet, digest=fingerprint(packet))) + '\n')
         else:
             packet = read_packet(args.packet)
-            if args.action != 'rehearse' and packet['operator_commit'] != local_revision():
+            if args.action not in ('rehearse', 'rehearse-candidate') and packet['operator_commit'] != local_revision():
                 raise ScopeStop('queue_operator_revision_changed')
-        if args.action == 'rehearse':
+        if args.action in ('rehearse', 'rehearse-candidate'):
             # The trusted host mounts git archive(operator_commit) read-only and
             # passes its revision; the runtime has no Git or host checkout access.
             if (os.environ.get('SETUPAIV2_QUEUE_OPERATOR_COMMIT') != packet['operator_commit']
                     or os.environ.get('SETUPAIV2_QUEUE_RUNTIME_IMAGE') != packet['runtime_image']):
                 raise ScopeStop('queue_operator_revision_changed')
+            if args.action == 'rehearse-candidate':
+                from tools.verify_profile_queue_candidate import rehearse
+                print(canonical(rehearse(args.root / 'orbita' / 'candidate', packet)))
+                return 0
             from tools.verify_profile_queue import main as rehearsal
             rehearsal(['--root', str(args.root), '--packet', str(args.packet)])
             return 0
-        if args.action in ('launch', 'rehearse-host'):
+        if args.action in ('launch', 'rehearse-host', 'rehearse-candidate-host'):
             from tools.orbita_operator_launch import launch_queue
-            return launch_queue(args, packet, offline=args.action == 'rehearse-host')
+            return launch_queue(args, packet, offline=args.action != 'launch')
         print(canonical(dict(status='passed', packet=fingerprint(packet), authorized=False,
                              tasks=[t['issue'] for t in packet['tasks']])))
         return 0

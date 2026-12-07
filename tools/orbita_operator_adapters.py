@@ -1,0 +1,144 @@
+"""Composition of the disabled pair's candidate stage from trusted IO ports.
+
+This module never creates credentials, model clients, GitHub clients or Docker
+processes. The offline launcher supplies synthetic transports only.
+"""
+from dataclasses import dataclass, replace
+from hashlib import sha256
+import json
+from pathlib import Path
+
+from tools.cycle_recovery import Recovery, canonical, fingerprint
+from tools.deerflow_skills import bundle_digest
+from tools.draft import Draft
+from tools.operator_project import OperatorProject
+from tools.orbita_operator_candidate import QueueCandidate
+from tools.orbita_operator_it_policy import candidate_binding, check_candidate
+from tools.orbita_operator_packet import validate
+from tools.orbita_operator_queue import ScopeStop, claim_profile
+from tools.orbita_queue_window import QueueWindow
+from tools.profile_cycle import ProfileCycle
+from tools.project_gate import tree_id
+
+
+@dataclass(frozen=True)
+class QueueProfile:
+    repo: str
+    base: str
+    revision: str
+    project_tree: str
+    image: str
+
+
+@dataclass(frozen=True)
+class QueueProject(OperatorProject):
+    packet: dict | None = None
+    queue_window: object = None
+    bind_claim: object = None
+    candidate_only = True
+
+    def claim_profile(self, claim):
+        return self.bind_claim(claim)
+
+    def scope(self, selection, policy, owner, revision):
+        validate(self.packet)
+        return fingerprint(dict(packet=self.packet, candidate_only=self.candidate_only, selection=selection, policy=policy,
+            owner=owner, revision=revision, goal=self.target, body=self.body_digest,
+            identity=self.identity, baseline=tree_id(self.baseline, self.file_modes),
+            modes=self.file_modes, skills=self.role.profile_digest, bundle=bundle_digest(self.role.bundle),
+            models=[model.model_dump(mode='json') for model in self.role.app_config.models],
+            retry_max_attempts=self.role.app_config.llm_call.retry_max_attempts))
+
+    def admit(self, cycle, task, claim):
+        packet = self.packet
+        try:
+            validate(packet)
+        except ScopeStop:
+            self.queue_window.stop('queue_adapter_binding_changed')
+        if (task != self.queue_window.expected_task() or cycle.revision != packet['initial_revision']
+                or cycle.profile['repo'] != packet['repository'] or cycle.owner != packet['owner']
+                or self.draft.profile.project_tree != packet['initial_tree']
+                or tree_id(self.baseline, self.file_modes) != packet['initial_tree']
+                or bundle_digest(self.role.bundle) != packet['skills_bundle']
+                or self.scope(cycle.profile, cycle.policy, cycle.owner, cycle.revision) != self.approval):
+            self.queue_window.stop('queue_adapter_binding_changed')
+        return None
+
+
+def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body, role,
+                             github, post, runner, parent_date):
+    """Build the first task only. Publication and closeout have no adapters yet."""
+    from langchain_core.tools import tool
+    packet, goal = json.loads(canonical([packet, goal]))
+    validate(packet)
+    first = packet['tasks'][0]
+    if (goal.get('repository') != packet['repository'] or goal.get('issue_number') != 20
+            or not isinstance(goal.get('criteria'), list) or not goal['criteria']
+            or sha256(issue_body.encode()).hexdigest() != first['body_sha256']
+            or tree_id(baseline, modes) != packet['initial_tree'] or set(baseline) != set(modes)
+            or bundle_digest(role.bundle) != packet['skills_bundle']
+            or not all(callable(port) for port in (github, post, runner))):
+        raise ScopeStop('queue_adapter_inputs_changed')
+    base, file_modes = dict(baseline), dict(modes)
+    state = Path(state)
+    state.mkdir(parents=True, exist_ok=True)
+    recovery = Recovery(state / 'controller.sqlite')
+    run = first['run']
+    window = QueueWindow(recovery, packet, run, repository=packet['repository'])
+    profile = QueueProfile(packet['repository'], 'main', packet['initial_revision'],
+                           packet['initial_tree'], packet['runner_image'])
+    selection = dict(version=2, repo=packet['repository'], base='main', order='number_ascending',
+                     trusted_user_ids=[packet['owner']], required_skills=[], required_mcp=[])
+    policy = dict(merge=False, budget=1, required_checks=['targeted', 'full'])
+    current = {}
+
+    def bind_claim(claim):
+        bound = claim_profile(recovery, claim, repository=packet['repository'],
+                              revision=packet['initial_revision'], tree=packet['initial_tree'])
+        if claim['number'] != 20 or claim['run_id'] != run or claim['owner'] != packet['owner']:
+            raise ScopeStop('queue_task_changed')
+        candidate = QueueCandidate(packet, bound, base, file_modes, recovery, goal, parent_date)
+        current.update(candidate=candidate, bound=bound)
+        return bound
+
+    def files():
+        return current['candidate'].files() if current else dict(base)
+
+    def snapshot():
+        return current['candidate'].snapshot() if current else dict(head=profile.revision, tree=profile.project_tree)
+
+    @tool
+    def read_candidate(paths: list[str] | None = None) -> str:
+        """Read selected pinned source files and verified requirements; omit paths to list the tree."""
+        if not current:
+            raise ScopeStop('queue_checkpoint_claim_required')
+        return current['candidate'].tools()[0].invoke(dict(paths=paths))
+
+    @tool
+    def write_candidate(edits: dict[str, str]) -> str:
+        """Atomically replace UTF-8 contents of existing files within the current claim."""
+        if not current:
+            raise ScopeStop('queue_checkpoint_claim_required')
+        return current['candidate'].tools()[1].invoke(dict(edits=edits))
+
+    def check(*, deadline):
+        candidate = files()
+        context = candidate_binding(packet, current['bound'], base, candidate, file_modes)
+        result = check_candidate(context, candidate, file_modes, recovery, deadline=deadline,
+                                 runner=runner, baseline_reproduction=context['tree'] == context['base_tree'])
+        return snapshot() | dict(status='success' if result['status'] == 'passed' else 'failure',
+                                 checks=['targeted', 'full'], evidence=result)
+
+    project = QueueProject(draft=Draft(profile, None, None, None, None, state / 'draft.sqlite'),
+        baseline=base, file_modes=file_modes, role=role, tools=(read_candidate, write_candidate),
+        files=files, snapshot=snapshot, check=check, review=None, remote=None, ci=None, evidence=None,
+        issue_remote_for_claim=None, permission=lambda phase, *_: phase in ('claim', 'engineering'),
+        target=goal, identity=dict(repository_id=packet['repository_id'], issue_node_id=first['node_id']),
+        body_digest=fingerprint(issue_body), issue_snapshot=fingerprint([issue_body, goal]), approval='',
+        verify_actor=None, packet=packet, queue_window=window, bind_claim=bind_claim)
+    project = replace(project, approval=project.scope(selection, policy, packet['owner'], profile.revision))
+    for name in ('claims', 'execution'):
+        (state / name).mkdir(exist_ok=True)
+    return ProfileCycle(recovery, 'orbita', selection, revision=profile.revision, policy=policy,
+        owner=packet['owner'], github=github, post=post, claim_state=state / 'claims',
+        execution_state=state / 'execution', project=project)

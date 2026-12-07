@@ -16,6 +16,7 @@ from tools.orbita_pilot_worker import CI_SECONDS, MAX_REPAIRS, RUN_SECONDS
 from tools.draft import Draft
 from tools.draft_github import GitHubDrafts
 from tools.draft_orbita import OrbitaProfile, PATHS
+from tools.operator_project import OperatorProject
 
 PILOT_CODEX_USE = 'tools.orbita_operator_model:PilotCodexChatModel'
 
@@ -36,38 +37,8 @@ class UnavailableOrbitaProject:
 
 
 @dataclass(frozen=True)
-class OrbitaProject:
-    draft: Draft
-    baseline: dict
-    file_modes: dict
-    role: object
-    tools: tuple
-    files: object
-    snapshot: object
-    check: object
-    review: object
-    remote: object
-    ci: MainCI
-    evidence: object
-    issue_remote_for_claim: object
-    permission: object
-    target: dict
-    identity: dict
-    body_digest: str
-    issue_snapshot: str
-    approval: str
-    verify_actor: object
-    published_pr: PublishedOrbitaPR | None = None
-    workspace: Path | None = None
-    full_runner_evidence: dict | None = None
-    owner_patch: dict | None = None
-    candidate_runner = True
-
-    def goal(self, claim):
-        return self.target
-
-    def authorize(self, phase, claim):
-        return self.permission(phase, self.approval, claim) is True
+class OrbitaProject(OperatorProject):
+    """The original pilot's admission, scope and publication restrictions."""
 
     @property
     def max_repairs(self):
