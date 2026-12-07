@@ -31,10 +31,10 @@ class PairRemote(QueueRemote):
 
 
 def pair_fixture(root, monkeypatch, *, first_unchanged, second_unchanged, packet_input=None, state_root=None,
-                 second_grant=True):
+                 second_grant=True, source_files=None):
     cycle, packet, _, first_runs, first, _ = candidate_fixture(root, monkeypatch,
         complete=True, no_changes=first_unchanged, handoff=True, grant_candidate=True,
-        packet_input=packet_input, state_root=state_root)
+        packet_input=packet_input, state_root=state_root, source_files=source_files)
     second = Remote(first.fixture, number=21, merge_sha='d' * 40)
     queue = PairRemote({20: first, 21: second}, packet)
     queue.baseline = cycle.project.baseline
@@ -223,3 +223,18 @@ def test_first_it_admission_cannot_authorize_second(tmp_path, monkeypatch):
     report = execute_pair(cycle, build)
     assert (report['status'], report['reason']) == ('stopped', 'queue_it_permission_missing'), report
     assert second.effects == ['claim']
+
+
+def test_second_profile_missing_file_stops_before_claim(tmp_path, monkeypatch):
+    from tools.orbita_operator_adapters import execute_pair
+    from tools.orbita_operator_queue import profiles
+    scopes = profiles()
+    files = {p: b'class Fixture {}\n' for scope in scopes for p in scope['writable_files']}
+    files['backend/pom.xml'] = b'<project>fixture dependencies</project>\n'
+    absent = next(p for p in scopes[1]['writable_files'] if p not in scopes[0]['writable_files'])
+    files.pop(absent)
+    cycle, packet, first, second, build = pair_fixture(tmp_path, monkeypatch,
+        first_unchanged=True, second_unchanged=True, second_grant=None, source_files=files)
+    report = execute_pair(cycle, build)
+    assert report['status'] == 'stopped'
+    assert second.effects == [], report

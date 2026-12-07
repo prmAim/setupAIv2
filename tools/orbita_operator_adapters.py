@@ -15,7 +15,7 @@ from tools.operator_project import OperatorProject
 from tools.orbita_operator_candidate import QueueCandidate
 from tools.orbita_operator_it_policy import candidate_binding, check_candidate
 from tools.orbita_operator_packet import validate, task_for
-from tools.orbita_operator_queue import ScopeStop, claim_profile
+from tools.orbita_operator_queue import ScopeStop, claim_profile, confirmed_predecessor
 from tools.orbita_queue_window import QueueWindow
 from tools.profile_cycle import ProfileCycle
 from tools.project_gate import tree_id
@@ -34,15 +34,7 @@ def task_base(packet, task, recovery):
     """Resolve only a completed predecessor and its confirmed run assignment."""
     if task['issue'] == 20:
         return packet['initial_revision'], packet['initial_tree']
-    previous = recovery.progress(task['predecessor']) or {}
-    expected_task = dict(repository=packet['repository'], issue_number=21, run_id=task['run'], ready=True)
-    if (not completion_ready(previous) or not previous['closeout']['complete']
-            or previous.get('next_action') != 'dispatched' or previous.get('task') != expected_task
-            or recovery.handoff(task['predecessor']) != dict(task=expected_task)
-            or previous['binding']['expected']['repository'] != packet['repository']
-            or previous['binding']['expected']['issue_number'] != 20
-            or previous['binding']['expected']['base'] != 'main'):
-        raise ScopeStop('queue_predecessor_unconfirmed')
+    previous = confirmed_predecessor(recovery, packet['repository'], task['predecessor'], task['run'])
     return completion_sha(previous), previous['binding']['expected']['tree']
 
 
@@ -98,11 +90,12 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
     from langchain_core.tools import tool
     packet, goal = json.loads(canonical([packet, goal]))
     validate(packet)
-    first = task_for(packet, goal.get('issue_number'))
-    if (first is None or goal.get('repository') != packet['repository']
+    task = task_for(packet, goal.get('issue_number'))
+    if (task is None or goal.get('repository') != packet['repository']
             or not isinstance(goal.get('criteria'), list) or not goal['criteria']
-            or sha256(issue_body.encode()).hexdigest() != first['body_sha256']
+            or sha256(issue_body.encode()).hexdigest() != task['body_sha256']
             or set(baseline) != set(modes)
+            or any(modes.get(path) != '100644' for path in task['profile']['writable_files'])
             or bundle_digest(role.bundle) != packet['skills_bundle']
             or not all(callable(port) for port in (github, post, runner))):
         raise ScopeStop('queue_adapter_inputs_changed')
@@ -110,10 +103,10 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
     state = Path(state)
     state.mkdir(parents=True, exist_ok=True)
     recovery = Recovery(state / 'controller.sqlite')
-    revision, tree = task_base(packet, first, recovery)
+    revision, tree = task_base(packet, task, recovery)
     if tree_id(baseline, modes) != tree:
         raise ScopeStop('queue_adapter_inputs_changed')
-    run = first['run']
+    run = task['run']
     window = QueueWindow(recovery, packet, run, repository=packet['repository'])
     profile = QueueProfile(packet['repository'], 'main', revision, tree, packet['runner_image'])
     selection = dict(version=2, repo=packet['repository'], base='main', order='number_ascending',
@@ -123,18 +116,18 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
     if completion is not None:
         from tools.orbita_queue_evidence import matrix
         from tools.orbita_queue_publication import QueuePublicationProfile
-        rows = tuple(matrix(first['issue']))
+        rows = tuple(matrix(task['issue']))
         if goal['criteria'] != [row['criterion'] for row in rows]:
             raise ScopeStop('queue_criteria_changed')
         profile = QueuePublicationProfile(profile.revision, profile.project_tree, canonical(packet), profile.image,
-                                           first['issue'])
+                                           task['issue'])
         policy['merge'] = True
     current = {}
 
     def bind_claim(claim):
         bound = claim_profile(recovery, claim, repository=packet['repository'],
-                              revision=revision, tree=tree, predecessor=first['predecessor'])
-        if claim['number'] != first['issue'] or claim['run_id'] != run or claim['owner'] != packet['owner']:
+                              revision=revision, tree=tree, predecessor=task['predecessor'])
+        if claim['number'] != task['issue'] or claim['run_id'] != run or claim['owner'] != packet['owner']:
             raise ScopeStop('queue_task_changed')
         candidate = QueueCandidate(packet, bound, base, file_modes, recovery, goal, parent_date)
         current.update(candidate=candidate, bound=bound)
@@ -173,7 +166,7 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
         baseline=base, file_modes=file_modes, role=role, tools=(read_candidate, write_candidate),
         files=files, snapshot=snapshot, check=check, review=None, remote=None, ci=None, evidence=None,
         issue_remote_for_claim=None, permission=lambda phase, *_: phase in ('claim', 'engineering'),
-        target=goal, identity=dict(repository_id=packet['repository_id'], issue_node_id=first['node_id']),
+        target=goal, identity=dict(repository_id=packet['repository_id'], issue_node_id=task['node_id']),
         body_digest=fingerprint(issue_body), issue_snapshot=fingerprint([issue_body, goal]), approval='',
         verify_actor=None, packet=packet, queue_window=window, bind_claim=bind_claim)
     if completion is not None:
@@ -183,7 +176,7 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
         def evidence(sha):
             saved = recovery.progress('profile:' + run)
             expected = saved['expected']
-            binding = dict(repository=packet['repository'], issue=first['issue'], head=expected['head'],
+            binding = dict(repository=packet['repository'], issue=task['issue'], head=expected['head'],
                 tree=expected['tree'], criteria=fingerprint(rows))
             binding['main_sha' if project.no_changes else 'merge_sha'] = sha
             observations = completion['observations'](binding)
@@ -229,7 +222,7 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
 def assemble_queue_completion(packet, *, publisher, review, merge_remote, ci_request,
                               observations, history, review_result, issue_remote_for_claim, permission,
                               no_changes=False, receiver=None, **candidate):
-    """First task only; trusted operator ports supply every external effect."""
+    """Either task of the sealed pair; trusted ports supply every external effect."""
     if type(no_changes) is not bool:
         raise ScopeStop('queue_completion_mode_invalid')
     return assemble_queue_candidate(packet, **candidate, completion=dict(publisher=publisher,

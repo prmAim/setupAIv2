@@ -19,11 +19,13 @@ from tools.verify_orbita_postgres import IMAGES
 
 
 def candidate_fixture(root, monkeypatch, *, grant_candidate=False, packet_input=None, assembly=None, complete=False,
-                      no_changes=False, handoff=False, continuation=None, state_root=None):
+                      no_changes=False, handoff=False, continuation=None, state_root=None, source_files=None):
     from tools.orbita_operator_adapters import assemble_queue_candidate
     cycle, fixture, remote = fixture_cycle(assembly or root)
     base = {p: b'class Fixture {}\n' for scope in queue.profiles() for p in scope['writable_files']}
     base['backend/pom.xml'] = b'<project>fixture dependencies</project>\n'
+    if source_files is not None:
+        base = dict(source_files)
     modes = dict.fromkeys(base, '100644')
     if continuation is None:
         monkeypatch.setattr(packets, 'TREE', tree_id(base, modes))

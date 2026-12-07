@@ -35,6 +35,22 @@ def profile_for(number):
     raise ScopeStop('unknown_offline_issue')
 
 
+def confirmed_predecessor(recovery, repository, predecessor, run):
+    """Require full closeout and confirmed assignment of the second run."""
+    if not re.fullmatch('[a-f0-9]{32}', str(predecessor)) or predecessor == run:
+        raise ScopeStop('queue_predecessor_required')
+    previous = recovery.progress(predecessor) or {}
+    task = dict(repository=repository, issue_number=21, run_id=run, ready=True)
+    if (not completion_ready(previous) or not previous['closeout']['complete']
+            or previous.get('next_action') != 'dispatched'
+            or previous['binding']['expected']['repository'] != repository
+            or previous['binding']['expected']['issue_number'] != 20
+            or previous['binding']['expected']['base'] != 'main'
+            or recovery.handoff(predecessor) != dict(task=task) or previous.get('task') != task):
+        raise ScopeStop('queue_predecessor_unconfirmed')
+    return previous
+
+
 def claim_profile(recovery, claim, *, repository, revision, tree, predecessor=None):
     """Bind a verified controller claim to its scope and durable predecessor.
 
@@ -52,18 +68,8 @@ def claim_profile(recovery, claim, *, repository, revision, tree, predecessor=No
         if predecessor is not None or revision != REVISION:
             raise ScopeStop('queue_initial_base_changed')
     else:
-        if not re.fullmatch('[a-f0-9]{32}', str(predecessor)) or predecessor == claim['run_id']:
-            raise ScopeStop('queue_predecessor_required')
-        previous = recovery.progress(predecessor) or {}
-        assignment = recovery.handoff(predecessor)
-        task = dict(repository=repository, issue_number=21, run_id=claim['run_id'], ready=True)
-        if (not completion_ready(previous) or not previous['closeout']['complete']
-                or previous.get('next_action') != 'dispatched'
-                or previous['binding']['expected']['repository'] != repository
-                or previous['binding']['expected']['issue_number'] != 20
-                or previous['binding']['expected']['base'] != 'main'
-                or assignment != dict(task=task) or previous.get('task') != task
-                or completion_sha(previous) != revision):
+        previous = confirmed_predecessor(recovery, repository, predecessor, claim['run_id'])
+        if completion_sha(previous) != revision:
             raise ScopeStop('queue_predecessor_unconfirmed')
     receipt = dict(claim=claim, packet=PACKET_DIGEST, profile=profile,
                    revision=revision, tree=tree, predecessor=predecessor,
