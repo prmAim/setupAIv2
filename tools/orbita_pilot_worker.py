@@ -40,6 +40,10 @@ class RunnerDeadline:
     clock_id: str
     expires: float
 
+    @classmethod
+    def after(cls, seconds):
+        return cls(_clock_id(), _now() + seconds)
+
     def timeout(self, maximum):
         if self.clock_id != _clock_id() or not math.isfinite(self.expires):
             raise PilotStop('pilot_clock_unconfirmed')

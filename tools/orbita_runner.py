@@ -47,6 +47,10 @@ CURRENCY_COMMANDS = (('backend', (*COMMANDS[-1][1][:-2], '-Dtest=CurrencyPairCop
 
 
 def reviewed_it_run(tree, commands):
+    from tools import orbita_operator_queue as queue
+    if tree == queue.TREE:
+        return any(commands == ((check['cwd'], tuple(check['argv'])),)
+                   for profile in queue.profiles() for check in profile['checks'])
     if tree == CI_WATCHER_TREE:
         return commands == COMMANDS
     if tree == CURRENCY_TREE:
@@ -131,6 +135,11 @@ def verify_stage(stage, directory, command):
     for arg in command:
         if arg.startswith('-Dtest=') and not set(arg[7:].split(',')) <= classes:
             raise ValueError('missing required architecture tests')
+        if arg.startswith('-Dit.test='):
+            it_classes = {r['name'].removeprefix('TEST-').removesuffix('.xml').rsplit('.', 1)[-1]
+                          for r in reports if r['kind'] == 'failsafe-reports'}
+            if not set(arg.removeprefix('-Dit.test=').split(',')) <= it_classes:
+                raise ValueError('missing required integration tests')
 
 
 def export_tree(repository, revision):
