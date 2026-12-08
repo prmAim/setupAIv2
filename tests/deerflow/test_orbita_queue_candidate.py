@@ -19,7 +19,8 @@ from tools.verify_orbita_postgres import IMAGES
 
 
 def candidate_fixture(root, monkeypatch, *, grant_candidate=False, packet_input=None, assembly=None, complete=False,
-                      no_changes=False, handoff=False, continuation=None, state_root=None, source_files=None):
+                      no_changes=False, handoff=False, continuation=None, state_root=None, source_files=None,
+                      remote_factory=None):
     from tools.orbita_operator_adapters import assemble_queue_candidate
     cycle, fixture, remote = fixture_cycle(assembly or root)
     base = {p: b'class Fixture {}\n' for scope in queue.profiles() for p in scope['writable_files']}
@@ -39,6 +40,8 @@ def candidate_fixture(root, monkeypatch, *, grant_candidate=False, packet_input=
     number, revision = 20, packet['initial_revision']
     if continuation is not None:
         number, revision, base, modes, remote, queue_remote = continuation
+    if remote_factory is not None and continuation is None:
+        remote = remote_factory(fixture, number=20)
     fixture.profile = replace(fixture.profile, repo=packet['repository'], revision=revision)
     remote.fixture = fixture
     if assembly is not None and continuation is None:

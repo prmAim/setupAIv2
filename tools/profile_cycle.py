@@ -419,14 +419,8 @@ class ProfileCycle:
 
             ci = project.ci
             if window and ci is not None:
-                class TimedCI:
-                    binding = project.ci.binding
-                    repository = project.ci.repository
-
-                    def observe(self, sha, base):
-                        return window.observe('main', [sha, base], lambda: project.ci.observe(sha, base),
-                            lambda row: row['status'] == 'success')
-                ci = TimedCI()
+                from tools.cycle_ci import TimedCI
+                ci = TimedCI(ci, window)
             def select_next():
                 selected = select([controller.name], {controller.name: controller.profile}, controller.github)
                 return window.selection(selected) if window and not pilot else selected

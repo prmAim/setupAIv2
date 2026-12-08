@@ -31,11 +31,11 @@ class PairRemote(QueueRemote):
 
 
 def pair_fixture(root, monkeypatch, *, first_unchanged, second_unchanged, packet_input=None, state_root=None,
-                 second_grant=True, source_files=None):
+                 second_grant=True, source_files=None, remote_factory=None):
     cycle, packet, _, first_runs, first, _ = candidate_fixture(root, monkeypatch,
         complete=True, no_changes=first_unchanged, handoff=True, grant_candidate=True,
-        packet_input=packet_input, state_root=state_root, source_files=source_files)
-    second = Remote(first.fixture, number=21, merge_sha='d' * 40)
+        packet_input=packet_input, state_root=state_root, source_files=source_files, remote_factory=remote_factory)
+    second = (remote_factory or Remote)(first.fixture, number=21, merge_sha='d' * 40)
     queue = PairRemote({20: first, 21: second}, packet)
     queue.baseline = cycle.project.baseline
     cycle.github = queue.github

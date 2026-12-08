@@ -1,0 +1,775 @@
+{
+  "schema": 1,
+  "issue": 115,
+  "status": "passed",
+  "source_revision": "af4f1f2e0ca835276dde74a336d91515afc8b1db",
+  "runtime_image": "sha256:4d999f205909f4422f9ccb0e7cc1bf89cd83a36456bbd9ac44cfda8f716882cc",
+  "scope": "synthetic offline only",
+  "network": "none",
+  "credentials": false,
+  "authorized": false,
+  "real_it": "NOT_RUN",
+  "live_pair": "NOT_RUN",
+  "night": "NOT_RUN",
+  "rows": [
+    {
+      "scenario": "merge-unchanged",
+      "interruption": "handoff",
+      "exit": 81,
+      "status": "passed",
+      "counts": {
+        "20": {
+          "claim": 1,
+          "close": 1,
+          "comment": 1,
+          "dispatch": 1,
+          "merge": 1,
+          "pr": 1,
+          "ref": 1
+        },
+        "21": {
+          "claim": 1,
+          "close": 1,
+          "comment": 1
+        }
+      },
+      "requests": {
+        "20": {
+          "claim": 1,
+          "close": 1,
+          "comment": 1,
+          "dispatch": 1,
+          "merge": 1,
+          "pr": 1,
+          "ref": 1
+        },
+        "21": {
+          "claim": 1,
+          "close": 1,
+          "comment": 1
+        }
+      },
+      "original_pair_window_preserved": true,
+      "execution_packet": "352c2f57e063a40755fd46a3d717d88dc7001b26d7b776a0055064ef7d82f3b0",
+      "fixture_packet": "ba945b5b1fbe146ee6934a38adfe7b0c973bb98c1e6d5e8f2c2516fdf14aecfa",
+      "skills_bundle": "76f92c2ebc269878dcbdce2eab954f7f0c6fced1c141664ac90783d52fc4f26d",
+      "tasks": [
+        {
+          "issue": 20,
+          "run": "11111111111111111111111111111111",
+          "claim_profile": {
+            "claim": {
+              "claim_id": 42,
+              "number": 20,
+              "owner": 123,
+              "repo": "prmAim/orbita",
+              "run_id": "11111111111111111111111111111111"
+            },
+            "live_authorized": false,
+            "packet": "9103aa39a7d15bbc2824b908dcbe36a9249ddc41c8357fe6ad2a3d795226b594",
+            "predecessor": null,
+            "predecessor_digest": null,
+            "profile": {
+              "checks": [
+                {
+                  "argv": [
+                    "sh",
+                    "mvnw",
+                    "--offline",
+                    "--batch-mode",
+                    "--no-transfer-progress",
+                    "-Dmaven.repo.local=/tmp/.m2/repository",
+                    "-Duser.home=/tmp",
+                    "-Dtest=TradePolicyTest,BuyResourceRejectionTlsTest,OrderSdkTlsTest,OrderSdkEvidenceTest",
+                    "-Dit.test=CopyLifecycleIT,OrderEvidenceIT,OrderEvidenceRestartIT",
+                    "verify"
+                  ],
+                  "cwd": "backend"
+                },
+                {
+                  "argv": [
+                    "sh",
+                    "mvnw",
+                    "--offline",
+                    "--batch-mode",
+                    "--no-transfer-progress",
+                    "-Dmaven.repo.local=/tmp/.m2/repository",
+                    "-Duser.home=/tmp",
+                    "spotless:check",
+                    "verify"
+                  ],
+                  "cwd": "backend"
+                }
+              ],
+              "issue": 20,
+              "writable_files": [
+                "backend/src/test/java/ru/orbita/copy/TradePolicyTest.java",
+                "backend/src/test/java/ru/orbita/copy/CopyLifecycleIT.java",
+                "backend/src/test/java/ru/orbita/copy/OrderEvidenceIT.java",
+                "backend/src/test/java/ru/orbita/copy/OrderEvidenceRestartIT.java",
+                "backend/src/test/java/ru/orbita/broker/BuyResourceRejectionTlsTest.java",
+                "backend/src/test/java/ru/orbita/broker/OrderSdkTlsTest.java",
+                "backend/src/test/java/ru/orbita/broker/OrderSdkEvidenceTest.java",
+                "backend/src/main/java/ru/orbita/copy/TradePolicy.java",
+                "backend/src/main/java/ru/orbita/copy/BuyResourceRules.java",
+                "backend/src/main/java/ru/orbita/copy/TradingService.java",
+                "backend/src/main/java/ru/orbita/broker/OrderSdkEvidence.java",
+                "backend/src/main/java/ru/orbita/broker/TInvestBrokerGateway.java"
+              ]
+            },
+            "revision": "7ef9a6d82f6c9be33dbe42a6dc0b113ef2e521b9",
+            "tree": "b8bab92dc8268ca73868f522e9a79e8f5c9d564c"
+          },
+          "outcome": "merged",
+          "expected": {
+            "base": "main",
+            "goal": "0ecf0d270a66d921d6998c370cc4befa25b0884faf505c070ebea514c608d739",
+            "head": "316975c77ff7e01dae719a71d349a00cfb522e3e",
+            "issue_number": 20,
+            "pr": 26,
+            "repository": "prmAim/orbita",
+            "tree": "615e49b79276ee450894614b1335f3c07d8de980"
+          },
+          "ci": {
+            "reason": null,
+            "runs": [
+              {
+                "conclusion": "success",
+                "event": "push",
+                "head_branch": "main",
+                "head_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "html_url": "https://github.com/prmAim/orbita/actions/runs/501",
+                "id": 501,
+                "path": ".github/workflows/ci.yml",
+                "run_attempt": 1,
+                "status": "completed",
+                "workflow_id": 411235444
+              },
+              {
+                "conclusion": "success",
+                "event": "push",
+                "head_branch": "main",
+                "head_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "html_url": "https://github.com/prmAim/orbita/actions/runs/502",
+                "id": 502,
+                "path": ".github/workflows/java.yml",
+                "run_attempt": 1,
+                "status": "completed",
+                "workflow_id": 420351990
+              }
+            ],
+            "status": "success"
+          },
+          "closeout_complete": true
+        },
+        {
+          "issue": 21,
+          "run": "503469d1e93057b90edaf1d9b955c7b2",
+          "claim_profile": {
+            "claim": {
+              "claim_id": 42,
+              "number": 21,
+              "owner": 123,
+              "repo": "prmAim/orbita",
+              "run_id": "503469d1e93057b90edaf1d9b955c7b2"
+            },
+            "live_authorized": false,
+            "packet": "9103aa39a7d15bbc2824b908dcbe36a9249ddc41c8357fe6ad2a3d795226b594",
+            "predecessor": "11111111111111111111111111111111",
+            "predecessor_digest": "c1192a5e4f48a4e43ff9d8391a069f4cb3ead4ccf7889b1e45f5bca7b20405e3",
+            "profile": {
+              "checks": [
+                {
+                  "argv": [
+                    "sh",
+                    "mvnw",
+                    "--offline",
+                    "--batch-mode",
+                    "--no-transfer-progress",
+                    "-Dmaven.repo.local=/tmp/.m2/repository",
+                    "-Duser.home=/tmp",
+                    "-Dit.test=CopyLifecycleIT,CommitRecoveryIT,CapitalTimingIT",
+                    "verify"
+                  ],
+                  "cwd": "backend"
+                },
+                {
+                  "argv": [
+                    "sh",
+                    "mvnw",
+                    "--offline",
+                    "--batch-mode",
+                    "--no-transfer-progress",
+                    "-Dmaven.repo.local=/tmp/.m2/repository",
+                    "-Duser.home=/tmp",
+                    "spotless:check",
+                    "verify"
+                  ],
+                  "cwd": "backend"
+                }
+              ],
+              "issue": 21,
+              "writable_files": [
+                "backend/src/test/java/ru/orbita/copy/CopyLifecycleIT.java",
+                "backend/src/test/java/ru/orbita/copy/CommitRecoveryIT.java",
+                "backend/src/test/java/ru/orbita/copy/CapitalTimingIT.java",
+                "backend/src/main/java/ru/orbita/control/ControlService.java",
+                "backend/src/main/java/ru/orbita/copy/TradingService.java",
+                "backend/src/main/java/ru/orbita/copy/OrderEvidenceJournal.java"
+              ]
+            },
+            "revision": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "tree": "615e49b79276ee450894614b1335f3c07d8de980"
+          },
+          "outcome": "no_changes",
+          "expected": {
+            "base": "main",
+            "goal": "3c3d29677205e430b065475e05738f022278c719d8e336f9829f485e37ba71c6",
+            "head": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "issue_number": 21,
+            "repository": "prmAim/orbita",
+            "tree": "615e49b79276ee450894614b1335f3c07d8de980"
+          },
+          "ci": {
+            "reason": null,
+            "runs": [
+              {
+                "conclusion": "success",
+                "event": "push",
+                "head_branch": "main",
+                "head_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "html_url": "https://github.com/prmAim/orbita/actions/runs/501",
+                "id": 501,
+                "path": ".github/workflows/ci.yml",
+                "run_attempt": 1,
+                "status": "completed",
+                "workflow_id": 411235444
+              },
+              {
+                "conclusion": "success",
+                "event": "push",
+                "head_branch": "main",
+                "head_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "html_url": "https://github.com/prmAim/orbita/actions/runs/502",
+                "id": 502,
+                "path": ".github/workflows/java.yml",
+                "run_attempt": 1,
+                "status": "completed",
+                "workflow_id": 420351990
+              }
+            ],
+            "status": "success"
+          },
+          "closeout_complete": true
+        }
+      ],
+      "live_calls": 0
+    },
+    {
+      "scenario": "unchanged-unchanged",
+      "interruption": "claim",
+      "exit": 81,
+      "status": "passed",
+      "counts": {
+        "20": {
+          "claim": 1,
+          "close": 1,
+          "comment": 1,
+          "dispatch": 1
+        },
+        "21": {
+          "claim": 1,
+          "close": 1,
+          "comment": 1
+        }
+      },
+      "requests": {
+        "20": {
+          "claim": 1,
+          "close": 1,
+          "comment": 1,
+          "dispatch": 1
+        },
+        "21": {
+          "claim": 1,
+          "close": 1,
+          "comment": 1
+        }
+      },
+      "original_pair_window_preserved": true,
+      "execution_packet": "352c2f57e063a40755fd46a3d717d88dc7001b26d7b776a0055064ef7d82f3b0",
+      "fixture_packet": "ba945b5b1fbe146ee6934a38adfe7b0c973bb98c1e6d5e8f2c2516fdf14aecfa",
+      "skills_bundle": "76f92c2ebc269878dcbdce2eab954f7f0c6fced1c141664ac90783d52fc4f26d",
+      "tasks": [
+        {
+          "issue": 20,
+          "run": "11111111111111111111111111111111",
+          "claim_profile": {
+            "claim": {
+              "claim_id": 42,
+              "number": 20,
+              "owner": 123,
+              "repo": "prmAim/orbita",
+              "run_id": "11111111111111111111111111111111"
+            },
+            "live_authorized": false,
+            "packet": "9103aa39a7d15bbc2824b908dcbe36a9249ddc41c8357fe6ad2a3d795226b594",
+            "predecessor": null,
+            "predecessor_digest": null,
+            "profile": {
+              "checks": [
+                {
+                  "argv": [
+                    "sh",
+                    "mvnw",
+                    "--offline",
+                    "--batch-mode",
+                    "--no-transfer-progress",
+                    "-Dmaven.repo.local=/tmp/.m2/repository",
+                    "-Duser.home=/tmp",
+                    "-Dtest=TradePolicyTest,BuyResourceRejectionTlsTest,OrderSdkTlsTest,OrderSdkEvidenceTest",
+                    "-Dit.test=CopyLifecycleIT,OrderEvidenceIT,OrderEvidenceRestartIT",
+                    "verify"
+                  ],
+                  "cwd": "backend"
+                },
+                {
+                  "argv": [
+                    "sh",
+                    "mvnw",
+                    "--offline",
+                    "--batch-mode",
+                    "--no-transfer-progress",
+                    "-Dmaven.repo.local=/tmp/.m2/repository",
+                    "-Duser.home=/tmp",
+                    "spotless:check",
+                    "verify"
+                  ],
+                  "cwd": "backend"
+                }
+              ],
+              "issue": 20,
+              "writable_files": [
+                "backend/src/test/java/ru/orbita/copy/TradePolicyTest.java",
+                "backend/src/test/java/ru/orbita/copy/CopyLifecycleIT.java",
+                "backend/src/test/java/ru/orbita/copy/OrderEvidenceIT.java",
+                "backend/src/test/java/ru/orbita/copy/OrderEvidenceRestartIT.java",
+                "backend/src/test/java/ru/orbita/broker/BuyResourceRejectionTlsTest.java",
+                "backend/src/test/java/ru/orbita/broker/OrderSdkTlsTest.java",
+                "backend/src/test/java/ru/orbita/broker/OrderSdkEvidenceTest.java",
+                "backend/src/main/java/ru/orbita/copy/TradePolicy.java",
+                "backend/src/main/java/ru/orbita/copy/BuyResourceRules.java",
+                "backend/src/main/java/ru/orbita/copy/TradingService.java",
+                "backend/src/main/java/ru/orbita/broker/OrderSdkEvidence.java",
+                "backend/src/main/java/ru/orbita/broker/TInvestBrokerGateway.java"
+              ]
+            },
+            "revision": "7ef9a6d82f6c9be33dbe42a6dc0b113ef2e521b9",
+            "tree": "b8bab92dc8268ca73868f522e9a79e8f5c9d564c"
+          },
+          "outcome": "no_changes",
+          "expected": {
+            "base": "main",
+            "goal": "0ecf0d270a66d921d6998c370cc4befa25b0884faf505c070ebea514c608d739",
+            "head": "7ef9a6d82f6c9be33dbe42a6dc0b113ef2e521b9",
+            "issue_number": 20,
+            "repository": "prmAim/orbita",
+            "tree": "b8bab92dc8268ca73868f522e9a79e8f5c9d564c"
+          },
+          "ci": {
+            "reason": null,
+            "runs": [
+              {
+                "conclusion": "success",
+                "event": "push",
+                "head_branch": "main",
+                "head_sha": "7ef9a6d82f6c9be33dbe42a6dc0b113ef2e521b9",
+                "html_url": "https://github.com/prmAim/orbita/actions/runs/501",
+                "id": 501,
+                "path": ".github/workflows/ci.yml",
+                "run_attempt": 1,
+                "status": "completed",
+                "workflow_id": 411235444
+              },
+              {
+                "conclusion": "success",
+                "event": "push",
+                "head_branch": "main",
+                "head_sha": "7ef9a6d82f6c9be33dbe42a6dc0b113ef2e521b9",
+                "html_url": "https://github.com/prmAim/orbita/actions/runs/502",
+                "id": 502,
+                "path": ".github/workflows/java.yml",
+                "run_attempt": 1,
+                "status": "completed",
+                "workflow_id": 420351990
+              }
+            ],
+            "status": "success"
+          },
+          "closeout_complete": true
+        },
+        {
+          "issue": 21,
+          "run": "503469d1e93057b90edaf1d9b955c7b2",
+          "claim_profile": {
+            "claim": {
+              "claim_id": 42,
+              "number": 21,
+              "owner": 123,
+              "repo": "prmAim/orbita",
+              "run_id": "503469d1e93057b90edaf1d9b955c7b2"
+            },
+            "live_authorized": false,
+            "packet": "9103aa39a7d15bbc2824b908dcbe36a9249ddc41c8357fe6ad2a3d795226b594",
+            "predecessor": "11111111111111111111111111111111",
+            "predecessor_digest": "89bbea7fca3e34af52b9c768492311e3ea9e714e912af4c8fab99c82cd4f572d",
+            "profile": {
+              "checks": [
+                {
+                  "argv": [
+                    "sh",
+                    "mvnw",
+                    "--offline",
+                    "--batch-mode",
+                    "--no-transfer-progress",
+                    "-Dmaven.repo.local=/tmp/.m2/repository",
+                    "-Duser.home=/tmp",
+                    "-Dit.test=CopyLifecycleIT,CommitRecoveryIT,CapitalTimingIT",
+                    "verify"
+                  ],
+                  "cwd": "backend"
+                },
+                {
+                  "argv": [
+                    "sh",
+                    "mvnw",
+                    "--offline",
+                    "--batch-mode",
+                    "--no-transfer-progress",
+                    "-Dmaven.repo.local=/tmp/.m2/repository",
+                    "-Duser.home=/tmp",
+                    "spotless:check",
+                    "verify"
+                  ],
+                  "cwd": "backend"
+                }
+              ],
+              "issue": 21,
+              "writable_files": [
+                "backend/src/test/java/ru/orbita/copy/CopyLifecycleIT.java",
+                "backend/src/test/java/ru/orbita/copy/CommitRecoveryIT.java",
+                "backend/src/test/java/ru/orbita/copy/CapitalTimingIT.java",
+                "backend/src/main/java/ru/orbita/control/ControlService.java",
+                "backend/src/main/java/ru/orbita/copy/TradingService.java",
+                "backend/src/main/java/ru/orbita/copy/OrderEvidenceJournal.java"
+              ]
+            },
+            "revision": "7ef9a6d82f6c9be33dbe42a6dc0b113ef2e521b9",
+            "tree": "b8bab92dc8268ca73868f522e9a79e8f5c9d564c"
+          },
+          "outcome": "no_changes",
+          "expected": {
+            "base": "main",
+            "goal": "6877c838ecd6769f364fa036ef2840c6274cc3625ec78b98f8f40c4a92b164d3",
+            "head": "7ef9a6d82f6c9be33dbe42a6dc0b113ef2e521b9",
+            "issue_number": 21,
+            "repository": "prmAim/orbita",
+            "tree": "b8bab92dc8268ca73868f522e9a79e8f5c9d564c"
+          },
+          "ci": {
+            "reason": null,
+            "runs": [
+              {
+                "conclusion": "success",
+                "event": "push",
+                "head_branch": "main",
+                "head_sha": "7ef9a6d82f6c9be33dbe42a6dc0b113ef2e521b9",
+                "html_url": "https://github.com/prmAim/orbita/actions/runs/501",
+                "id": 501,
+                "path": ".github/workflows/ci.yml",
+                "run_attempt": 1,
+                "status": "completed",
+                "workflow_id": 411235444
+              },
+              {
+                "conclusion": "success",
+                "event": "push",
+                "head_branch": "main",
+                "head_sha": "7ef9a6d82f6c9be33dbe42a6dc0b113ef2e521b9",
+                "html_url": "https://github.com/prmAim/orbita/actions/runs/502",
+                "id": 502,
+                "path": ".github/workflows/java.yml",
+                "run_attempt": 1,
+                "status": "completed",
+                "workflow_id": 420351990
+              }
+            ],
+            "status": "success"
+          },
+          "closeout_complete": true
+        }
+      ],
+      "live_calls": 0
+    },
+    {
+      "scenario": "merge-merge",
+      "interruption": "second-pr",
+      "exit": 81,
+      "status": "passed",
+      "counts": {
+        "20": {
+          "claim": 1,
+          "close": 1,
+          "comment": 1,
+          "dispatch": 1,
+          "merge": 1,
+          "pr": 1,
+          "ref": 1
+        },
+        "21": {
+          "claim": 1,
+          "close": 1,
+          "comment": 1,
+          "merge": 1,
+          "pr": 1,
+          "ref": 1
+        }
+      },
+      "requests": {
+        "20": {
+          "claim": 1,
+          "close": 1,
+          "comment": 1,
+          "dispatch": 1,
+          "merge": 1,
+          "pr": 1,
+          "ref": 1
+        },
+        "21": {
+          "claim": 1,
+          "close": 1,
+          "comment": 1,
+          "merge": 1,
+          "pr": 1,
+          "ref": 1
+        }
+      },
+      "original_pair_window_preserved": true,
+      "execution_packet": "352c2f57e063a40755fd46a3d717d88dc7001b26d7b776a0055064ef7d82f3b0",
+      "fixture_packet": "ba945b5b1fbe146ee6934a38adfe7b0c973bb98c1e6d5e8f2c2516fdf14aecfa",
+      "skills_bundle": "76f92c2ebc269878dcbdce2eab954f7f0c6fced1c141664ac90783d52fc4f26d",
+      "tasks": [
+        {
+          "issue": 20,
+          "run": "11111111111111111111111111111111",
+          "claim_profile": {
+            "claim": {
+              "claim_id": 42,
+              "number": 20,
+              "owner": 123,
+              "repo": "prmAim/orbita",
+              "run_id": "11111111111111111111111111111111"
+            },
+            "live_authorized": false,
+            "packet": "9103aa39a7d15bbc2824b908dcbe36a9249ddc41c8357fe6ad2a3d795226b594",
+            "predecessor": null,
+            "predecessor_digest": null,
+            "profile": {
+              "checks": [
+                {
+                  "argv": [
+                    "sh",
+                    "mvnw",
+                    "--offline",
+                    "--batch-mode",
+                    "--no-transfer-progress",
+                    "-Dmaven.repo.local=/tmp/.m2/repository",
+                    "-Duser.home=/tmp",
+                    "-Dtest=TradePolicyTest,BuyResourceRejectionTlsTest,OrderSdkTlsTest,OrderSdkEvidenceTest",
+                    "-Dit.test=CopyLifecycleIT,OrderEvidenceIT,OrderEvidenceRestartIT",
+                    "verify"
+                  ],
+                  "cwd": "backend"
+                },
+                {
+                  "argv": [
+                    "sh",
+                    "mvnw",
+                    "--offline",
+                    "--batch-mode",
+                    "--no-transfer-progress",
+                    "-Dmaven.repo.local=/tmp/.m2/repository",
+                    "-Duser.home=/tmp",
+                    "spotless:check",
+                    "verify"
+                  ],
+                  "cwd": "backend"
+                }
+              ],
+              "issue": 20,
+              "writable_files": [
+                "backend/src/test/java/ru/orbita/copy/TradePolicyTest.java",
+                "backend/src/test/java/ru/orbita/copy/CopyLifecycleIT.java",
+                "backend/src/test/java/ru/orbita/copy/OrderEvidenceIT.java",
+                "backend/src/test/java/ru/orbita/copy/OrderEvidenceRestartIT.java",
+                "backend/src/test/java/ru/orbita/broker/BuyResourceRejectionTlsTest.java",
+                "backend/src/test/java/ru/orbita/broker/OrderSdkTlsTest.java",
+                "backend/src/test/java/ru/orbita/broker/OrderSdkEvidenceTest.java",
+                "backend/src/main/java/ru/orbita/copy/TradePolicy.java",
+                "backend/src/main/java/ru/orbita/copy/BuyResourceRules.java",
+                "backend/src/main/java/ru/orbita/copy/TradingService.java",
+                "backend/src/main/java/ru/orbita/broker/OrderSdkEvidence.java",
+                "backend/src/main/java/ru/orbita/broker/TInvestBrokerGateway.java"
+              ]
+            },
+            "revision": "7ef9a6d82f6c9be33dbe42a6dc0b113ef2e521b9",
+            "tree": "b8bab92dc8268ca73868f522e9a79e8f5c9d564c"
+          },
+          "outcome": "merged",
+          "expected": {
+            "base": "main",
+            "goal": "0ecf0d270a66d921d6998c370cc4befa25b0884faf505c070ebea514c608d739",
+            "head": "316975c77ff7e01dae719a71d349a00cfb522e3e",
+            "issue_number": 20,
+            "pr": 26,
+            "repository": "prmAim/orbita",
+            "tree": "615e49b79276ee450894614b1335f3c07d8de980"
+          },
+          "ci": {
+            "reason": null,
+            "runs": [
+              {
+                "conclusion": "success",
+                "event": "push",
+                "head_branch": "main",
+                "head_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "html_url": "https://github.com/prmAim/orbita/actions/runs/501",
+                "id": 501,
+                "path": ".github/workflows/ci.yml",
+                "run_attempt": 1,
+                "status": "completed",
+                "workflow_id": 411235444
+              },
+              {
+                "conclusion": "success",
+                "event": "push",
+                "head_branch": "main",
+                "head_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "html_url": "https://github.com/prmAim/orbita/actions/runs/502",
+                "id": 502,
+                "path": ".github/workflows/java.yml",
+                "run_attempt": 1,
+                "status": "completed",
+                "workflow_id": 420351990
+              }
+            ],
+            "status": "success"
+          },
+          "closeout_complete": true
+        },
+        {
+          "issue": 21,
+          "run": "503469d1e93057b90edaf1d9b955c7b2",
+          "claim_profile": {
+            "claim": {
+              "claim_id": 42,
+              "number": 21,
+              "owner": 123,
+              "repo": "prmAim/orbita",
+              "run_id": "503469d1e93057b90edaf1d9b955c7b2"
+            },
+            "live_authorized": false,
+            "packet": "9103aa39a7d15bbc2824b908dcbe36a9249ddc41c8357fe6ad2a3d795226b594",
+            "predecessor": "11111111111111111111111111111111",
+            "predecessor_digest": "dfe1193c917aa9b6c359d0c1de2e178b474e9aa64d5f705b0571155795b15b1e",
+            "profile": {
+              "checks": [
+                {
+                  "argv": [
+                    "sh",
+                    "mvnw",
+                    "--offline",
+                    "--batch-mode",
+                    "--no-transfer-progress",
+                    "-Dmaven.repo.local=/tmp/.m2/repository",
+                    "-Duser.home=/tmp",
+                    "-Dit.test=CopyLifecycleIT,CommitRecoveryIT,CapitalTimingIT",
+                    "verify"
+                  ],
+                  "cwd": "backend"
+                },
+                {
+                  "argv": [
+                    "sh",
+                    "mvnw",
+                    "--offline",
+                    "--batch-mode",
+                    "--no-transfer-progress",
+                    "-Dmaven.repo.local=/tmp/.m2/repository",
+                    "-Duser.home=/tmp",
+                    "spotless:check",
+                    "verify"
+                  ],
+                  "cwd": "backend"
+                }
+              ],
+              "issue": 21,
+              "writable_files": [
+                "backend/src/test/java/ru/orbita/copy/CopyLifecycleIT.java",
+                "backend/src/test/java/ru/orbita/copy/CommitRecoveryIT.java",
+                "backend/src/test/java/ru/orbita/copy/CapitalTimingIT.java",
+                "backend/src/main/java/ru/orbita/control/ControlService.java",
+                "backend/src/main/java/ru/orbita/copy/TradingService.java",
+                "backend/src/main/java/ru/orbita/copy/OrderEvidenceJournal.java"
+              ]
+            },
+            "revision": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "tree": "615e49b79276ee450894614b1335f3c07d8de980"
+          },
+          "outcome": "merged",
+          "expected": {
+            "base": "main",
+            "goal": "3c3d29677205e430b065475e05738f022278c719d8e336f9829f485e37ba71c6",
+            "head": "c829f7c6a305232313322975cd664f270e7bcfbd",
+            "issue_number": 21,
+            "pr": 27,
+            "repository": "prmAim/orbita",
+            "tree": "a74015e9631ab0cf8b86cf99814f1af453ca9ed3"
+          },
+          "ci": {
+            "reason": null,
+            "runs": [
+              {
+                "conclusion": "success",
+                "event": "push",
+                "head_branch": "main",
+                "head_sha": "dddddddddddddddddddddddddddddddddddddddd",
+                "html_url": "https://github.com/prmAim/orbita/actions/runs/501",
+                "id": 501,
+                "path": ".github/workflows/ci.yml",
+                "run_attempt": 1,
+                "status": "completed",
+                "workflow_id": 411235444
+              },
+              {
+                "conclusion": "success",
+                "event": "push",
+                "head_branch": "main",
+                "head_sha": "dddddddddddddddddddddddddddddddddddddddd",
+                "html_url": "https://github.com/prmAim/orbita/actions/runs/502",
+                "id": 502,
+                "path": ".github/workflows/java.yml",
+                "run_attempt": 1,
+                "status": "completed",
+                "workflow_id": 420351990
+              }
+            ],
+            "status": "success"
+          },
+          "closeout_complete": true
+        }
+      ],
+      "live_calls": 0
+    }
+  ]
+}
