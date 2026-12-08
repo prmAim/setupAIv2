@@ -82,14 +82,19 @@ def broker_command(args, *, deadline, timeout, cleanup=False, check=True, captur
 
 
 class PilotWindow:
-    def __init__(self, recovery, run, *, run_seconds=RUN_SECONDS):
+    def __init__(self, recovery, run, *, run_seconds=None):
         if not re.fullmatch('[a-f0-9]{32}', run):
             raise ValueError('invalid_run')
         self.recovery = recovery
-        self.run_seconds = run_seconds
+        self._run_seconds = run_seconds
         self.key = 'orbita-window:' + run
         self.boot = _clock_id()
         self.worker = canonical([str(Path(recovery.path).resolve()), run])
+
+    @property
+    def run_seconds(self):
+        # Keep legacy probes' current policy; queues supply a validated packet limit.
+        return RUN_SECONDS if self._run_seconds is None else self._run_seconds
 
     def new_interval(self):
         return dict(boot=self.boot, start=_now())

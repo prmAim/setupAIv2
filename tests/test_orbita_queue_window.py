@@ -15,6 +15,16 @@ from test_orbita_queue_packet import fixture_packet
 
 
 class QueueBudgetTests(unittest.TestCase):
+    def test_legacy_pilot_uses_current_default_but_pair_keeps_pinned_limit(self):
+        legacy = pilot.PilotWindow(self.recovery, 'a' * 32)
+        legacy.start()
+        self.pair_policy()
+        self.tick += 1
+        with patch.object(pilot, 'RUN_SECONDS', 1):
+            with self.assertRaisesRegex(pilot.PilotStop, 'pilot_deadline_exceeded'):
+                legacy.remaining()
+            self.assertEqual(self.window.remaining(), 5399)
+
     def pair_policy(self):
         from tools.orbita_operator_packet import pair_packet_for
         self.packet = pair_packet_for(self.packet, source_digest='c' * 64)
