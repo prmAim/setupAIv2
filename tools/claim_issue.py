@@ -84,7 +84,7 @@ def _claim_intents(state):
 def claim_record_path(state, number, run, owner, comment_id=None):
     """Canonical path for an intent or a confirmed local claim receipt."""
     name = f'{number}.{run}.{owner}'
-    return Path(state) / (name if comment_id is None else f'{name}.{comment_id}')
+    return state / (name if comment_id is None else f'{name}.{comment_id}')
 
 
 def resume_or_claim(name, run_id, *, expected_number=None, packet_issue=None, **options):
