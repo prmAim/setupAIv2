@@ -67,6 +67,36 @@ class Services:
 
 
 class PairAdmissionTests(unittest.TestCase):
+    def test_concurrent_refusal_cannot_be_overwritten_by_ready(self):
+        from tools.orbita_pair_admission import launch_pair
+        services = Services()
+        github = services.github
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            nested = []
+            def interleaved(args):
+                if not nested:
+                    nested.append(launch_pair(services.packet, root / 'state.sqlite'))
+                return github(args)
+            services.github = interleaved
+            code, result = self.invoke(services, root)
+            self.assertEqual(code, 1)
+            self.assertEqual(result, nested[0])
+            saved = Recovery(root / 'state.sqlite').progress('queue-admission:' + services.packet['tasks'][0]['run'])
+            self.assertEqual(saved, nested[0])
+
+    def test_permission_observation_cannot_change_by_reference(self):
+        services = Services()
+        github = services.github
+        services.grant['expires_at'] = 200
+        def changed(args):
+            services.grant['expires_at'] = 1000
+            return github(args)
+        services.github = changed
+        with tempfile.TemporaryDirectory() as tmp:
+            code, result = self.invoke(services, Path(tmp))
+            self.assertEqual((code, result.get('reason')), (1, 'queue_admission_binding_changed'))
+
     def test_new_process_resumes_original_deadline_and_persisted_stop(self):
         script = ('from test_orbita_pair_admission import Services, PairAdmissionTests; '
                   'from pathlib import Path; import sys, json; '

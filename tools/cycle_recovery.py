@@ -66,9 +66,15 @@ class Recovery:
             db.execute('INSERT OR IGNORE INTO progress VALUES (?,?)', (run, canonical(initial)))
             return json.loads(db.execute('SELECT payload FROM progress WHERE run=?', (run,)).fetchone()[0])
 
-    def progress(self, run, update=None):
+    def progress(self, run, update=None, *, terminal_status=None):
+        """Optionally preserve a terminal status atomically against concurrent writers."""
         with closing(sqlite3.connect(self.path)) as db, db:
             if update is not None:
+                if terminal_status is not None:
+                    db.execute('BEGIN IMMEDIATE')
+                    old = db.execute('SELECT payload FROM progress WHERE run=?', (run,)).fetchone()
+                    if old is not None and json.loads(old[0]).get('status') == terminal_status:
+                        return json.loads(old[0])
                 db.execute('INSERT INTO progress VALUES (?,?) ON CONFLICT(run) DO UPDATE SET payload=excluded.payload',
                            (run, canonical(update)))
             row = db.execute('SELECT payload FROM progress WHERE run=?', (run,)).fetchone()

@@ -72,7 +72,7 @@ def launch_pair(packet, state, *, ports=None):
         validate(packet)
         if packet['schema'] != 2:
             raise ScopeStop('queue_live_disabled')
-        permission = None if ports is None else ports.permission()
+        permission = None if ports is None else json.loads(canonical(ports.permission()))
         check_permission(packet, permission)
         identity = {k: packet[k] for k in ('operator_commit', 'runtime_image', 'skills_bundle',
                                          'runner_image', 'engine_image', 'engine_images')}
@@ -92,7 +92,7 @@ def launch_pair(packet, state, *, ports=None):
         if (fingerprint(sources) != packet['source_digest']
                 or sources['bodies'] != [task['body_sha256'] for task in packet['tasks']]):
             raise ScopeStop('queue_sources_changed')
-        current = ports.permission()
+        current = json.loads(canonical(ports.permission()))
         check_permission(packet, current)
         if current != permission:
             raise ScopeStop('queue_admission_binding_changed')
@@ -104,5 +104,4 @@ def launch_pair(packet, state, *, ports=None):
         result = dict(status='stopped', reason=str(error), packet=digest, authorized=False)
     except (Diagnostic, OSError, ValueError, KeyError, TypeError, AttributeError):
         result = dict(status='stopped', reason='queue_admission_unconfirmed', packet=digest, authorized=False)
-    recovery.progress(key, result)
-    return result
+    return recovery.progress(key, result, terminal_status='stopped')
