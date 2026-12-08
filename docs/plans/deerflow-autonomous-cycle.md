@@ -166,7 +166,7 @@ GitHub хранит фактические статусы и критерии; �
 
 ```tracker-plan
 [
-  {"number": 129, "kind": "issue", "role": "active", "successors": [130, 131, 132, 133, 134, 135, 136, 137, 138]},
+  {"number": 129, "kind": "issue", "role": "active", "successors": []},
   {"number": 130, "kind": "issue", "role": "active", "successors": []},
   {"number": 131, "kind": "issue", "role": "active", "successors": []},
   {"number": 132, "kind": "issue", "role": "active", "successors": []},
