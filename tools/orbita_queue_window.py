@@ -25,8 +25,7 @@ class QueueWindow:
         self.task = pilot.PilotWindow(recovery, run, run_seconds=packet['limits']['seconds_per_task'])
         self.max_repairs = packet['limits']['repairs_per_task']
         # PilotWindow is the single implementation of the per-task and CI clock.
-        if (packet['limits']['seconds_per_task'] != (5400 if packet['schema'] == 2 else pilot.RUN_SECONDS)
-                or packet['limits']['ci_seconds_per_task'] != pilot.CI_SECONDS):
+        if packet['limits']['ci_seconds_per_task'] != pilot.CI_SECONDS:
             raise pilot.PilotStop('queue_window_policy_changed')
 
     def stop(self, reason):

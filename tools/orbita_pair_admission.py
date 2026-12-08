@@ -1,5 +1,6 @@
 """Trusted pair entry. Admission ends before claim; subsequent stages stay closed."""
 from hashlib import sha256
+import json
 import math
 
 from tools.cycle_recovery import Recovery, fingerprint, canonical
@@ -16,7 +17,6 @@ def read_sources(packet, github):
     def observed(args):
         response = github(args)
         # Copy at observation time: a transport must not mutate earlier evidence.
-        import json
         response = json.loads(canonical(response))
         reads.append(dict(request=args, response=response))
         return response
