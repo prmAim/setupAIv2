@@ -136,8 +136,9 @@ def main(argv=None):
         rehearse.add_argument('--packet', required=True, type=Path)
         rehearse.add_argument('--root', required=True, type=Path)
         if action in ('rehearse-pair', 'rehearse-pair-host'):
-            from tools.verify_profile_queue_pair import SCENARIOS
+            from tools.verify_profile_queue_pair import SCENARIOS, CRASHES
             rehearse.add_argument('--scenario', choices=SCENARIOS, default='merge-merge')
+            rehearse.add_argument('--crash', choices=CRASHES, default='none')
         if action in ('rehearse-completion', 'rehearse-completion-host'):
             from tools.verify_profile_queue_completion import SCENARIOS
             rehearse.add_argument('--scenario', choices=SCENARIOS, default='current')
@@ -163,7 +164,7 @@ def main(argv=None):
                 raise ScopeStop('queue_operator_revision_changed')
             if args.action == 'rehearse-pair':
                 from tools.verify_profile_queue_pair import rehearse
-                print(canonical(rehearse(args.root / 'orbita' / 'pair', packet, args.scenario)))
+                print(canonical(rehearse(args.root / 'orbita' / 'pair', packet, args.scenario, crash=args.crash)))
                 return 0
             if args.action == 'rehearse-candidate':
                 from tools.verify_profile_queue_candidate import rehearse

@@ -103,6 +103,8 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
     state = Path(state)
     state.mkdir(parents=True, exist_ok=True)
     recovery = Recovery(state / 'controller.sqlite')
+    from tools.orbita_queue_recovery import verify_saved_bindings
+    verify_saved_bindings(recovery, packet)
     revision, tree = task_base(packet, task, recovery)
     if tree_id(baseline, modes) != tree:
         raise ScopeStop('queue_adapter_inputs_changed')
@@ -243,7 +245,8 @@ def execute_pair(first, build_second):
             skills_bundle=packet['skills_bundle'], results=results, night_enabled=False))
 
     try:
-        result = first.run(packet['tasks'][0]['run'])
+        from tools.orbita_queue_recovery import completed_task
+        result = completed_task(first) or first.run(packet['tasks'][0]['run'])
         results.append(result)
         if result.get('next_action') != 'dispatched':
             return report('stopped', result.get('stop_reason') or 'queue_handoff_unconfirmed')
@@ -258,7 +261,7 @@ def execute_pair(first, build_second):
                 or second.project.queue_window.run != second_task['run']
                 or second.revision != revision or second.project.next_enabled):
             raise ScopeStop('queue_second_adapter_changed')
-        result = second.run(task['run_id'], task=task)
+        result = completed_task(second) or second.run(task['run_id'], task=task)
         results.append(result)
         completion = result.get('completion', {})
         if (result.get('next_action') != 'closeout_confirmed' or not completion_ready(completion)

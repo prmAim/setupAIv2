@@ -7,6 +7,17 @@ class CIObservationError(ValueError):
     """Stable diagnostic emitted by the observer, never provider response text."""
 
 
+class TimedCI:
+    """Charge every observation to the controller's original CI window."""
+    def __init__(self, ci, window):
+        self.ci, self.window = ci, window
+        self.binding, self.repository = ci.binding, ci.repository
+
+    def observe(self, sha, base):
+        return self.window.observe('main', [sha, base], lambda: self.ci.observe(sha, base),
+                                   lambda row: row['status'] == 'success')
+
+
 class MainCI:
     def __init__(self, repository, workflows, request):
         if (not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository)

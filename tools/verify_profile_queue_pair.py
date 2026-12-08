@@ -11,6 +11,7 @@ from tools.orbita_queue_rehearsal import bind_rehearsal
 
 SCENARIOS = ('merge-merge', 'merge-unchanged', 'unchanged-merge', 'unchanged-unchanged',
              'second-missing', 'second-history', 'second-history-changed')
+CRASHES = ('none', 'handoff', 'claim', 'pr', 'comment', 'close', 'dispatch', 'closeout', 'claim-intent', 'second-pr')
 
 
 def second_history(remote, changed=False):
@@ -37,7 +38,7 @@ def second_history(remote, changed=False):
         for criterion in matrix(21) for item in criterion['observations'] if item != name}
 
 
-def rehearse(root, packet, scenario='merge-merge'):
+def rehearse(root, packet, scenario='merge-merge', *, crash='none'):
     import pytest
     from test_orbita_queue_pair import pair_fixture
     if scenario not in SCENARIOS:
@@ -45,18 +46,51 @@ def rehearse(root, packet, scenario='merge-merge'):
     root, journal, run, digest = bind_rehearsal(root, packet)
     if journal.initial_progress(run + ':scenario', scenario) != scenario:
         raise ScopeStop('queue_rehearsal_scenario_changed')
-    recorded = journal.progress(run + ':report')
-    if recorded is not None:
-        return recorded
-    # Unknown interrupted pair needs the separate recovery work (#115).
-    if not journal.reserve_effect(run + ':pair', fingerprint([packet, scenario])):
-        raise ScopeStop('queue_pair_recovery_required')
+    stopped = journal.progress(run + ':pair-stop')
+    if stopped:
+        raise ScopeStop(stopped['reason'])
+    if journal.progress(run + ':started'):
+        if any(not (root / path).is_file() for path in
+               ('queue/controller.sqlite', 'issue-20.sqlite', 'issue-21.sqlite')):
+            journal.initial_progress(run + ':pair-stop', dict(reason='queue_recovery_state_missing'))
+            raise ScopeStop('queue_recovery_state_missing')
+        from tools.cycle_recovery import Recovery
+        from tools.orbita_queue_recovery import verify_saved_bindings
+        try:
+            verify_saved_bindings(Recovery(root / 'queue/controller.sqlite'), packet)
+        except ScopeStop as error:
+            journal.initial_progress(run + ':pair-stop', dict(reason=str(error)))
+            raise
+    from tools.verify_profile_cycle import persistent_remote, read_fixture_journal
+    def remote_factory(fixture, **configuration):
+        interrupted_issue = 21 if crash.startswith('second-') else 20
+        remote = persistent_remote(fixture, root / ('issue-' + str(configuration['number']) + '.sqlite'),
+            crash.removeprefix('second-') if configuration['number'] == interrupted_issue else 'none', **configuration)
+        if crash == 'claim-intent' and configuration['number'] == 20:
+            import os
+            remote.post = lambda *args: os._exit(81)
+        return remote
     with tempfile.TemporaryDirectory(prefix='pair-fixture-') as temporary, pytest.MonkeyPatch.context() as pins:
+        if crash == 'closeout':
+            import os
+            from tools.cycle_recovery import Recovery
+            class InterruptedRecovery(Recovery):
+                def progress(self, key, update=None):
+                    result = super().progress(key, update)
+                    if key == run and update is not None and update.get('next_action') == 'closeout_confirmed':
+                        os._exit(81)
+                    return result
+            pins.setattr('tools.orbita_operator_adapters.Recovery', InterruptedRecovery)
         unchanged = scenario.startswith('second-')
         cycle, synthetic, first, second, build = pair_fixture(Path(temporary), pins,
             first_unchanged=unchanged or scenario.startswith('unchanged-'),
-            second_unchanged=unchanged or scenario.endswith('-unchanged'), packet_input=packet, state_root=root)
+            second_unchanged=unchanged or scenario.endswith('-unchanged'), packet_input=packet, state_root=root,
+            remote_factory=remote_factory)
+        journal.initial_progress(run + ':started', dict(packet=fingerprint(synthetic)))
         def configure(*args):
+            if crash == 'handoff':
+                import os
+                os._exit(81)
             following = build(*args)
             if scenario == 'second-missing':
                 second.observations = lambda binding: {}
@@ -66,14 +100,17 @@ def rehearse(root, packet, scenario='merge-merge'):
         result = execute_pair(cycle, configure)
         expected = 'stopped' if scenario in ('second-missing', 'second-history-changed') else 'completed'
         if result['status'] != expected or expected == 'stopped' and result['reason'] != 'queue_criteria_incomplete':
+            journal.initial_progress(run + ':pair-stop', dict(reason=result['reason'] or 'queue_pair_unconfirmed'))
             raise ScopeStop(result['reason'] or 'queue_pair_unconfirmed')
         counts = {str(n): dict(Counter(remote.effects)) for n, remote in ((20, first), (21, second))}
+        requests = {str(n): read_fixture_journal(root / f'issue-{n}.sqlite')[1] for n in (20, 21)}
         if (counts['20'].get('claim') != 1 or counts['21'].get('claim') != 1
                 or counts['20'].get('dispatch') != 1 or counts['21'].get('dispatch', 0) != 0
+                or requests != counts
                 or any(count != 1 for effects in counts.values() for count in effects.values())):
             raise ScopeStop('queue_fixture_effects_changed')
         report = dict(status='passed', scenario=scenario, execution_packet=digest,
-            fixture_packet=fingerprint(synthetic), result=result, counts=counts,
+            fixture_packet=fingerprint(synthetic), result=result, counts=counts, requests=requests,
             evidence=[cycle.recovery.progress('queue-evidence:' + task['run']) for task in synthetic['tasks']],
             result_reviews=[cycle.recovery.progress('queue-result-review:' + task['run']) for task in synthetic['tasks']],
             live_calls=0, authorized=False)

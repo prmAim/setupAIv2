@@ -8,6 +8,8 @@ from tools.select_issue import select
 
 def finish_unchanged(controller, run, state, claim, goal, baseline, modes, authorize, save):
     project = controller.project
+    from tools.cycle_ci import TimedCI
+    ci = TimedCI(project.ci, project.queue_window)
     expected = dict(repository=claim['repo'], issue_number=claim['number'],
         head=controller.revision, base=controller.profile['base'], goal=fingerprint(goal),
         tree=tree_id(baseline, modes))
@@ -33,7 +35,7 @@ def finish_unchanged(controller, run, state, claim, goal, baseline, modes, autho
             remote = project.issue_remote_for_claim(claim, goal, state['issue_identity'], recovery)
             def allowed():
                 return (authorize('closeout') and verify(expected)
-                        and project.ci.observe(expected['head'], expected['base']) == progress['main_ci'])
+                        and ci.observe(expected['head'], expected['base']) == progress['main_ci'])
             return IssueCloseout(goal, proof, remote, allowed, owner=controller.owner).finish(
                 recovery, identity, progress)
 
@@ -44,7 +46,7 @@ def finish_unchanged(controller, run, state, claim, goal, baseline, modes, autho
     next_work = (NextWork(select_next, project.receiver, lambda: authorize('next') and verify(expected))
                  if project.next_enabled else None)
     completion = finish_cycle(controller.recovery, run, expected, None, verify, [],
-        budget=controller.policy['budget'], ci=project.ci, closeout=Closeout(), no_changes=True,
+        budget=controller.policy['budget'], ci=ci, closeout=Closeout(), no_changes=True,
         next_work=next_work)
     save(completion=completion)
     if completion['next_action'] == 'stop':
