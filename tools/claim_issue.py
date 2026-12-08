@@ -81,6 +81,12 @@ def _claim_intents(state):
     return intents, numbers
 
 
+def claim_record_path(state, number, run, owner, comment_id=None):
+    """Canonical path for an intent or a confirmed local claim receipt."""
+    name = f'{number}.{run}.{owner}'
+    return Path(state) / (name if comment_id is None else f'{name}.{comment_id}')
+
+
 def resume_or_claim(name, run_id, *, expected_number=None, packet_issue=None, **options):
     """Resume only a durable intent; a failed read before intent may select again.
 
@@ -272,7 +278,7 @@ def run_profile(name, run_id, *, resume, profile, github, post, approved_repo, o
                         return dict(status='lost_race')
                 raise Diagnostic('queue change without a confirmed competing claim')
             body = marker(run_id, owner)
-            record = state / f'{number}.{run_id}.{owner}'
+            record = claim_record_path(state, number, run_id, owner)
             if not resume:
                 if not issue_read():
                     return dict(status='lost_race')
@@ -285,11 +291,11 @@ def run_profile(name, run_id, *, resume, profile, github, post, approved_repo, o
                 known_id = post(approved_repo, number, body)['id']
                 if type(known_id) is not int or known_id <= 0:
                     raise Diagnostic('invalid comment ID in POST response')
-                record.rename(record.with_name(f'{record.name}.{known_id}'))
+                record.rename(claim_record_path(state, number, run_id, owner, known_id))
                 os.fsync(directory)
             comment_id = verify(issue_read, body, owner, known_id)
             if known_id is None:
-                record.rename(record.with_name(f'{record.name}.{comment_id}'))
+                record.rename(claim_record_path(state, number, run_id, owner, comment_id))
                 os.fsync(directory)
         result = dict(status='verified_only' if resume else 'claimed', repo=approved_repo, number=number,
                       run_id=run_id, owner=owner)

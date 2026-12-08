@@ -1,5 +1,6 @@
 """Read confirmed task results without reopening their execution windows."""
 from pathlib import Path
+from tools.claim_issue import claim_record_path
 from tools.cycle_recovery import completion_ready, result_review_ready
 from tools.orbita_operator_queue import ScopeStop
 
@@ -11,8 +12,8 @@ def verify_saved_bindings(recovery, packet):
         saved = recovery.progress('profile:' + run) or {}
         if 'claim' in saved:
             claim = saved['claim']
-            marker = Path(recovery.path).parent / 'claims' / (
-                f"{claim['number']}.{claim['run_id']}.{claim['owner']}.{claim['claim_id']}")
+            marker = claim_record_path(Path(recovery.path).parent / 'claims', claim['number'],
+                                      claim['run_id'], claim['owner'], claim['claim_id'])
             if not marker.is_file() or marker.is_symlink():
                 raise ScopeStop('queue_claim_marker_missing')
         if 'claim_profile' in saved:
