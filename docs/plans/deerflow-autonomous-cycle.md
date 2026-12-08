@@ -57,11 +57,16 @@ PR/merge синтетической #20. [PR #120](https://github.com/prmAim/set
 Сверка семи критериев и readback закрытия находятся в
 [#113](https://github.com/prmAim/setupAIv2/issues/113).
 
-Владелец принял #114: передача подтверждённой базы в #21 выполнена
-через TDD, code-review, pre-merge-review, PR и CI.
-Поставка — [PR #122](https://github.com/prmAim/setupAIv2/pull/122);
-квитанция merge, обоих push-CI точного SHA и readback закрытия — в
-[#114](https://github.com/prmAim/setupAIv2/issues/114).
+Владелец принял реализацию #114 после TDD, code-review, pre-merge-review
+и успешного PR CI. [PR #122](https://github.com/prmAim/setupAIv2/pull/122) слит:
+`94b09b72f5fcfcfd46a4db129ab9c628d8dc451e`.
+Поставка не завершена: оба push-CI этого SHA завершились `startup_failure`
+до выполнения jobs; повторный запуск через текущий токен получил отказ доступа.
+#114 остаётся OPEN, роль в плане — `active`. Причина остановки и ссылки на
+запуски сохранены в [квитанции #114](https://github.com/prmAim/setupAIv2/issues/114#issuecomment-7493757692).
+Следующий шаг — восстановить CI по [порядку диагностики](../agents/verification.md#отказ-запуска-ci-startup_failure)
+в пределах действующих полномочий. После успешных обоих push-CI точного merge SHA
+сверить критерии, закрыть #114 и подтвердить readback; затем обновить роль плана.
 [Контракт, проверки и границы поставки #114](../validation/issue114-pair-handoff-20261207.md).
 **Остановка по решению владельца: к #115 пока не переходить.**
 Следующая отдельная работа — #115 (восстановление пары); для начала нужно
@@ -179,7 +184,7 @@ GitHub хранит фактические статусы и критерии; �
   {
     "number": 114,
     "kind": "issue",
-    "role": "completed",
+    "role": "active",
     "successors": []
   },
   {
