@@ -82,13 +82,19 @@ def broker_command(args, *, deadline, timeout, cleanup=False, check=True, captur
 
 
 class PilotWindow:
-    def __init__(self, recovery, run):
+    def __init__(self, recovery, run, *, run_seconds=None):
         if not re.fullmatch('[a-f0-9]{32}', run):
             raise ValueError('invalid_run')
         self.recovery = recovery
+        self._run_seconds = run_seconds
         self.key = 'orbita-window:' + run
         self.boot = _clock_id()
         self.worker = canonical([str(Path(recovery.path).resolve()), run])
+
+    @property
+    def run_seconds(self):
+        # Keep legacy probes' current policy; queues supply a validated packet limit.
+        return RUN_SECONDS if self._run_seconds is None else self._run_seconds
 
     def new_interval(self):
         return dict(boot=self.boot, start=_now())
@@ -107,7 +113,7 @@ class PilotWindow:
             raise PilotStop('pilot_clock_unconfirmed')
         ci = self.recovery.progress(self.key + ':ci')
         now = _now()
-        remaining = start + RUN_SECONDS - now
+        remaining = start + self.run_seconds - now
         if remaining <= 0:
             raise PilotStop('pilot_deadline_exceeded')
         if ci is not None:
@@ -126,7 +132,7 @@ class PilotWindow:
     def runner_deadline(self):
         self.remaining()
         start = self.recovery.progress(self.key)['start']
-        return RunnerDeadline(self.boot, start + RUN_SECONDS)
+        return RunnerDeadline(self.boot, start + self.run_seconds)
 
     def begin_ci(self, stage, target=None):
         """Persist the wait before the write that can trigger CI, including an unconfirmed write."""
