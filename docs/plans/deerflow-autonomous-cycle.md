@@ -2,6 +2,14 @@
 
 ## Следующий этап — две задачи Orbita (#50)
 
+Текущий этап: реализация [#130](https://github.com/prmAim/setupAIv2/issues/130)
+по [спецификации #129](https://github.com/prmAim/setupAIv2/issues/129).
+Штатный вход новой политики проверяет отдельный допуск и свежие источники,
+завершаясь контекстом готовности до claim. [Контракт и проверки](../validation/issue130-admission-20261208.md).
+Следующий шаг этой поставки — независимые ревью, PR и успешный CI, затем
+приёмка владельцем; merge отдельно. #131–138 остаются отдельными стадиями.
+Это не живой допуск, не завершение #50 и не разрешение ночной очереди.
+
 Ограниченная живая приёмка [#49](https://github.com/prmAim/setupAIv2/issues/49) закрыта как выполненная.
 Контроллер подтвердил слияние [Orbita PR #65](https://github.com/prmAim/orbita/pull/65),
 оба push-CI на `7ef9a6d` и [закрытие Orbita #64](https://github.com/prmAim/orbita/issues/64#issuecomment-7462189015).
@@ -158,6 +166,16 @@ GitHub хранит фактические статусы и критерии; �
 
 ```tracker-plan
 [
+  {"number": 129, "kind": "issue", "role": "active", "successors": [130, 131, 132, 133, 134, 135, 136, 137, 138]},
+  {"number": 130, "kind": "issue", "role": "active", "successors": []},
+  {"number": 131, "kind": "issue", "role": "active", "successors": []},
+  {"number": 132, "kind": "issue", "role": "active", "successors": []},
+  {"number": 133, "kind": "issue", "role": "active", "successors": []},
+  {"number": 134, "kind": "issue", "role": "active", "successors": []},
+  {"number": 135, "kind": "issue", "role": "active", "successors": []},
+  {"number": 136, "kind": "issue", "role": "active", "successors": []},
+  {"number": 137, "kind": "issue", "role": "active", "successors": []},
+  {"number": 138, "kind": "issue", "role": "active", "successors": []},
   {
     "number": 40,
     "kind": "issue",

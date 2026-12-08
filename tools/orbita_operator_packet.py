@@ -33,6 +33,24 @@ POLICY = dict(schema=1, name='orbita-exact-tree-it-v1', independent_review=True,
 LIMITS = dict(tasks=2, implementations_per_task=1, repairs_per_task=2,
     seconds_per_task=3600, ci_seconds_per_task=1800, total_seconds=7200,
     transfer_unused_budget=False, partial_handoff=False)
+PAIR_LIMITS = LIMITS | dict(seconds_per_task=5400, total_seconds=10800)
+
+
+def pair_packet_for(disabled, *, source_digest, body_hashes=None):
+    """New policy binding, never a grant or a flag enabling a legacy packet."""
+    if disabled.get('schema') != 1:
+        raise ScopeStop('queue_packet_invalid')
+    validate(disabled)
+    if not re.fullmatch('[a-f0-9]{64}', str(source_digest)):
+        raise ScopeStop('queue_source_digest_invalid')
+    hashes = body_hashes if body_hashes is not None else [t['body_sha256'] for t in disabled['tasks']]
+    if not isinstance(hashes, list) or len(hashes) != 2 or any(
+            not re.fullmatch('[a-f0-9]{64}', str(value)) for value in hashes):
+        raise ScopeStop('queue_body_hash_invalid')
+    return json.loads(canonical(disabled | dict(schema=2, policy='orbita-pair-admission-v2',
+        source_digest=source_digest, limits=PAIR_LIMITS,
+        allowed_effects=['claim', 'model', 'review', 'it', 'publication', 'merge', 'ci', 'closeout', 'dispatch'],
+        tasks=[task | dict(body_sha256=digest) for task, digest in zip(disabled['tasks'], hashes, strict=True)])))
 
 
 def skill_pin():
@@ -70,6 +88,9 @@ def validate(packet):
     try:
         expected = packet_for(packet['operator_commit'], packet['runtime_image'], packet['tasks'][0]['run'],
                               packet['engine_images'])
+        if packet.get('schema') == 2:
+            expected = pair_packet_for(expected, source_digest=packet['source_digest'],
+                                       body_hashes=[t['body_sha256'] for t in packet['tasks']])
         if canonical(packet) != canonical(expected):
             raise ScopeStop('queue_packet_changed')
     except (KeyError, IndexError, TypeError):
@@ -118,7 +139,7 @@ def local_revision():
     return git('rev-parse', 'HEAD')
 
 
-def main(argv=None):
+def main(argv=None, *, pair_ports=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
     prepare = sub.add_parser('prepare')
@@ -129,7 +150,10 @@ def main(argv=None):
     prepare.add_argument('--issue21', required=True, type=Path)
     prepare.add_argument('--engine-image-ids', required=True, type=Path)
     for action in ('inspect', 'launch'):
-        sub.add_parser(action).add_argument('--packet', required=True, type=Path)
+        command = sub.add_parser(action)
+        command.add_argument('--packet', required=True, type=Path)
+        if action == 'launch':
+            command.add_argument('--state', type=Path)
     for action in ('rehearse', 'rehearse-host', 'rehearse-candidate', 'rehearse-candidate-host',
                    'rehearse-completion', 'rehearse-completion-host', 'rehearse-pair', 'rehearse-pair-host'):
         rehearse = sub.add_parser(action)
@@ -154,6 +178,13 @@ def main(argv=None):
                 stream.write(canonical(dict(packet=packet, digest=fingerprint(packet))) + '\n')
         else:
             packet = read_packet(args.packet)
+            if args.action == 'launch' and packet['schema'] == 2:
+                from tools.orbita_pair_admission import launch_pair
+                if args.state is None:
+                    raise ScopeStop('queue_admission_state_required')
+                result = launch_pair(packet, args.state, ports=pair_ports)
+                print(canonical(result))
+                return 0 if result['status'] == 'ready' else 1
             if args.action not in ('rehearse', 'rehearse-candidate', 'rehearse-completion', 'rehearse-pair') and packet['operator_commit'] != local_revision():
                 raise ScopeStop('queue_operator_revision_changed')
         if args.action in ('rehearse', 'rehearse-candidate', 'rehearse-completion', 'rehearse-pair'):

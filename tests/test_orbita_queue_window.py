@@ -15,6 +15,51 @@ from test_orbita_queue_packet import fixture_packet
 
 
 class QueueBudgetTests(unittest.TestCase):
+    def pair_policy(self):
+        from tools.orbita_operator_packet import pair_packet_for
+        self.packet = pair_packet_for(self.packet, source_digest='c' * 64)
+        self.window = self.open()
+        self.window.start()
+
+    def test_pair_policy_caps_second_window_without_carryover(self):
+        self.pair_policy()
+        self.tick += 10
+        self.complete_first()
+        second = self.open(1)
+        second.start()
+        self.assertEqual(second.remaining(), 5400)
+        self.tick += 5399
+        self.assertEqual(self.open(1).remaining(), 1)
+        self.tick += 1
+        with self.assertRaisesRegex(pilot.PilotStop, 'pilot_deadline_exceeded'):
+            self.open(1).remaining()
+
+    def test_pair_policy_total_deadline_includes_gap_and_restart(self):
+        self.pair_policy()
+        self.complete_first()
+        self.tick += 10000
+        second = self.open(1)
+        second.start()
+        self.assertEqual(second.remaining(), 800)
+        self.tick += 799
+        self.assertEqual(self.open(1).remaining(), 1)
+        self.tick += 1
+        with self.assertRaisesRegex(pilot.PilotStop, 'queue_deadline_exceeded'):
+            self.open(1).remaining()
+
+    def test_pair_policy_pr_and_main_ci_share_original_1800_seconds(self):
+        self.pair_policy()
+        self.window.begin_ci('pr', 'head')
+        self.tick += 1200
+        self.open().observe('pr', 'head', lambda: True, bool)
+        self.tick += 100
+        self.open().begin_ci('main', 'merge')
+        self.tick += 599
+        self.assertEqual(self.open().remaining(), 1)
+        self.tick += 1
+        with self.assertRaisesRegex(pilot.PilotStop, 'ci_deadline_exceeded'):
+            self.open().observe('main', 'merge', lambda: True, bool)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

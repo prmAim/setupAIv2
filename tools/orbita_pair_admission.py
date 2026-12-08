@@ -1,0 +1,108 @@
+"""Trusted pair entry. Admission ends before claim; subsequent stages stay closed."""
+from hashlib import sha256
+import math
+
+from tools.cycle_recovery import Recovery, fingerprint, canonical
+from tools.orbita_operator_packet import validate
+from tools.orbita_operator_queue import ScopeStop
+from tools import orbita_pilot_worker as pilot
+from tools.orbita_queue_window import QueueWindow
+from tools.select_issue import Diagnostic, ineligibility
+
+
+def read_sources(packet, github):
+    """Fresh reads, including the selector's complete provenance and comments."""
+    reads = []
+    def observed(args):
+        response = github(args)
+        # Copy at observation time: a transport must not mutate earlier evidence.
+        import json
+        response = json.loads(canonical(response))
+        reads.append(dict(request=args, response=response))
+        return response
+    prefix = 'repos/' + packet['repository']
+    repo = observed(['--method', 'GET', prefix])
+    main = observed(['--method', 'GET', prefix + '/commits/main'])
+    if (repo['id'] != packet['repository_id'] or repo['full_name'] != packet['repository']
+            or main['sha'] != packet['initial_revision']
+            or main['commit']['tree']['sha'] != packet['initial_tree']):
+        raise ScopeStop('queue_source_base_changed')
+    bodies = []
+    for task in packet['tasks']:
+        row = observed(['--method', 'GET', prefix + '/issues/' + str(task['issue'])])
+        if row['number'] != task['issue'] or row['node_id'] != task['node_id'] or not isinstance(row['body'], str):
+            raise ScopeStop('queue_source_identity_changed')
+        predecessor = dict(number=20, node_id=packet['tasks'][0]['node_id']) if task['issue'] == 21 else None
+        reason = ineligibility(observed, packet['repository'], row, [packet['owner']],
+                               pending_predecessor=predecessor)
+        if reason:
+            raise ScopeStop('queue_source_ineligible')
+        bodies.append(sha256(row['body'].encode()).hexdigest())
+    if observed(['--method', 'GET', prefix + '/commits/main']) != main:
+        raise ScopeStop('queue_source_base_changed')
+    return dict(reads=reads, bodies=bodies)
+
+
+def check_permission(packet, permission):
+    if permission is None:
+        raise ScopeStop('queue_launch_permission_missing')
+    if (set(permission) != {'schema', 'authorized', 'owner', 'packet', 'clock', 'starts_at', 'expires_at', 'revoked'}
+            or permission['schema'] != 1 or permission['authorized'] is not True
+            or permission['revoked'] is not False or permission['owner'] != packet['owner']
+            or permission['packet'] != fingerprint(packet)):
+        raise ScopeStop('queue_launch_permission_invalid')
+    now = pilot._now()
+    start, end = permission['starts_at'], permission['expires_at']
+    if (permission['clock'] != pilot._clock_id() or any(type(v) not in (int, float)
+            or not math.isfinite(v) for v in (start, end, now)) or not 0 <= start <= now < end
+            or end - start > packet['limits']['total_seconds']):
+        raise ScopeStop('queue_launch_permission_expired')
+
+
+def launch_pair(packet, state, *, ports=None):
+    recovery = Recovery(state)
+    key = 'queue-admission:' + packet['tasks'][0]['run']
+    digest = fingerprint(packet)
+    saved = recovery.progress(key)
+    if saved is not None and saved['packet'] != digest:
+        return dict(status='stopped', reason='queue_admission_binding_changed', authorized=False, packet=digest)
+    if saved is not None and saved['status'] == 'stopped':
+        return saved
+    try:
+        validate(packet)
+        if packet['schema'] != 2:
+            raise ScopeStop('queue_live_disabled')
+        permission = None if ports is None else ports.permission()
+        check_permission(packet, permission)
+        identity = {k: packet[k] for k in ('operator_commit', 'runtime_image', 'skills_bundle',
+                                         'runner_image', 'engine_image', 'engine_images')}
+        if ports.identity() != identity:
+            raise ScopeStop('queue_operator_identity_changed')
+        binding = dict(packet=digest, permission=fingerprint(permission))
+        if recovery.initial_progress(key + ':binding', binding) != binding:
+            raise ScopeStop('queue_admission_binding_changed')
+        window = QueueWindow(recovery, packet, packet['tasks'][0]['run'], repository=packet['repository'])
+        previous = recovery.progress(window.key)
+        if (previous is not None and previous.get('binding') != window.binding
+                or previous is None and any(recovery.progress('orbita-window:' + t['run']) is not None
+                                            for t in packet['tasks'])):
+            raise ScopeStop('queue_admission_legacy_state')
+        window.start()
+        sources = read_sources(packet, ports.github)
+        if (fingerprint(sources) != packet['source_digest']
+                or sources['bodies'] != [task['body_sha256'] for task in packet['tasks']]):
+            raise ScopeStop('queue_sources_changed')
+        current = ports.permission()
+        check_permission(packet, current)
+        if current != permission:
+            raise ScopeStop('queue_admission_binding_changed')
+        result = dict(status='ready', packet=digest, authorized=False, context=dict(
+            packet=digest, permission=fingerprint(permission), sources=packet['source_digest'],
+            remaining_seconds=min(window.remaining(), permission['expires_at'] - pilot._now()),
+            closed_stages=['claim', 'model', 'it', 'publication', 'handoff']))
+    except (ScopeStop, pilot.PilotStop) as error:
+        result = dict(status='stopped', reason=str(error), packet=digest, authorized=False)
+    except (Diagnostic, OSError, ValueError, KeyError, TypeError, AttributeError):
+        result = dict(status='stopped', reason='queue_admission_unconfirmed', packet=digest, authorized=False)
+    recovery.progress(key, result)
+    return result
