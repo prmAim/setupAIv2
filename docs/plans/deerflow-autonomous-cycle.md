@@ -60,13 +60,18 @@ PR/merge синтетической #20. [PR #120](https://github.com/prmAim/set
 Владелец принял реализацию #114 после TDD, code-review, pre-merge-review
 и успешного PR CI. [PR #122](https://github.com/prmAim/setupAIv2/pull/122) слит:
 `94b09b72f5fcfcfd46a4db129ab9c628d8dc451e`.
-Поставка не завершена: оба push-CI этого SHA завершились `startup_failure`
-до выполнения jobs; повторный запуск через текущий токен получил отказ доступа.
-#114 остаётся OPEN, роль в плане — `active`. Причина остановки и ссылки на
-запуски сохранены в [квитанции #114](https://github.com/prmAim/setupAIv2/issues/114#issuecomment-7493757692).
-Следующий шаг — восстановить CI по [порядку диагностики](../agents/verification.md#отказ-запуска-ci-startup_failure)
-в пределах действующих полномочий. После успешных обоих push-CI точного merge SHA
-сверить критерии, закрыть #114 и подтвердить readback; затем обновить роль плана.
+Поставка #114 завершена по разовому исключению, принятому владельцем:
+использованы успешные push-CI прямого документационного потомка [PR #123](https://github.com/prmAim/setupAIv2/pull/123),
+`40b25988e45335fd7b8fd99e61f5b20f2d29a898` —
+[CI](https://github.com/prmAim/setupAIv2/actions/runs/48042121805) и
+[DeerFlow](https://github.com/prmAim/setupAIv2/actions/runs/48042121711).
+Изменились только этот план и порядок верификации; остальные 253 записи Git,
+включая код, тесты, зависимости и workflow, идентичны.
+Исходные push-CI #122 сохраняют `startup_failure`, тесты в них — NOT_RUN;
+успех другого SHA им не приписывается. Общая политика точного merge SHA
+и контракт Orbita #20/#21 не изменены, права токена не расширены.
+[Решение владельца и сверка 7/7 критериев](https://github.com/prmAim/setupAIv2/issues/114#issuecomment-7515151891)
+опубликованы; readback подтвердил CLOSED/COMPLETED и семь отмеченных критериев.
 [Контракт, проверки и границы поставки #114](../validation/issue114-pair-handoff-20261207.md).
 **Остановка по решению владельца: к #115 пока не переходить.**
 Следующая отдельная работа — #115 (восстановление пары); для начала нужно
@@ -184,7 +189,7 @@ GitHub хранит фактические статусы и критерии; �
   {
     "number": 114,
     "kind": "issue",
-    "role": "active",
+    "role": "completed",
     "successors": []
   },
   {
