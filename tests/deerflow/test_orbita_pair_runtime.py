@@ -75,9 +75,45 @@ def test_default_cli_builds_real_github_and_model_adapters(tmp_path, monkeypatch
         assert code == 1 and result['status'] == 'stopped', result
         assert calls == services.http_calls == remote.effects == []
         return
-    assert code == 0 and result['status'] == 'candidate_prepared', result
+    assert code == 0 and result['status'] == 'waiting_it', result
+    assert result['it']['context']['tree'] == result['candidate']['tree']
     assert calls.count(('POST', 'repos/prmAim/orbita/issues/20/comments')) == 1
     assert len(services.http_calls) == 4 and remote.effects == ['claim'] and runners == []
+    # The default factory retains the real broker; only Docker IO and the
+    # isolated runner are replaced. No host socket or credential mount exists.
+    from test_orbita_pair_it import approve, runner_for
+    from tools import verify_orbita_postgres as broker
+    from pathlib import Path
+    from types import SimpleNamespace
+    records = {}
+    approve(packet, result['it'], records)
+    for name, record in [('it-review.json', records['review']), ('it-grant.json', records['grant'])]:
+        (root / name).write_text(json.dumps(record))
+        (root / name).chmod(0o600)
+    commands = []
+    def docker(deadline, *args, **kwargs):
+        commands.append(args)
+        deadline.timeout(3600)
+        if args[:2] == ('image', 'save'):
+            Path(args[3]).write_bytes(b'synthetic archive')
+        return SimpleNamespace(returncode=0, stdout=(packet['engine_images'].get(args[-1], '') + '\n').encode())
+    synthetic = runner_for(packet, runners)
+    def isolated(files, modes, image, *, commands, deadline, admission, it_network):
+        assert image == packet['runner_image'] and it_network.startswith('orbita-it-')
+        return synthetic(files, modes, commands, deadline=deadline, admission=admission)
+    monkeypatch.setattr(broker, 'docker_command', docker)
+    monkeypatch.setattr(broker, 'run', isolated)
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        code = orbita_operator.main(['queue-packet', 'launch', '--packet', str(packet_file),
+                                    '--state', str(state / 'controller.sqlite')])
+    checked = json.loads(output.getvalue())
+    assert code == 0 and checked['status'] == 'it_passed', checked
+    assert len(runners) == 2
+    assert sum(c[:2] == ('network', 'create') for c in commands) == 2
+    assert sum(c[:2] == ('rm', '-fv') for c in commands) == 2
+    assert sum(c[:2] == ('network', 'rm') for c in commands) == 2
+    assert not any(v in ('-v', '--volume', '--mount') for c in commands for v in c)
     from tools.orbita_operator_queue import ScopeStop
     adapter = runtime.default_pair_ports(packet)
     before = list(calls)

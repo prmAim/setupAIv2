@@ -142,4 +142,7 @@ def launch_pair(packet, state, *, ports=None):
         result = dict(status='stopped', reason=str(error), packet=digest, authorized=False)
     except (Diagnostic, OSError, ValueError, KeyError, TypeError, AttributeError):
         result = dict(status='stopped', reason='queue_admission_unconfirmed', packet=digest, authorized=False)
+    if result['status'] == 'stopped':
+        from tools.orbita_pair_it import read_it_evidence
+        result.update(read_it_evidence(recovery, packet['tasks'][0]['run']))
     return recovery.progress(key, result, terminal_status='stopped')
