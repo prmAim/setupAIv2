@@ -52,6 +52,10 @@ def run_candidate(packet, recovery, ports, guard):
     from tools.orbita_pair_provider import PairEngineeringRole
 
     inputs = ports.candidate
+    from tools.orbita_pair_it import read_it_evidence
+    prior = read_it_evidence(recovery, packet['tasks'][0]['run'])
+    if any(stage.get('status') == 'unknown' for stage in prior.get('it', {}).get('stages', [])):
+        raise ScopeStop('queue_it_outcome_unknown')
     if (inputs['goal'].get('revision') != packet['initial_revision']
             or inputs['goal'].get('issue_number') != 20):
         raise ScopeStop('queue_adapter_inputs_changed')
@@ -73,5 +77,9 @@ def run_candidate(packet, recovery, ports, guard):
     candidate = result['candidate'] | dict(changed_paths=sorted(
         p for p, data in cycle.project.files().items() if data != cycle.project.baseline[p]))
     guard()
-    return dict(status='candidate_prepared', authorized=False, packet=fingerprint(packet), candidate=candidate,
-                closed_stages=['it', 'publication', 'closeout', 'handoff'])
+    result = dict(status='candidate_prepared', authorized=False, packet=fingerprint(packet), candidate=candidate,
+                  closed_stages=['it', 'publication', 'closeout', 'handoff'])
+    if getattr(ports, 'it', None) is not None:
+        from tools.orbita_pair_it import check_or_wait
+        result = check_or_wait(cycle, ports.it, guard, result, launch_expires=ports.permission()['expires_at'])
+    return result

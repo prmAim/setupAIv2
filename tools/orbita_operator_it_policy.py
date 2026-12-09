@@ -121,15 +121,18 @@ def admitted_deadline(admission, tree, commands, image, deadline):
     return admission.deadline(deadline)
 
 
-def check_candidate(context, files, modes, recovery, *, deadline, runner=None, baseline_reproduction=False):
+def check_candidate(context, files, modes, recovery, *, deadline, runner=None, baseline_reproduction=False,
+                    admission=None):
     """Run each fixed stage once, preserving an unknown result as a stop."""
     from tools.orbita_runner import verify_stage
     from tools.verify_orbita_postgres import run_reviewed, check_it_coverage
     if baseline_reproduction and (context['tree'] != context['base_tree'] or context['changed']):
         raise ScopeStop('queue_it_reproduction_not_baseline')
     digest = fingerprint(context)
-    admission = admit(context, lambda: recovery.progress('queue-it-grant:' + digest),
-                      lambda: recovery.progress('queue-it-review:' + digest))
+    admission = admission or admit(context, lambda: recovery.progress('queue-it-grant:' + digest),
+                                  lambda: recovery.progress('queue-it-review:' + digest))
+    if admission.context_json != canonical(context):
+        raise ScopeStop('queue_it_target_changed')
     authorization = fingerprint([admission.grant_json, admission.review_json])
     reports = []
     for index, check in enumerate(context['checks']):

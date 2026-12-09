@@ -111,5 +111,14 @@ def default_pair_ports(packet):
             raise ScopeStop('queue_github_route_denied')
         return request('POST', prefix + '/issues/20/comments', dict(body=body))
 
+    def optional(name):
+        try:
+            return read(name)
+        except FileNotFoundError:
+            return None
+
+    from tools.verify_orbita_postgres import run_reviewed
+    it = SimpleNamespace(grant=lambda: optional('it-grant.json'),
+                         review=lambda: optional('it-review.json'), runner=run_reviewed)
     return SimpleNamespace(permission=permission, identity=identity, github=source.read,
-                           post=post, candidate=candidate)
+                           post=post, candidate=candidate, it=it)

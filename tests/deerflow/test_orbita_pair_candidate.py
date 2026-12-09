@@ -54,6 +54,7 @@ def pair_fixture(tmp_path, monkeypatch):
     ports.mixed_write = False
     ports.on_response = lambda: None
     ports.plan_text = None
+    ports.replacement = None
     ports.clients = []
     observed.clear()
     path = packet['tasks'][0]['profile']['writable_files'][0]
@@ -76,7 +77,7 @@ def pair_fixture(tmp_path, monkeypatch):
                            arguments=json.dumps(dict(paths=[dependency])))]
         elif outputs[-1]['call_id'] == 'read':
             observed.append(json.loads(outputs[-1]['output']))
-            edits = {path: edited[path].decode()}
+            edits = {path: ports.replacement or edited[path].decode()}
             if ports.mixed_write:
                 edits[dependency] = 'Forbidden'
             answer = None
