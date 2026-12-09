@@ -27,6 +27,13 @@ readback. Доказанные критерии записываются в ед
 чужой или отсутствующий CI, отзыв допуска и main drift не разрешают закрытие.
 Синтетические измерения не доказывают реальный тариф или HALTED/SELL.
 
+После подтверждённого completed вход возвращает историческую квитанцию без
+обращений к портам, даже если исходный допуск истёк или main уже продвинулся.
+Пакет, сохранённый completion и supervisor stop сверяются локально; этот
+readback не является новым допуском или свежей проверкой удалённого main.
+Незавершённая операция повторяет текущие проверки. Completion сериализован
+тем же execution lock, что и ProfileCycle.
+
 ## Проверки реализации
 
 Согласованная граница #129: штатный вход/CLI, настоящие admission, native роли,
@@ -36,15 +43,51 @@ HTTP, runner и время. Процессные пробы используют
 
 RED → GREEN: evidence_ready вместо completed; lost PATCH вместо успешного
 reconciliation; отсутствующие completion-транспорты default factory.
-Целевой набор: 20 passed. Покрыты оба workflow и привязки CI, 1799/1800 секунд
+Первоначальный целевой набор: 20 passed. Покрыты оба workflow и привязки CI, 1799/1800 секунд
 ожидания, неполнота/findings, отзыв/main drift/чужой комментарий после отчёта,
-повторный вход и restart без новых model/IT/comment/close/dispatch.
+повторный вход и restart без новых model/IT/comment/close/dispatch. После
+Business Logic review добавлена регрессия исторического completed readback:
+RED (`queue_launch_permission_invalid`) → GREEN, 1 passed.
 
 Контейнер закреплён локально, сеть none, без credentials; исходники копируются
 из read-only архива в tmpfs. Сверка плана с GitHub — PASS неатомарного readback;
-она не заменяет приёмку критериев. Полные проверки и независимые ревью
-фиксируются перед публикацией PR; remote CI и merge этим отчётом не заявлены.
+она не заменяет приёмку критериев. Host suite: 292 tests, OK, skipped=22
+(Linux-only); prerequisites, environment, repository docs, структура плана,
+git diff --check — PASS. Полный Linux provider suite выполняется отдельно;
+его результат и remote CI публикуются в PR. Merge этим отчётом не заявлен.
 
 Контракты REST сверены через Context7:
 [обновление Issue](https://docs.github.com/en/rest/issues/issues),
 [комментарии](https://docs.github.com/en/rest/issues/comments).
+
+## Standards
+
+Независимое read-only ревью 4f655b5: 0 замечаний. Новая сборка переиспользует
+CI, closeout и recovery; тесты проходят через штатную границу.
+
+## Spec
+
+Независимое read-only ревью 4f655b5: 0 замечаний по шести критериям #134.
+Comment-report-v1 сохранён; завершение #20 не выдаётся за завершение пары.
+
+## Security
+
+Независимое read-only ревью 4f655b5: 0 замечаний. Проверены точные write routes,
+повторный допуск, intent и сверка единственного отчёта.
+Повторное security-review delta 4aecd3f подтвердило границу исторического
+readback и execution lock; новых замечаний нет.
+
+## Business Logic
+
+Ревью 4f655b5 обнаружило P2: повторный вход после завершения мог затереть
+completed при истечении допуска/main drift. Исправление 4aecd3f проверено
+отдельным TDD-срезом; повторное независимое ревью подтвердило закрытие P2
+и не выявило новых замечаний.
+
+## Duplication + Dead Code
+
+Независимое read-only ревью 4f655b5: 0 замечаний. Новые порты и функции
+имеют вызывающий код; общие адаптеры переиспользованы.
+
+Все пять осей проверены отдельными агентами. Тесты reviewers — NOT_RUN;
+перечисленные результаты исполнения получены основным агентом.
