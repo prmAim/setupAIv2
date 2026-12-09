@@ -121,4 +121,5 @@ def default_pair_ports(packet):
     it = SimpleNamespace(grant=lambda: optional('it-grant.json'),
                          review=lambda: optional('it-review.json'), runner=run_reviewed)
     return SimpleNamespace(permission=permission, identity=identity, github=source.read,
-                           post=post, candidate=candidate, it=it)
+                           post=post, candidate=candidate, it=it,
+                           evidence=SimpleNamespace(read=lambda: optional('evidence.json')))
