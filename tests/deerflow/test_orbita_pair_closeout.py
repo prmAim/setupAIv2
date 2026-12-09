@@ -233,6 +233,20 @@ def test_unproven_unchanged_result_never_observes_ci_or_writes_closeout(tmp_path
     assert calls == [] and remote.effects == ['claim'] and remote.issue['state'] == 'open'
 
 
+def test_completed_readback_survives_main_advance_and_expired_permission(tmp_path, monkeypatch):
+    packet, ports, remote, _, state, _, _ = closeout_fixture(tmp_path, monkeypatch)
+    result = launch_pair(packet, state, ports=ports)
+    assert result['status'] == 'completed', result
+    from tools import orbita_pilot_worker as clock
+    monkeypatch.setattr(clock, '_now', lambda: 20000)
+    ports.permission()['revoked'] = True
+    def unavailable(*args, **kwargs):
+        raise AssertionError('completed readback touched live transport')
+    ports.github = ports.completion.request = unavailable
+    assert launch_pair(packet, state, ports=ports) == result
+    assert remote.effects == ['claim', 'comment', 'close']
+
+
 def closeout_process(root, action):
     import os
     import tempfile

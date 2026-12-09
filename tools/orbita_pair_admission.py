@@ -1,4 +1,4 @@
-"""Trusted pair entry; candidate capability ends before IT and publication."""
+"""Trusted pair entry with separately guarded candidate, IT and completion stages."""
 from hashlib import sha256
 import json
 import math
@@ -72,6 +72,16 @@ def launch_pair(packet, state, *, ports=None):
         validate(packet)
         if packet['schema'] != 2:
             raise ScopeStop('queue_live_disabled')
+        if saved is not None and saved['status'] == 'completed':
+            from tools.cycle_recovery import completion_ready
+            completed = recovery.progress(packet['tasks'][0]['run'])
+            stopped = recovery.progress('queue-window:' + packet['tasks'][0]['run'] + ':stop')
+            if stopped is not None:
+                raise ScopeStop(stopped['reason'])
+            if completed != saved.get('completion') or not completion_ready(completed):
+                raise ScopeStop('queue_completion_unconfirmed')
+            # Historical readback grants no new effects or next-task admission.
+            return saved
         if ports is None:
             from tools.orbita_pair_runtime import default_pair_ports
             ports = default_pair_ports(packet)
@@ -151,6 +161,9 @@ def launch_pair(packet, state, *, ports=None):
     except (Diagnostic, OSError, ValueError, KeyError, TypeError, AttributeError):
         result = dict(status='stopped', reason='queue_admission_unconfirmed', packet=digest, authorized=False)
     if result['status'] == 'stopped':
+        completed = recovery.progress(packet['tasks'][0]['run'])
+        if completed is not None:
+            result['completion'] = completed
         from tools.orbita_pair_it import read_it_evidence
         from tools.orbita_pair_evidence import read_result_evidence
         result.update(read_it_evidence(recovery, packet['tasks'][0]['run']))

@@ -1,4 +1,7 @@
 """Complete the reviewed unchanged first task; no publisher or next-task port."""
+from pathlib import Path
+
+from tools.claim_issue import locked
 from tools.cycle_ci import MainCI, TimedCI
 from tools.cycle_closeout import IssueCloseout
 from tools.cycle_closeout_github import GitHubIssueCloseout
@@ -11,6 +14,12 @@ from tools import orbita_pilot_worker as clock
 
 
 def complete_unchanged(packet, recovery, ports, guard, result):
+    # Match ProfileCycle's serialization contract before journaled closeout.
+    with locked(Path(recovery.path).parent / 'execution'):
+        return _complete_unchanged(packet, recovery, ports, guard, result)
+
+
+def _complete_unchanged(packet, recovery, ports, guard, result):
     run = packet['tasks'][0]['run']
     key = 'queue-completion-result:' + run
     guard()

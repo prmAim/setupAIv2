@@ -1,4 +1,4 @@
-"""Trusted pair composition ending at a durable candidate, strictly before IT."""
+"""Trusted first-task composition; each stage retains its own admission boundary."""
 import json
 from pathlib import Path
 
