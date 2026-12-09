@@ -1,0 +1,111 @@
+"""Fixed operator-owned inputs and GitHub transport for the pair worker CLI.
+
+Provisioning these read-only mounts is a separate operator action. This module
+never writes approvals, discovers credentials, starts services or grants IT.
+"""
+import base64
+import json
+import os
+from pathlib import Path
+import stat
+from types import SimpleNamespace
+
+from tools import cycle_closeout_https as https
+from tools.cycle_recovery import fingerprint
+from tools.deerflow_skills import bundle_digest
+from tools.orbita_operator_github import OperatorGitHub
+from tools.orbita_operator_queue import ScopeStop
+from tools.orbita_pair_admission import check_permission
+from tools.project_gate import tree_id
+from tools.select_issue import unique_object
+
+
+ROOT = Path('/operator/pair')
+TOKEN_PATH = Path('/run/secrets/orbita-github')
+BUNDLE = Path('/bundle')
+
+
+def private_bytes(path):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o077 or info.st_size > 128 * 1024 * 1024):
+            raise ScopeStop('queue_private_input_invalid')
+        return stream.read()
+
+
+def default_pair_ports(packet):
+    if not ROOT.exists():
+        return None
+    if (os.name != 'posix' or ROOT.resolve() != ROOT or not ROOT.is_dir()
+            or ROOT.stat().st_uid != os.getuid() or ROOT.stat().st_mode & 0o077):
+        raise ScopeStop('queue_private_input_invalid')
+
+    def read(name):
+        return json.loads(private_bytes(ROOT / name), object_pairs_hook=unique_object)
+
+    def permission():
+        return read('approval.json')
+
+    def identity():
+        deployed = read('runtime.json')
+        if (deployed['operator_commit'] != os.environ.get('SETUPAIV2_QUEUE_OPERATOR_COMMIT')
+                or deployed['runtime_image'] != os.environ.get('SETUPAIV2_QUEUE_RUNTIME_IMAGE')
+                or deployed['skills_bundle'] != bundle_digest(BUNDLE)):
+            raise ScopeStop('queue_operator_identity_changed')
+        return deployed
+
+    expected = {k: packet[k] for k in ('operator_commit', 'runtime_image', 'skills_bundle',
+                                      'runner_image', 'engine_image', 'engine_images')}
+    def guard():
+        check_permission(packet, permission())
+        if identity() != expected:
+            raise ScopeStop('queue_operator_identity_changed')
+
+    guard()  # No credential or transport is touched without this admission.
+    inputs = read('candidate.json')
+    if inputs['packet'] != fingerprint(packet):
+        raise ScopeStop('queue_adapter_inputs_changed')
+    encoded = read('base.json')
+    baseline = {p: base64.b64decode(data, validate=True) for p, data in encoded['files'].items()}
+    if tree_id(baseline, encoded['modes']) != packet['initial_tree']:
+        raise ScopeStop('queue_adapter_inputs_changed')
+    candidate = dict(baseline=baseline, modes=encoded['modes'], goal=inputs['goal'],
+        issue_body=private_bytes(ROOT / 'issue.md').decode(), bundle=BUNDLE,
+        parent_date=inputs['parent_date'], corrections=inputs.get('corrections', []))
+    token = private_bytes(TOKEN_PATH).decode().strip()
+    prefix = 'repos/' + packet['repository']
+    task = packet['tasks'][0]
+    marker = f'<!-- setupai:claim v1 {packet["repository"]}#20 {task["run"]} {packet["owner"]} -->'
+    owner_verified = False
+
+    def request(method, path, payload=None):
+        nonlocal owner_verified
+        guard()
+        if not owner_verified:
+            https.verify_token_owner(token, packet['owner'], transport=lambda method, path:
+                                     https._request(token, method, path))
+            guard()
+            owner_verified = True
+        if method == 'GET':
+            allowed = path == 'user' or path == prefix or path.startswith(prefix + '/')
+        elif method == 'POST' and path == 'graphql':
+            variables = payload['variables']
+            allowed = (variables.get('owner') == 'prmAim' and variables.get('repo') == 'orbita'
+                       and variables.get('number') in (20, 21))
+        else:
+            allowed = method == 'POST' and path == prefix + '/issues/20/comments' and payload == dict(body=marker)
+        if not allowed or '..' in path or '\\' in path:
+            raise ScopeStop('queue_github_route_denied')
+        result = https._request(token, method, path, payload)
+        guard()
+        return result
+
+    source = OperatorGitHub(request, packet['owner'])
+    def post(repo, number, body):
+        if repo != packet['repository'] or number != 20 or body != marker:
+            raise ScopeStop('queue_github_route_denied')
+        return request('POST', prefix + '/issues/20/comments', dict(body=body))
+
+    return SimpleNamespace(permission=permission, identity=identity, github=source.read,
+                           post=post, candidate=candidate)

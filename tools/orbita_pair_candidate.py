@@ -4,6 +4,7 @@ from pathlib import Path
 
 from tools.cycle_recovery import fingerprint
 from tools.engineering_resume import EngineeringCheckpoint
+from tools.deerflow_engineering import criteria_plan
 from tools.orbita_operator_queue import ScopeStop
 
 
@@ -25,10 +26,9 @@ def prepare_candidate(recovery, run, role, goal, tools, snapshot, bound, correct
     context = goal | baseline | dict(phase='plan')
     plan = checkpoint.perform('plan', context,
         lambda: role.execute('plan', 'tdd', context, tools))
-    parsed = json.loads(plan['result']).get('plan')
-    if (not isinstance(parsed, dict) or set(parsed) != set(goal['criteria'])
-            or any(not isinstance(v, list) or not v or any(not isinstance(x, str) or not x.strip() for x in v)
-                   for v in parsed.values())):
+    try:
+        criteria_plan(json.loads(plan['result']), goal['criteria'])
+    except (ValueError, TypeError, KeyError):
         checkpoint.block('criteria_plan_incomplete')
     context = goal | baseline | dict(phase='implement', artifacts=[plan], checks=[])
     checkpoint.perform('implement', context,

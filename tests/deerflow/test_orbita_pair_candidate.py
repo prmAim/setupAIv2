@@ -53,6 +53,7 @@ def pair_fixture(tmp_path, monkeypatch):
     ports.fail_model = False
     ports.mixed_write = False
     ports.on_response = lambda: None
+    ports.plan_text = None
     ports.clients = []
     observed.clear()
     path = packet['tasks'][0]['profile']['writable_files'][0]
@@ -84,7 +85,8 @@ def pair_fixture(tmp_path, monkeypatch):
         else:
             answer = dict(status='prepared')
         if answer is not None:
-            output = [dict(type='message', content=[dict(type='output_text', text=json.dumps(answer))])]
+            text = ports.plan_text if '"phase":"plan"' in str(payload) and ports.plan_text is not None else json.dumps(answer)
+            output = [dict(type='message', content=[dict(type='output_text', text=text)])]
         ports.on_response()
         return httpx.Response(200, headers={'content-type': 'text/event-stream'},
                               text='data: ' + json.dumps(event(output)) + '\n\n')
