@@ -26,7 +26,7 @@ BUNDLE = Path('/bundle')
 
 
 def private_bytes(path):
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), 'rb') as stream:
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
         info = os.fstat(stream.fileno())
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
                 or info.st_mode & 0o077 or info.st_size > 128 * 1024 * 1024):
@@ -67,6 +67,10 @@ def default_pair_ports(packet):
     if inputs['packet'] != fingerprint(packet):
         raise ScopeStop('queue_adapter_inputs_changed')
     encoded = read('base.json')
+    if (not isinstance(encoded, dict) or set(encoded) != {'files', 'modes'}
+            or not isinstance(encoded['files'], dict) or not isinstance(encoded['modes'], dict)
+            or any(not isinstance(p, str) or not isinstance(data, str) for p, data in encoded['files'].items())):
+        raise ScopeStop('queue_adapter_inputs_changed')
     baseline = {p: base64.b64decode(data, validate=True) for p, data in encoded['files'].items()}
     if tree_id(baseline, encoded['modes']) != packet['initial_tree']:
         raise ScopeStop('queue_adapter_inputs_changed')

@@ -72,6 +72,9 @@ def launch_pair(packet, state, *, ports=None):
         validate(packet)
         if packet['schema'] != 2:
             raise ScopeStop('queue_live_disabled')
+        if ports is None:
+            from tools.orbita_pair_runtime import default_pair_ports
+            ports = default_pair_ports(packet)
         permission = None if ports is None else json.loads(canonical(ports.permission()))
         check_permission(packet, permission)
         identity = {k: packet[k] for k in ('operator_commit', 'runtime_image', 'skills_bundle',

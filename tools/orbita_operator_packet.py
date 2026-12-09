@@ -182,9 +182,6 @@ def main(argv=None, *, pair_ports=None):
                 from tools.orbita_pair_admission import launch_pair
                 if args.state is None:
                     raise ScopeStop('queue_admission_state_required')
-                if pair_ports is None:
-                    from tools.orbita_pair_runtime import default_pair_ports
-                    pair_ports = default_pair_ports(packet)
                 result = launch_pair(packet, args.state, ports=pair_ports)
                 print(canonical(result))
                 return 0 if result['status'] in ('ready', 'candidate_prepared') else 1

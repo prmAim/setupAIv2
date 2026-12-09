@@ -4,13 +4,16 @@ import contextlib
 import io
 import json
 import pytest
+import os
+import subprocess
+import sys
 
 from test_orbita_pair_candidate import pair_fixture
 from tools import orbita_operator
 from tools.cycle_recovery import fingerprint
 
 
-@pytest.mark.parametrize('damage', [None, 'revoked', 'permissions', 'identity', 'tree'])
+@pytest.mark.parametrize('damage', [None, 'revoked', 'permissions', 'identity', 'tree', 'files-list'])
 def test_default_cli_builds_real_github_and_model_adapters(tmp_path, monkeypatch, damage):
     from tools import orbita_pair_runtime as runtime
     packet, services, remote, observed, runners, _ = pair_fixture(tmp_path, monkeypatch)
@@ -38,6 +41,8 @@ def test_default_cli_builds_real_github_and_model_adapters(tmp_path, monkeypatch
         (root / 'runtime.json').write_text(json.dumps(files['runtime.json'] | dict(operator_commit='f' * 40)))
     elif damage == 'tree':
         (root / 'base.json').write_text(json.dumps(dict(files={}, modes={})))
+    elif damage == 'files-list':
+        (root / 'base.json').write_text(json.dumps(dict(files=[], modes={})))
     monkeypatch.setattr(runtime, 'ROOT', root)
     monkeypatch.setattr(runtime, 'TOKEN_PATH', token)
     monkeypatch.setenv('SETUPAIV2_QUEUE_OPERATOR_COMMIT', packet['operator_commit'])
@@ -80,3 +85,49 @@ def test_default_cli_builds_real_github_and_model_adapters(tmp_path, monkeypatch
         with pytest.raises(ScopeStop, match='queue_github_route_denied'):
             adapter.post(repo, number, 'untrusted body')
     assert calls == before
+    approval = (root / 'approval.json').read_bytes()
+    (root / 'approval.json').write_text(json.dumps(files['approval.json'] | dict(revoked=True)))
+    def invoke():
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            orbita_operator.main(['queue-packet', 'launch', '--packet', str(packet_file),
+                                  '--state', str(state / 'controller.sqlite')])
+        return json.loads(output.getvalue())
+    stopped = invoke()
+    assert stopped['status'] == 'stopped'
+    (root / 'approval.json').write_bytes(approval)
+    assert invoke() == stopped
+    assert calls == before and len(services.http_calls) == 4
+    script = '''import json, sys
+from pathlib import Path
+from tools import orbita_operator, orbita_operator_packet as packets, orbita_pair_runtime as runtime
+from tools import cycle_closeout_https as https
+packet_file, state, root = map(Path, sys.argv[1:])
+packet = json.loads(packet_file.read_text())['packet']
+packets.OWNER = packet['owner']
+packets.TREE = packet['initial_tree']
+packets.ISSUES = {t['issue']: (t['node_id'], t['body_sha256']) for t in packet['tasks']}
+runtime.ROOT = root
+runtime.TOKEN_PATH = root / 'github-token'
+def forbidden(*args, **kwargs): raise AssertionError('stopped run touched transport')
+https._request = forbidden
+orbita_operator.main(['queue-packet', 'launch', '--packet', str(packet_file), '--state', str(state)])
+'''
+    resumed = subprocess.run([sys.executable, '-B', '-c', script, str(packet_file),
+                              str(state / 'controller.sqlite'), str(root)],
+                             capture_output=True, text=True, timeout=10)
+    assert resumed.returncode == 0, resumed.stderr
+    assert json.loads(resumed.stdout) == stopped
+
+
+def test_special_operator_file_is_refused_without_waiting_for_writer(tmp_path):
+    fifo = tmp_path / 'approval.json'
+    os.mkfifo(fifo, 0o600)
+    script = ('from tools.orbita_pair_runtime import private_bytes; '
+              'from tools.orbita_operator_queue import ScopeStop; import sys\n'
+              'try: private_bytes(sys.argv[1])\n'
+              'except ScopeStop as error: print(str(error))\n')
+    result = subprocess.run([sys.executable, '-B', '-c', script, str(fifo)],
+                            capture_output=True, text=True, timeout=3)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == 'queue_private_input_invalid'
