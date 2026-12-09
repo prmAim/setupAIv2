@@ -145,6 +145,17 @@ class NativeEngineeringRole:
                     context_digest=fingerprint(context), result=result.result)
 
 
+def criteria_plan(response, criteria):
+    """Validate external planning output shared by candidate and checked passes."""
+    plan = response.get('plan') if isinstance(response, dict) else None
+    if (not isinstance(plan, dict) or not plan or set(plan) != set(criteria)
+            or any(not isinstance(value, list) or not value
+                   or any(not isinstance(name, str) or not name.strip() for name in value)
+                   for value in plan.values())):
+        raise ValueError('criteria_plan_incomplete')
+    return plan
+
+
 def engineering_pass(role, goal, tools, snapshot, check, *, max_repairs=3, blocked_unchanged=None, owner_patch=None):
     """Prepare evidence for the existing publisher, never publish here.
 
@@ -163,17 +174,13 @@ def engineering_pass(role, goal, tools, snapshot, check, *, max_repairs=3, block
         return json.loads(artifact['result'])
 
     if owner_patch is None:
-        plan = execute('plan', 'tdd', snapshot())['plan']
+        response = execute('plan', 'tdd', snapshot())
     else:
         if max_repairs != 0 or snapshot()['tree'] != owner_patch['tree']:
             raise ValueError('owner_candidate_changed')
         artifacts.extend([owner_patch['plan'], dict(role='owner', tree=owner_patch['tree'])])
-        plan = json.loads(owner_patch['plan']['result'])['plan']
-    if (not isinstance(plan, dict) or not plan or set(plan) != set(goal['criteria'])
-            or any(not isinstance(value, list) or not value
-                   or any(not isinstance(name, str) or not name.strip() for name in value)
-                   for value in plan.values())):
-        raise ValueError('criteria_plan_incomplete')
+        response = json.loads(owner_patch['plan']['result'])
+    plan = criteria_plan(response, goal['criteria'])
     required = sorted({name for values in plan.values() for name in values})
     checks.append(check() if owner_patch is None else owner_patch['red'])
     if checks[-1]['status'] != 'failure':

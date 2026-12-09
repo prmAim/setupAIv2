@@ -303,6 +303,13 @@ class ProfileCycle:
                             window.remaining()
                         return result
 
+                if getattr(project, 'before_it', False):
+                    from tools.orbita_pair_candidate import prepare_candidate
+                    candidate = prepare_candidate(self.recovery, run, Role(), goal, tools, snapshot,
+                                                  state['claim_profile'], project.corrections)
+                    authorize('engineering')
+                    return save(next_action='candidate_prepared', stop_reason=None, candidate=candidate)
+
                 engineering = resume_engineering(self.recovery, engineering_run, Role(), goal,
                     tools, snapshot, check, profile_revision=self.revision,
                     requirements=getattr(project, 'requirements', None), owner_patch=owner_patch,
@@ -451,10 +458,12 @@ class ProfileCycle:
         except OSError:
             return save(next_action='stop', stop_reason='profile_io_failed', failure_stage=stage)
         except (ValueError, KeyError, TypeError):
-            checkpoint = self.recovery.progress('engineering:' + engineering_run) if stage == 'engineering' else None
+            checkpoint_run = run + ':before-it' if getattr(project, 'before_it', False) else engineering_run
+            checkpoint = self.recovery.progress('engineering:' + checkpoint_run) if stage == 'engineering' else None
             reason = (checkpoint or {}).get('stop_reason')
             if reason not in {'phase_unconfirmed', 'candidate_changed', 'binding_changed',
-                              'phase_binding_changed', 'skill_admission_revoked'}:
+                              'phase_binding_changed', 'skill_admission_revoked', 'repair_budget_exhausted',
+                              'correction_binding_changed', 'criteria_plan_incomplete'}:
                 reason = 'profile_validation_failed'
             return save(next_action='stop', stop_reason=reason, failure_stage=stage,
                         **(dict(engineering_checkpoint=checkpoint) if checkpoint else {}))
