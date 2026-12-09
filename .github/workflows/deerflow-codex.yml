@@ -27,6 +27,7 @@ on:
       - 'tools/orbita_project.py'
       - 'tools/operator_project.py'
       - 'tools/orbita_operator*.py'
+      - 'tools/orbita_pair*.py'
       - 'tools/orbita_review_*.py'
       - 'tools/orbita_profile_check.py'
       - 'tools/verify_orbita_profile_check.py'
