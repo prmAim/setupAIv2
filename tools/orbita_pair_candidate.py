@@ -91,4 +91,8 @@ def run_candidate(packet, recovery, ports, guard):
             and getattr(ports, 'completion', None) is not None):
         from tools.orbita_pair_closeout import complete_unchanged
         result = complete_unchanged(packet, recovery, ports, guard, result)
+    elif (result['status'] == 'evidence_ready' and candidate['changed_paths']
+            and getattr(ports, 'publication', None) is not None):
+        from tools.orbita_pair_publication import complete_changed
+        result = complete_changed(packet, recovery, ports, guard, result)
     return result

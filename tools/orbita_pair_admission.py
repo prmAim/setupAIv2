@@ -141,7 +141,9 @@ def launch_pair(packet, state, *, ports=None):
                 main = ports.github(['--method', 'GET', 'repos/' + packet['repository'] + '/commits/main'])
                 if (main['sha'] != packet['initial_revision']
                         or main['commit']['tree']['sha'] != packet['initial_tree']):
-                    raise ScopeStop('queue_source_base_changed')
+                    from tools.orbita_pair_pr import own_merged_main
+                    if not own_merged_main(packet, recovery, ports, main):
+                        raise ScopeStop('queue_source_base_changed')
                 claim = (recovery.progress('profile:' + packet['tasks'][0]['run']) or {}).get('claim')
                 if claim is not None:
                     from tools.claim_issue import verify_owned_claim
@@ -152,8 +154,12 @@ def launch_pair(packet, state, *, ports=None):
             from tools.orbita_pair_candidate import run_candidate
             pending = recovery.progress('queue-completion-result:' + packet['tasks'][0]['run'])
             if pending is not None:
-                from tools.orbita_pair_closeout import complete_unchanged
-                result = complete_unchanged(packet, recovery, ports, guard, pending)
+                if pending['candidate']['changed_paths']:
+                    from tools.orbita_pair_publication import complete_changed
+                    result = complete_changed(packet, recovery, ports, guard, pending)
+                else:
+                    from tools.orbita_pair_closeout import complete_unchanged
+                    result = complete_unchanged(packet, recovery, ports, guard, pending)
             else:
                 result = run_candidate(packet, recovery, ports, guard)
     except (ScopeStop, pilot.PilotStop) as error:

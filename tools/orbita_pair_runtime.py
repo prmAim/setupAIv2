@@ -82,8 +82,10 @@ def default_pair_ports(packet):
     task = packet['tasks'][0]
     marker = f'<!-- setupai:claim v1 {packet["repository"]}#20 {task["run"]} {packet["owner"]} -->'
     owner_verified = False
+    from tools.orbita_pair_routes import PublicationRoutes
+    publication_routes = PublicationRoutes(packet)
 
-    def request(method, path, payload=None, *, completion=False):
+    def request(method, path, payload=None, *, completion=False, publication=False):
         nonlocal owner_verified
         guard()
         if not owner_verified:
@@ -91,7 +93,9 @@ def default_pair_ports(packet):
                                      https._request(token, method, path))
             guard()
             owner_verified = True
-        if method == 'GET':
+        if publication:
+            allowed = publication_routes.allows(method, path, payload)
+        elif method == 'GET':
             allowed = path == 'user' or path == prefix or path.startswith(prefix + '/')
         elif method == 'POST' and path == 'graphql':
             variables = payload['variables']
@@ -103,15 +107,23 @@ def default_pair_ports(packet):
                 allowed = (
                     method == 'POST' and path == prefix + '/issues/20/comments'
                     and isinstance(payload, dict) and set(payload) == {'body'}
-                    and isinstance(payload['body'], str) and payload['body'].startswith(
+                    and isinstance(payload['body'], str) and (payload['body'].startswith(
                         'Result without changes; verified main ' + packet['initial_revision'] + '\n<!-- setupai:report ')
+                        or changed_report(payload['body']))
                     or method == 'PATCH' and path == prefix + '/issues/20'
                     and payload == dict(state='closed', state_reason='completed'))
         if not allowed or '..' in path or '\\' in path:
             raise ScopeStop('queue_github_route_denied')
         result = https._request(token, method, path, payload)
+        if publication:
+            publication_routes.observe(method, path, payload, result)
         guard()
         return result
+
+    def changed_report(body):
+        import re
+        return re.match(r'\[PR #[1-9][0-9]*\]\(https://github\.com/prmAim/orbita/pull/[1-9][0-9]*\); '
+                        r'merge [a-f0-9]{40}\n<!-- setupai:report [a-f0-9]{64} -->\n', body) is not None
 
     source = OperatorGitHub(request, packet['owner'])
     def post(repo, number, body):
@@ -131,5 +143,7 @@ def default_pair_ports(packet):
     return SimpleNamespace(permission=permission, identity=identity, github=source.read,
                            post=post, candidate=candidate, it=it,
                            evidence=SimpleNamespace(read=lambda: optional('evidence.json')),
+                           publication=SimpleNamespace(request=lambda method, path, payload=None:
+                               request(method, path, payload, publication=True)),
                            completion=SimpleNamespace(request=lambda method, path, payload=None:
                                request(method, path, payload, completion=True)))

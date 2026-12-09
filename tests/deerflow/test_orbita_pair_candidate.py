@@ -71,7 +71,12 @@ def pair_fixture(tmp_path, monkeypatch):
         if ports.fail_model:
             raise httpx.ReadError('SECRET fixture lost response')
         outputs = [r for r in payload['input'] if r.get('type') == 'function_call_output']
-        if '"phase":"review-result"' in str(payload):
+        if '"phase":"review-published"' in str(payload):
+            text = next(r['content'] for r in payload['input']
+                        if r.get('role') == 'user' and '/code-review {' in r['content'])
+            context, _ = json.JSONDecoder().raw_decode(text.split('/code-review ', 1)[1])
+            answer = ports.published_review(context)
+        elif '"phase":"review-result"' in str(payload):
             text = next(r['content'] for r in payload['input']
                         if r.get('role') == 'user' and '/code-review {' in r['content'])
             context, _ = json.JSONDecoder().raw_decode(text.split('/code-review ', 1)[1])
