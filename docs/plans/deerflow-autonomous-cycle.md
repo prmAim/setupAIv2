@@ -34,18 +34,23 @@
 сверку 7/7 и readback CLOSED/COMPLETED.
 [Контракт подробных отчётов #133](orbita-evidence-reports.md) и
 [отчёт реализации с независимыми ревью](../validation/issue133-evidence-20261209.md).
-09.12.2026 владелец разрешил реализацию #134 через TDD, независимые
-code-review/pre-merge-review, PR и CI. Merge требует отдельного разрешения.
-**Текущий шаг: завершить проверку и PR #134; после успешного PR CI ожидать
-решения владельца о merge. К #135 и живому запуску не переходить.**
+09.12.2026 владелец разрешил merge #134 и завершение после обоих push-CI.
+[#134](https://github.com/prmAim/setupAIv2/issues/134) поставлена через
+[PR #147](https://github.com/prmAim/setupAIv2/pull/147): merge
+`5e5ded8407b2d9a25e5853eead22e1b286faa65d`, оба push-CI точного SHA — SUCCESS.
+[Checkpoint поставки](../validation/issue134-closeout-20261209.md) сохраняет
+сверку 6/6 и readback CLOSED/COMPLETED.
+[TDD и независимые ревью #134](../validation/issue134-no-changes-20261209.md).
+**Следующий шаг: ожидать отдельной команды владельца; к #135 не переходить,
+живой запуск не выполнять.**
 Условия первой приёмки, согласованные 08.12.2026, сохранены в
 [плане пары](orbita-queue-50.md) и [спецификации #129](https://github.com/prmAim/setupAIv2/issues/129):
 90/30/180 минут, отдельный IT-допуск каждого кандидата, IT-grant не длиннее 60 минут.
 Новые бюджеты schema 2 проверены офлайн в #130, ожидание и точный IT-допуск —
 в #132. Старый выключенный пакет schema 1 сохраняет 60/30/120 минут.
-#134–138 остаются открытыми стадиями
+#135–138 остаются открытыми стадиями
 [спецификации #129](https://github.com/prmAim/setupAIv2/issues/129).
-Поставка #133 не является живым допуском, завершением #50 или разрешением ночи.
+Поставка #134 не является живым допуском, завершением #50 или разрешением ночи.
 
 Ограниченная живая приёмка [#49](https://github.com/prmAim/setupAIv2/issues/49) закрыта как выполненная.
 Контроллер подтвердил слияние [Orbita PR #65](https://github.com/prmAim/orbita/pull/65),
@@ -209,7 +214,7 @@ GitHub хранит фактические статусы и критерии; �
   {"number": 131, "kind": "issue", "role": "completed", "successors": []},
   {"number": 132, "kind": "issue", "role": "completed", "successors": []},
     {"number": 133, "kind": "issue", "role": "completed", "successors": []},
-  {"number": 134, "kind": "issue", "role": "active", "successors": []},
+  {"number": 134, "kind": "issue", "role": "completed", "successors": []},
   {"number": 135, "kind": "issue", "role": "active", "successors": []},
   {"number": 136, "kind": "issue", "role": "active", "successors": []},
   {"number": 137, "kind": "issue", "role": "active", "successors": []},
