@@ -57,6 +57,13 @@ Host suite: 292 tests, OK, skipped=22 (Linux-only). Prerequisites и environment
 readback — PASS. Полный Linux provider suite и CI точного PR head записываются
 в квитанцию PR; локальные пробы не заменяют remote CI и живую приёмку.
 
+Новый набор публикации на коде 8559c60: 27 passed. Полный локальный набор
+выявил устаревшее ожидание существующего runtime-теста: он требовал остановку
+при полных доказательствах, которую заменяет #135. Его admission/broker-сценарий
+сохраняет проверки partial evidence, отзыва допуска и restart; полный переход
+по-прежнему проверяет новый default CLI test. После обновления runtime suite:
+7 passed. Общий GitHub closeout adapter: 6 tests, OK.
+
 ## Standards
 
 Независимое read-only ревью 8e1c7ed: 0 findings. Общие publisher/gate/closeout
