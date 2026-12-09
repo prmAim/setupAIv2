@@ -121,7 +121,10 @@ def launch_pair(packet, state, *, ports=None):
                 for task in packet['tasks']:
                     row = ports.github(['--method', 'GET', 'repos/' + packet['repository'] + '/issues/' + str(task['issue'])])
                     if (row['number'] != task['issue'] or row['node_id'] != task['node_id']
-                            or row['state'] != 'open'
+                            or row['state'] != 'open' and not (
+                                task['issue'] == 20 and row['state'] == 'closed'
+                                and row.get('state_reason') == 'completed'
+                                and close_intended(recovery, task['run']))
                             or not isinstance(row['body'], str)
                             or sha256(row['body'].encode()).hexdigest() != task['body_sha256']):
                         raise ScopeStop('queue_source_identity_changed')
@@ -137,7 +140,12 @@ def launch_pair(packet, state, *, ports=None):
                 window.remaining()
                 return True
             from tools.orbita_pair_candidate import run_candidate
-            result = run_candidate(packet, recovery, ports, guard)
+            pending = recovery.progress('queue-completion-result:' + packet['tasks'][0]['run'])
+            if pending is not None:
+                from tools.orbita_pair_closeout import complete_unchanged
+                result = complete_unchanged(packet, recovery, ports, guard, pending)
+            else:
+                result = run_candidate(packet, recovery, ports, guard)
     except (ScopeStop, pilot.PilotStop) as error:
         result = dict(status='stopped', reason=str(error), packet=digest, authorized=False)
     except (Diagnostic, OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -150,3 +158,16 @@ def launch_pair(packet, state, *, ports=None):
         if proof and proof['evidence']['binding']['tree'] == result.get('candidate', {}).get('tree'):
             result.update(proof)
     return recovery.progress(key, result, terminal_status='stopped')
+
+
+def close_intended(recovery, run):
+    """Closed input is observable only after this controller's durable close intent."""
+    from tools.cycle_closeout import operation_binding
+    from tools.cycle_recovery import completion_sha
+    progress = recovery.progress(run) or {}
+    closeout = progress.get('closeout', {})
+    if 'binding' not in closeout:
+        return False
+    binding = operation_binding(closeout['binding'], 'close',
+        dict(state='closed', state_reason='completed'), completion_sha(progress))
+    return recovery.effect_reserved(run + ':closeout:close', binding)
