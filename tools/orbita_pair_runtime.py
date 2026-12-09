@@ -83,7 +83,7 @@ def default_pair_ports(packet):
     marker = f'<!-- setupai:claim v1 {packet["repository"]}#20 {task["run"]} {packet["owner"]} -->'
     owner_verified = False
 
-    def request(method, path, payload=None):
+    def request(method, path, payload=None, *, completion=False):
         nonlocal owner_verified
         guard()
         if not owner_verified:
@@ -99,6 +99,14 @@ def default_pair_ports(packet):
                        and variables.get('number') in (20, 21))
         else:
             allowed = method == 'POST' and path == prefix + '/issues/20/comments' and payload == dict(body=marker)
+            if completion:
+                allowed = (
+                    method == 'POST' and path == prefix + '/issues/20/comments'
+                    and isinstance(payload, dict) and set(payload) == {'body'}
+                    and isinstance(payload['body'], str) and payload['body'].startswith(
+                        'Result without changes; verified main ' + packet['initial_revision'] + '\n<!-- setupai:report ')
+                    or method == 'PATCH' and path == prefix + '/issues/20'
+                    and payload == dict(state='closed', state_reason='completed'))
         if not allowed or '..' in path or '\\' in path:
             raise ScopeStop('queue_github_route_denied')
         result = https._request(token, method, path, payload)
@@ -122,4 +130,6 @@ def default_pair_ports(packet):
                          review=lambda: optional('it-review.json'), runner=run_reviewed)
     return SimpleNamespace(permission=permission, identity=identity, github=source.read,
                            post=post, candidate=candidate, it=it,
-                           evidence=SimpleNamespace(read=lambda: optional('evidence.json')))
+                           evidence=SimpleNamespace(read=lambda: optional('evidence.json')),
+                           completion=SimpleNamespace(request=lambda method, path, payload=None:
+                               request(method, path, payload, completion=True)))

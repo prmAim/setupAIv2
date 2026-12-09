@@ -42,6 +42,9 @@ def assess_result(cycle, ports, guard, result):
     binding = dict(repository=project.packet['repository'], issue=20,
         run=project.queue_window.run, head=result['candidate']['head'],
         tree=result['candidate']['tree'], criteria=fingerprint(rows))
+    if (binding['head'] == project.packet['initial_revision']
+            and binding['tree'] == project.packet['initial_tree']):
+        binding['main_sha'] = binding['head']
     document = json.loads(canonical(ports.read()))
     observations, history = read_measurements(document, result, binding, rows)
     receipt = dict(binding=binding, matrix=rows, observations=observations, history=history,

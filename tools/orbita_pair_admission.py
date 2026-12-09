@@ -1,4 +1,4 @@
-"""Trusted pair entry; candidate capability ends before IT and publication."""
+"""Trusted pair entry with separately guarded candidate, IT and completion stages."""
 from hashlib import sha256
 import json
 import math
@@ -72,6 +72,16 @@ def launch_pair(packet, state, *, ports=None):
         validate(packet)
         if packet['schema'] != 2:
             raise ScopeStop('queue_live_disabled')
+        if saved is not None and saved['status'] == 'completed':
+            from tools.cycle_recovery import completion_ready
+            completed = recovery.progress(packet['tasks'][0]['run'])
+            stopped = recovery.progress('queue-window:' + packet['tasks'][0]['run'] + ':stop')
+            if stopped is not None:
+                raise ScopeStop(stopped['reason'])
+            if completed != saved.get('completion') or not completion_ready(completed):
+                raise ScopeStop('queue_completion_unconfirmed')
+            # Historical readback grants no new effects or next-task admission.
+            return saved
         if ports is None:
             from tools.orbita_pair_runtime import default_pair_ports
             ports = default_pair_ports(packet)
@@ -121,7 +131,10 @@ def launch_pair(packet, state, *, ports=None):
                 for task in packet['tasks']:
                     row = ports.github(['--method', 'GET', 'repos/' + packet['repository'] + '/issues/' + str(task['issue'])])
                     if (row['number'] != task['issue'] or row['node_id'] != task['node_id']
-                            or row['state'] != 'open'
+                            or row['state'] != 'open' and not (
+                                task['issue'] == 20 and row['state'] == 'closed'
+                                and row.get('state_reason') == 'completed'
+                                and close_intended(recovery, task['run']))
                             or not isinstance(row['body'], str)
                             or sha256(row['body'].encode()).hexdigest() != task['body_sha256']):
                         raise ScopeStop('queue_source_identity_changed')
@@ -137,12 +150,20 @@ def launch_pair(packet, state, *, ports=None):
                 window.remaining()
                 return True
             from tools.orbita_pair_candidate import run_candidate
-            result = run_candidate(packet, recovery, ports, guard)
+            pending = recovery.progress('queue-completion-result:' + packet['tasks'][0]['run'])
+            if pending is not None:
+                from tools.orbita_pair_closeout import complete_unchanged
+                result = complete_unchanged(packet, recovery, ports, guard, pending)
+            else:
+                result = run_candidate(packet, recovery, ports, guard)
     except (ScopeStop, pilot.PilotStop) as error:
         result = dict(status='stopped', reason=str(error), packet=digest, authorized=False)
     except (Diagnostic, OSError, ValueError, KeyError, TypeError, AttributeError):
         result = dict(status='stopped', reason='queue_admission_unconfirmed', packet=digest, authorized=False)
     if result['status'] == 'stopped':
+        completed = recovery.progress(packet['tasks'][0]['run'])
+        if completed is not None:
+            result['completion'] = completed
         from tools.orbita_pair_it import read_it_evidence
         from tools.orbita_pair_evidence import read_result_evidence
         result.update(read_it_evidence(recovery, packet['tasks'][0]['run']))
@@ -150,3 +171,16 @@ def launch_pair(packet, state, *, ports=None):
         if proof and proof['evidence']['binding']['tree'] == result.get('candidate', {}).get('tree'):
             result.update(proof)
     return recovery.progress(key, result, terminal_status='stopped')
+
+
+def close_intended(recovery, run):
+    """Closed input is observable only after this controller's durable close intent."""
+    from tools.cycle_closeout import operation_binding
+    from tools.cycle_recovery import completion_sha
+    progress = recovery.progress(run) or {}
+    closeout = progress.get('closeout', {})
+    if 'binding' not in closeout:
+        return False
+    binding = operation_binding(closeout['binding'], 'close',
+        dict(state='closed', state_reason='completed'), completion_sha(progress))
+    return recovery.effect_reserved(run + ':closeout:close', binding)

@@ -4,7 +4,7 @@ import re
 
 from tools.claim_issue import UnstableDiscussion, check_discussion, stable_comments
 from tools.cycle_closeout import CloseoutConflict, operation_binding
-from tools.cycle_recovery import canonical, fingerprint
+from tools.cycle_recovery import canonical, fingerprint, completion_sha
 from tools.select_issue import REPOSITORY
 
 
@@ -87,7 +87,22 @@ class GitHubIssueCloseout:
         return 'github-issue-closeout:' + fingerprint([self.path, self.node, self.claim_id, self.owner, operation])
 
     def find(self, operation):
-        return self.recovery.progress(self._receipt_key(operation))
+        saved = self.recovery.progress(self._receipt_key(operation))
+        run, separator, kind = operation.rpartition(':closeout:')
+        progress = self.recovery.progress(run) if separator and kind == 'close' else None
+        if saved is not None or not progress or progress.get('outcome') != 'no_changes':
+            return saved
+        payload = dict(state='closed', state_reason='completed')
+        binding = operation_binding(progress['closeout']['binding'], kind, payload, completion_sha(progress))
+        if not self.recovery.effect_reserved(operation, binding):
+            return None
+        current = self.read(self.goal)
+        if (current['state'], current['state_reason']) != ('closed', 'completed'):
+            return None
+        if current['main_sha'] != completion_sha(progress):
+            raise CloseoutConflict('main_changed')
+        # IssueCloseout checks the exact report before accepting this receipt.
+        return self.recovery.progress(self._receipt_key(operation), dict(binding=binding, url=current['url']))
 
     def apply(self, kind, operation, binding, expected, payload):
         run, separator, action = operation.rpartition(':closeout:')
@@ -96,7 +111,7 @@ class GitHubIssueCloseout:
             raise CloseoutConflict('missing_closeout_intent')
         progress = self.recovery.progress(run)
         if (not progress or progress['binding']['expected']['goal'] != fingerprint(self.goal)
-                or operation_binding(progress['closeout']['binding'], kind, payload, progress['merge_commit']) != binding):
+                or operation_binding(progress['closeout']['binding'], kind, payload, completion_sha(progress)) != binding):
             raise CloseoutConflict('closeout_binding_changed')
         current = self.read(self.goal)
         if (set(expected) != {'repository', 'issue_number', 'version', 'main_sha', 'revision', 'state'}

@@ -1,4 +1,4 @@
-"""Trusted pair composition ending at a durable candidate, strictly before IT."""
+"""Trusted first-task composition; each stage retains its own admission boundary."""
 import json
 from pathlib import Path
 
@@ -87,4 +87,8 @@ def run_candidate(packet, recovery, ports, guard):
     if result['status'] == 'it_passed' and getattr(ports, 'evidence', None) is not None:
         from tools.orbita_pair_evidence import assess_result
         result = assess_result(cycle, ports.evidence, guard, result)
+    if (result['status'] == 'evidence_ready' and not candidate['changed_paths']
+            and getattr(ports, 'completion', None) is not None):
+        from tools.orbita_pair_closeout import complete_unchanged
+        result = complete_unchanged(packet, recovery, ports, guard, result)
     return result
