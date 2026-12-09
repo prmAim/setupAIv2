@@ -63,8 +63,9 @@ def _measured(name, d):
     if name == 'direction_instrument_lots_limit':
         request, intent = d['request'], d['intent']
         return (set(request) == set(intent) == {'direction', 'instrument', 'lots', 'limit'}
-                and request == intent and request['direction'] in ('BUY', 'SELL')
-                and label(request['instrument']) and count(request['lots']) > 0 and number(request['limit']) > 0)
+                and all(row['direction'] in ('BUY', 'SELL') and label(row['instrument'])
+                        and count(row['lots']) > 0 and number(row['limit']) > 0 for row in (request, intent))
+                and request == intent)
     if name == 'price_step_boundary':
         step = number(d['step'])
         return step > 0 and all(number(d[side + '_input']) > 0

@@ -36,6 +36,9 @@ RED → GREEN подтверждены для отсутствующих изм�
 при плохом reviewer и запрета коррекции после процессного сбоя reviewer.
 
 - Целевой `tests/deerflow/test_orbita_pair_evidence.py`: 55 passed.
+- После Standards-review добавлены четыре регрессии malformed intent; RED
+  подтвердил принятие boolean/float через числовое равенство. Исправление
+  проверяет request и intent независимо перед сравнением.
 - Default factory и начальные evidence-регрессии: 33 passed (до добавления остальных сценариев).
 - Host suite: 292 tests, OK, skipped=22 (Linux-only).
 - Host prerequisites, environment, compileall, repository docs, структура плана
@@ -47,3 +50,16 @@ RED → GREEN подтверждены для отсутствующих изм�
 с read-only исходниками и копиями в tmpfs. Документация Python 3.13 получена
 через Context7: [JSON](https://docs.python.org/3.13/library/json.html),
 [Decimal](https://docs.python.org/3.13/library/decimal.html).
+
+## Standards
+
+Независимое ревью `d74e06e`: одно P2 — типы intent не проверялись независимо
+от request. Исправлено отдельным срезом TDD; повторный read-only просмотр
+исправления выполняется перед PR. Других замечаний не найдено.
+
+## Spec
+
+Независимое ревью `d74e06e`: замечаний нет по семи критериям #133. Импорт
+подробных операторских отчётов — новый явно документированный контракт;
+наличие живых отчётов Orbita и приёмка #50 этим ревью не подтверждены.
+Сами reviewers тесты не запускали.

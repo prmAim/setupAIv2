@@ -219,6 +219,18 @@ def test_contradictory_measurements_never_become_pass(tmp_path, monkeypatch, nam
     assert ports.review_contexts == []
 
 
+@pytest.mark.parametrize('field, actual, malformed', [('lots', 1, True), ('lots', 2, 2.0),
+                                                    ('limit', 1, True), ('limit', 10, 10.0)])
+def test_intent_types_are_validated_independently_of_equal_request(tmp_path, monkeypatch, field, actual, malformed):
+    packet, ports, _, _, state, document = checked_fixture(tmp_path, monkeypatch)
+    data = next(r for r in document['reports'] if r['observation'] == 'direction_instrument_lots_limit')['data']
+    data['request'][field], data['intent'][field] = actual, malformed
+    ports.result_review = approved_review
+    result = launch_pair(packet, state, ports=ports)
+    assert result['status'] == 'partial', result
+    assert result['evidence']['observations']['direction_instrument_lots_limit']['status'] == 'failed'
+
+
 def review_process(root, action):
     import os
     import tempfile
