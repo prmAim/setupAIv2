@@ -82,6 +82,8 @@ def test_corrected_tree_requires_its_own_grant_and_stage_receipts(tmp_path, monk
     assert len(runners) == 2
     if stale_grant:
         assert corrected['status'] == 'stopped', corrected
+        assert corrected['candidate']['tree'] != checked['candidate']['tree'], corrected
+        assert corrected['it']['context']['tree'] == corrected['candidate']['tree']
         return
     assert corrected['status'] == 'waiting_it', corrected
     assert corrected['it']['binding'] != waiting['it']['binding']

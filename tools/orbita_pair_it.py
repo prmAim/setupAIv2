@@ -38,10 +38,11 @@ def check_or_wait(cycle, ports, guard, result, *, launch_expires):
     execution_key = 'queue-it-execution:' + digest
     request = dict(context=context, binding=digest, review=ports.review())
     guard()
+    waiting = recovery.progress(key, result | dict(status='waiting_it', it=request))
     if ports.grant() is None:
         if recovery.progress(execution_key) is not None:
             raise ScopeStop('queue_it_permission_missing')
-        return recovery.progress(key, result | dict(status='waiting_it', it=request))
+        return waiting
 
     def read_review():
         guard()
