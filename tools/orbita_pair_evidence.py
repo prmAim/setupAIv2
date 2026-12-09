@@ -2,7 +2,7 @@
 import json
 
 from tools.cycle_recovery import canonical, fingerprint
-from tools.orbita_observations import measured
+from tools.orbita_pair_observations import measured
 from tools.orbita_operator_queue import ScopeStop
 from tools.orbita_queue_evidence import evaluate, matrix
 from tools.select_issue import unique_object

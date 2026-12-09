@@ -60,7 +60,7 @@ boolean не считается числом. Неизвестное поле н
 | `lots_stream_units` | Положительные `stage_lots`, `lot_size>1`; `stream_units=compared_units=stage_lots*lot_size` |
 | `partial_cancel_reject_unknown` | Наблюдаемые исходы `partial=partial`, `cancel=cancelled`, `reject=rejected`, `missing=unknown` |
 
-Эти сценарии проверяет `tools/orbita_observations.py`; бизнес-смысл и достаточность
+Эти сценарии проверяет `tools/orbita_pair_observations.py`; бизнес-смысл и достаточность
 наблюдений дополнительно проверяет независимая роль. Числа сценария, в частности
 `max_age`, не задают новую торговую политику: источник обязан связать их с проверенным
 кодом и командой, reviewer получает это дерево целиком. Общий GREEN и XML
