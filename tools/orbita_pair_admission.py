@@ -144,5 +144,9 @@ def launch_pair(packet, state, *, ports=None):
         result = dict(status='stopped', reason='queue_admission_unconfirmed', packet=digest, authorized=False)
     if result['status'] == 'stopped':
         from tools.orbita_pair_it import read_it_evidence
+        from tools.orbita_pair_evidence import read_result_evidence
         result.update(read_it_evidence(recovery, packet['tasks'][0]['run']))
+        proof = read_result_evidence(recovery, packet['tasks'][0]['run'])
+        if proof and proof['evidence']['binding']['tree'] == result.get('candidate', {}).get('tree'):
+            result.update(proof)
     return recovery.progress(key, result, terminal_status='stopped')

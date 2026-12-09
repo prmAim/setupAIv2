@@ -55,7 +55,7 @@ class PairEngineeringRole(NativeEngineeringRole):
         self.guard = guard
 
     def execute(self, role, skill, context, tools):
-        if role not in ('plan', 'implement'):
+        if role not in ('plan', 'implement', 'review-result'):
             raise ValueError('queue_model_stage_closed')
         active = Event()
         active.set()

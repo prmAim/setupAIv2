@@ -12,7 +12,7 @@ def matrix(number):
     return [row for row in rows if row['id'].startswith(str(number) + '.')]
 
 
-def historical_applicability(row, name, binding, proof, files):
+def historical_applicability(row, name, binding, proof, files, *, required_paths=None):
     """Compare an operator-supplied, complete influence manifest with the candidate.
 
     The trusted evidence adapter owns provenance and the manifest's coverage.
@@ -32,18 +32,24 @@ def historical_applicability(row, name, binding, proof, files):
             or not isinstance(inputs, dict) or set(inputs) != {'code', 'dependencies', 'tests'}):
         return 'unknown'
     changed = False
+    seen = set()
     for group in inputs.values():
         if not isinstance(group, dict) or not group:
             return 'unknown'
         for path, digest in group.items():
+            if path in seen:
+                return 'unknown'
+            seen.add(path)
             if not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest):
                 return 'unknown'
             if path not in files or sha256(files[path]).hexdigest() != digest:
                 changed = True
+    if required_paths is not None and seen != set(required_paths):
+        return 'unknown'
     return 'changed' if changed else 'applicable'
 
 
-def evaluate(rows, binding, observations, *, history=None, files=None):
+def evaluate(rows, binding, observations, *, history=None, files=None, required_history_paths=None):
     history, files = history or {}, files or {}
     result = {}
     for row in rows:
@@ -52,7 +58,8 @@ def evaluate(rows, binding, observations, *, history=None, files=None):
             proof = observations.get(name)
             old = history.get(name)
             if old is not None:
-                applicability = historical_applicability(row, name, binding, old, files)
+                applicability = historical_applicability(row, name, binding, old, files,
+                                                        required_paths=required_history_paths)
                 historical[name] = dict(source=old, applicability=applicability,
                                         current_tree=binding['tree'])
             if proof is None:

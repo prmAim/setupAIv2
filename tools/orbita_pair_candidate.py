@@ -52,6 +52,8 @@ def run_candidate(packet, recovery, ports, guard):
     from tools.orbita_pair_provider import PairEngineeringRole
 
     inputs = ports.candidate
+    from tools.orbita_pair_evidence import require_known_review
+    require_known_review(recovery, packet['tasks'][0]['run'])
     from tools.orbita_pair_it import read_it_evidence
     prior = read_it_evidence(recovery, packet['tasks'][0]['run'])
     if any(stage.get('status') == 'unknown' for stage in prior.get('it', {}).get('stages', [])):
@@ -82,4 +84,7 @@ def run_candidate(packet, recovery, ports, guard):
     if getattr(ports, 'it', None) is not None:
         from tools.orbita_pair_it import check_or_wait
         result = check_or_wait(cycle, ports.it, guard, result, launch_expires=ports.permission()['expires_at'])
+    if result['status'] == 'it_passed' and getattr(ports, 'evidence', None) is not None:
+        from tools.orbita_pair_evidence import assess_result
+        result = assess_result(cycle, ports.evidence, guard, result)
     return result
