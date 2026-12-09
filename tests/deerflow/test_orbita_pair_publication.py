@@ -74,8 +74,8 @@ def publication_fixture(tmp_path, monkeypatch, *, previous=None):
             assert tree_id(files, ports.candidate['modes']) == tree
             return dict(sha=tree)
         if route == 'git/commits':
-            assert draft_commit_id(base, tree, run, payload['committer']['date']) == head
-            return dict(sha=head, tree=dict(sha=tree), parents=[dict(sha=base)])
+            commit_head = draft_commit_id(base, tree, run, payload['committer']['date'])
+            return dict(sha=commit_head, tree=dict(sha=tree), parents=[dict(sha=base)])
         if route == 'git/refs':
             assert payload == dict(ref='refs/heads/' + branch, sha=head)
             observed['ref'] = head
@@ -186,6 +186,25 @@ def test_lost_publication_response_does_not_repeat_write(tmp_path, monkeypatch, 
     assert result['status'] == 'completed', result
     assert observed['effects'] == ['ref', 'pr', 'ready', 'merge']
     assert remote.effects == ['claim', 'comment', 'close']
+
+
+@pytest.mark.parametrize('damage', ['commit-response', 'parent-date'])
+def test_wrong_prepared_head_stops_before_ref_or_pr(tmp_path, monkeypatch, damage):
+    packet, ports, remote, state, observed, _ = publication_fixture(tmp_path, monkeypatch)
+    original = ports.publication.request
+    def request(method, path, payload=None):
+        if method == 'POST' and path.endswith('/git/refs'):
+            observed['effects'].append('wrong-ref-attempt')
+            raise ConnectionError('unexpected ref')
+        answer = original(method, path, payload)
+        if damage == 'parent-date' and method == 'GET' and path.endswith('/git/commits/' + packet['initial_revision']):
+            return answer | dict(committer=dict(date='2026-12-06T00:00:00Z'))
+        return answer | dict(sha='f' * 40) if damage == 'commit-response' and method == 'POST' and path.endswith('/git/commits') else answer
+    ports.publication.request = request
+    result = launch_pair(packet, state, ports=ports)
+    assert result['status'] == 'stopped', result
+    assert observed['effects'] == []
+    assert remote.effects == ['claim']
 
 
 def test_default_cli_includes_scoped_publication_transport(tmp_path, monkeypatch):

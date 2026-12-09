@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from tools.claim_issue import locked
 from tools.cycle_recovery import canonical, fingerprint
 from tools.draft import Draft
-from tools.draft_github import GitHubDrafts
+from tools.draft_github import GitHubDrafts, draft_commit_id
 from tools.orbita_operator_queue import ScopeStop
 from tools.orbita_queue_publication import QueuePublicationProfile
 from tools.orbita_queue_window import QueueWindow
@@ -42,6 +42,12 @@ def _complete_changed(packet, recovery, ports, guard, result):
         guard()
         answer = ports.publication.request(method, path, payload)
         guard()
+        prefix = 'repos/' + packet['repository'] + '/git/commits'
+        if method == 'GET' and path == prefix + '/' + profile.revision:
+            if draft_commit_id(profile.revision, candidate['tree'], run, answer['committer']['date']) != candidate['head']:
+                raise ScopeStop('queue_publication_binding_changed')
+        if method == 'POST' and path == prefix and answer['sha'] != candidate['head']:
+            raise ScopeStop('queue_publication_binding_changed')
         return answer
     publisher = GitHubDrafts(profile, None, None, request=request)
     draft = Draft(profile, None, None, None, publisher, Path(recovery.path).parent / 'pair-draft.sqlite')
