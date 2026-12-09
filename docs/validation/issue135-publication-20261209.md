@@ -44,4 +44,46 @@ read-only архив исходников и tmpfs, без credentials и раб
 [GitHub REST API](https://docs.github.com/en/rest/pulls/pulls): запрос передаёт
 точный `sha` и `merge_method=merge`, затем выполняется независимый readback.
 
-Результаты полного набора проверок и независимых ревью будут добавлены перед PR.
+Дополнительные RED → GREEN: потерянный ответ close после merge; неверный
+`parent_date` базового коммита; неверный SHA ответа создания commit.
+Последние два сценария запрещают даже попытку create-ref/create-PR.
+Процессные пробы PR/merge/comment/close подтвердили отсутствие повторных эффектов.
+Проверены 1799/1800 секунд CI, общий расход PR 900 + main 899/900 секунд,
+5400 секунд задачи, неверный post-merge SHA, отсутствующий/упавший workflow.
+
+Host suite: 292 tests, OK, skipped=22 (Linux-only). Prerequisites и environment
+прошли после штатного разрешённого запуска: исходный sandbox не позволил
+дочерний Python/TEMP. Repository docs, структура плана и неатомарный GitHub
+readback — PASS. Полный Linux provider suite и CI точного PR head записываются
+в квитанцию PR; локальные пробы не заменяют remote CI и живую приёмку.
+
+## Standards
+
+Независимое read-only ревью 8e1c7ed: 0 findings. Общие publisher/gate/closeout
+переиспользованы, модули и тесты размещены по принятым границам.
+
+## Spec
+
+Независимое read-only ревью 8e1c7ed и delta 8559c60: 0 открытых findings
+по шести критериям #135. Handoff остаётся отдельной стадией.
+
+## Security
+
+Независимое read-only ревью 8e1c7ed и delta 8559c60: 0 findings.
+Проверены scope маршрутов, повторный допуск, PR/merge identity и журнал intent.
+
+## Business Logic
+
+Ревью 8e1c7ed нашло P2: равенство head кандидата проверялось после публикации.
+В 8559c60 предсказанный head проверяется по дате родителя до создания Git objects,
+SHA ответа commit — до создания ref/PR. Два регрессионных теста: RED → GREEN,
+2 passed. Повторное независимое ревью подтвердило закрытие P2, новых findings нет.
+
+## Duplication + Dead Code
+
+Независимое read-only ревью 8e1c7ed: 0 findings. Все новые интерфейсы имеют
+вызывающий код; отдельный читатель пары сохраняет фиксированную область #64.
+
+Все пять осей проверены отдельными агентами; их собственные тесты — NOT_RUN.
+Результаты исполнения выше получены основным агентом. Merge и закрытие #135
+этим отчётом не заявлены.
