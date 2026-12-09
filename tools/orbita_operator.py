@@ -273,11 +273,11 @@ def run_worker(root, state, run, packet, exchange):
     return {k:result[k] for k in ('next_action','stop_reason','owner_notice') if k in result}
 
 
-def main(argv=None, *, protocol=None):
+def main(argv=None, *, protocol=None, pair_ports=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ['queue-packet']:
         from tools import orbita_operator_packet
-        return orbita_operator_packet.main(argv[1:])
+        return orbita_operator_packet.main(argv[1:], pair_ports=pair_ports)
     if argv[:1] == ['queue-offline']:
         from tools import orbita_operator_queue
         return orbita_operator_queue.main(argv[1:])

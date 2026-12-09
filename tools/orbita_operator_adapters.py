@@ -49,13 +49,16 @@ class QueueProject(OperatorProject):
     stop_on_completion_refusal = True
     evidence_matrix: tuple = ()
     no_changes: bool = False
+    before_it: bool = False
+    corrections: tuple = ()
 
     def claim_profile(self, claim):
         return self.bind_claim(claim)
 
     def scope(self, selection, policy, owner, revision):
         validate(self.packet)
-        return fingerprint(dict(packet=self.packet, candidate_only=self.candidate_only, selection=selection, policy=policy,
+        return fingerprint(dict(packet=self.packet, candidate_only=self.candidate_only,
+            **(dict(before_it=True) if self.before_it else {}), selection=selection, policy=policy,
             owner=owner, revision=revision, goal=self.target, body=self.body_digest,
             identity=self.identity, baseline=tree_id(self.baseline, self.file_modes),
             modes=self.file_modes, skills=self.role.profile_digest, bundle=bundle_digest(self.role.bundle),
@@ -85,7 +88,8 @@ class QueueProject(OperatorProject):
 
 
 def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body, role,
-                             github, post, runner, parent_date, completion=None):
+                             github, post, runner, parent_date, completion=None, before_it=False, recovery=None,
+                             permission=None, corrections=()):
     """Build one claim-bound task; a second task requires confirmed handoff."""
     from langchain_core.tools import tool
     packet, goal = json.loads(canonical([packet, goal]))
@@ -102,7 +106,7 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
     base, file_modes = dict(baseline), dict(modes)
     state = Path(state)
     state.mkdir(parents=True, exist_ok=True)
-    recovery = Recovery(state / 'controller.sqlite')
+    recovery = recovery or Recovery(state / 'controller.sqlite')
     from tools.orbita_queue_recovery import verify_saved_bindings
     verify_saved_bindings(recovery, packet)
     revision, tree = task_base(packet, task, recovery)
@@ -167,10 +171,11 @@ def assemble_queue_candidate(packet, *, state, baseline, modes, goal, issue_body
     project = QueueProject(draft=Draft(profile, None, None, None, None, state / 'draft.sqlite'),
         baseline=base, file_modes=file_modes, role=role, tools=(read_candidate, write_candidate),
         files=files, snapshot=snapshot, check=check, review=None, remote=None, ci=None, evidence=None,
-        issue_remote_for_claim=None, permission=lambda phase, *_: phase in ('claim', 'engineering'),
+        issue_remote_for_claim=None, permission=permission or (lambda phase, *_: phase in ('claim', 'engineering')),
         target=goal, identity=dict(repository_id=packet['repository_id'], issue_node_id=task['node_id']),
         body_digest=fingerprint(issue_body), issue_snapshot=fingerprint([issue_body, goal]), approval='',
-        verify_actor=None, packet=packet, queue_window=window, bind_claim=bind_claim)
+        verify_actor=None, packet=packet, queue_window=window, bind_claim=bind_claim, before_it=before_it,
+        corrections=tuple(json.loads(canonical(list(corrections)))))
     if completion is not None:
         from tools.cycle_ci import MainCI
         from tools.orbita_queue_evidence import evaluate

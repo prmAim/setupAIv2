@@ -113,7 +113,8 @@ def issue_state(row):
     return row['state']
 
 
-def ineligibility(github, repo, issue, trusted, *, verify_claim=None, read_comments=pages):
+def ineligibility(github, repo, issue, trusted, *, verify_claim=None, read_comments=pages,
+                  pending_predecessor=None):
     ready = 'ready-for-agent'
     if 'pull_request' in issue or issue_state(issue) != 'open':
         return 'issue_not_open'
@@ -142,7 +143,11 @@ def ineligibility(github, repo, issue, trusted, *, verify_claim=None, read_comme
     if (type(total) is not int or type(opened) is not int or total != len(blockers)
             or opened != sum(issue_state(b) == 'open' for b in blockers)):
         raise Diagnostic('incomplete dependency data')
-    if opened:
+    def pending(row):
+        return (pending_predecessor is not None and row.get('number') == pending_predecessor['number']
+                and row.get('node_id') == pending_predecessor['node_id']
+                and row.get('repository_url') == f'https://api.github.com/repos/{repo}')
+    if any(issue_state(row) == 'open' and not pending(row) for row in blockers):
         return 'issue_blocked'
     body = issue['body'] if issue['body'] is not None else ''
     for declaration in re.findall(r'^\s*Blocked by:([^\r\n]*)', body, re.I | re.M):
@@ -152,7 +157,7 @@ def ineligibility(github, repo, issue, trusted, *, verify_claim=None, read_comme
             blocker = github(['--method', 'GET', f'repos/{repo}/issues/{number}'])
             if 'pull_request' in blocker:
                 raise Diagnostic('dependency is not an issue')
-            if issue_state(blocker) == 'open':
+            if issue_state(blocker) == 'open' and not pending(blocker):
                 return 'issue_blocked'
     markers = [comment for comment in read_comments(github, path + '/comments?per_page=100')
                if '<!-- setupai:claim' in comment['body'].lower()]

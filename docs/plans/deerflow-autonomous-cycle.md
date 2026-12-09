@@ -2,6 +2,48 @@
 
 ## Следующий этап — две задачи Orbita (#50)
 
+[#130](https://github.com/prmAim/setupAIv2/issues/130) принята владельцем и поставлена
+через [PR #139](https://github.com/prmAim/setupAIv2/pull/139): merge
+`a9246e68120d9bace8ef39816025327c237c55cb`, оба push-CI точного SHA — SUCCESS.
+[Checkpoint поставки](../validation/issue130-closeout-20261208.md) содержит ссылки
+на CI и [сверку 6/6 с readback CLOSED/COMPLETED](https://github.com/prmAim/setupAIv2/issues/130#issuecomment-7526341756).
+[Контракт, TDD и независимые ревью](../validation/issue130-admission-20261208.md)
+сохранены как доказательства реализации.
+
+09.12.2026 владелец разрешил merge #131, проверку push-CI и закрытие задачи.
+[#131](https://github.com/prmAim/setupAIv2/issues/131) поставлена через
+[PR #141](https://github.com/prmAim/setupAIv2/pull/141): merge
+`211eaf14669190e9e1dbe56fe4507461ca224372`, оба push-CI точного SHA — SUCCESS.
+[Checkpoint поставки](../validation/issue131-closeout-20261209.md) сохраняет
+сверку 7/7 и readback CLOSED/COMPLETED.
+[Контракт, TDD и независимые ревью #131](../validation/issue131-candidate-20261209.md)
+описывают подготовку кандидата до IT. Проверки выполнены только офлайн.
+
+09.12.2026 владелец разрешил merge #132 и её завершение после обоих push-CI.
+[#132](https://github.com/prmAim/setupAIv2/issues/132) поставлена через
+[PR #143](https://github.com/prmAim/setupAIv2/pull/143): merge
+`4cfbdb6bafab29019e91c30e49d3747b2bd2984d`, оба push-CI точного SHA — SUCCESS.
+[Checkpoint поставки](../validation/issue132-closeout-20261209.md) сохраняет
+сверку 7/7 и readback CLOSED/COMPLETED.
+[Контракт, TDD и независимые ревью #132](../validation/issue132-it-admission-20261209.md).
+09.12.2026 владелец разрешил merge #133 и её завершение после обоих push-CI.
+[#133](https://github.com/prmAim/setupAIv2/issues/133) поставлена через
+[PR #145](https://github.com/prmAim/setupAIv2/pull/145): merge
+`93b97f2c804577087bd9294ba5843198415be9c2`, оба push-CI точного SHA — SUCCESS.
+[Checkpoint поставки](../validation/issue133-closeout-20261209.md) сохраняет
+сверку 7/7 и readback CLOSED/COMPLETED.
+[Контракт подробных отчётов #133](orbita-evidence-reports.md) и
+[отчёт реализации с независимыми ревью](../validation/issue133-evidence-20261209.md).
+**Следующий шаг: ожидать отдельной команды владельца; к #134 не переходить.**
+Условия первой приёмки, согласованные 08.12.2026, сохранены в
+[плане пары](orbita-queue-50.md) и [спецификации #129](https://github.com/prmAim/setupAIv2/issues/129):
+90/30/180 минут, отдельный IT-допуск каждого кандидата, IT-grant не длиннее 60 минут.
+Новые бюджеты schema 2 проверены офлайн в #130, ожидание и точный IT-допуск —
+в #132. Старый выключенный пакет schema 1 сохраняет 60/30/120 минут.
+#134–138 остаются открытыми стадиями
+[спецификации #129](https://github.com/prmAim/setupAIv2/issues/129).
+Поставка #133 не является живым допуском, завершением #50 или разрешением ночи.
+
 Ограниченная живая приёмка [#49](https://github.com/prmAim/setupAIv2/issues/49) закрыта как выполненная.
 Контроллер подтвердил слияние [Orbita PR #65](https://github.com/prmAim/orbita/pull/65),
 оба push-CI на `7ef9a6d` и [закрытие Orbita #64](https://github.com/prmAim/orbita/issues/64#issuecomment-7462189015).
@@ -20,11 +62,8 @@
 и восстановление после прерываний с сохранением сроков и однократности эффектов.
 Итоговая сверка [#109](https://github.com/prmAim/setupAIv2/issues/109) завершена:
 13/13 офлайн-критериев подтверждены, readback — CLOSED/COMPLETED.
-08.12.2026 владелец согласовал [условия первой приёмки](orbita-queue-50.md):
-отдельные точные IT-допуски, 90/30/180 минут и IT-grant не длиннее 60 минут.
-Следующий этап — спецификация живых подключений пары и новых бюджетов;
-затем реализация, проверки и конкретный пакет для отдельного допуска запуска.
-Запуск остаётся выключенным. Офлайн-проверки
+При закрытии #109 оставалась подготовка отдельной живой приёмки #50 и условий
+допуска; текущая точка продолжения и остановка указаны выше. Запуск остаётся выключенным. Офлайн-проверки
 не подтверждают пять критериев живой приёмки #50; доказательства сохранены
 в [checkpoint #109](../validation/issue109-closeout-20261208.md).
 07.12.2026 в [контракте пары](orbita-queue-50.md) согласованы доказательства
@@ -96,10 +135,9 @@ PR/merge синтетической #20. [PR #120](https://github.com/prmAim/set
 и readback подтвердили CLOSED/COMPLETED, 13 отмеченных критериев.
 [Checkpoint #109](../validation/issue109-closeout-20261208.md) сохраняет
 покритериальные доказательства и границы наблюдений.
-Формат первой приёмки и будущие бюджеты согласованы 08.12.2026 в
-[плане пары](orbita-queue-50.md). Следующий этап — `/to-spec` для живых подключений
-и новых бюджетов, затем `/to-tickets` и реализация. Перед живой приёмкой нужны
-проверенная реализация и отдельный конкретный допуск на запуск и IT-кандидаты.
+Перед будущей живой приёмкой #50 остаётся сверить пять критериев и подготовить
+конкретные условия допуска на кандидат и запуск для решения владельца.
+Это не текущая команда к действию: действует граница работы #133, указанная выше.
 Живые действия не разрешены. Принятая #112 не переоткрывается;
 живая приёмка #50 остаётся OPEN.
 Модель, реальные IT, эффекты Orbita и ночь не разрешены этой поставкой.
@@ -163,6 +201,16 @@ GitHub хранит фактические статусы и критерии; �
 
 ```tracker-plan
 [
+  {"number": 129, "kind": "issue", "role": "active", "successors": []},
+  {"number": 130, "kind": "issue", "role": "completed", "successors": []},
+  {"number": 131, "kind": "issue", "role": "completed", "successors": []},
+  {"number": 132, "kind": "issue", "role": "completed", "successors": []},
+    {"number": 133, "kind": "issue", "role": "completed", "successors": []},
+  {"number": 134, "kind": "issue", "role": "active", "successors": []},
+  {"number": 135, "kind": "issue", "role": "active", "successors": []},
+  {"number": 136, "kind": "issue", "role": "active", "successors": []},
+  {"number": 137, "kind": "issue", "role": "active", "successors": []},
+  {"number": 138, "kind": "issue", "role": "active", "successors": []},
   {
     "number": 40,
     "kind": "issue",
