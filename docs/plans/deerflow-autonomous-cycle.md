@@ -10,16 +10,18 @@
 [Контракт, TDD и независимые ревью](../validation/issue130-admission-20261208.md)
 сохранены как доказательства реализации.
 
-09.12.2026 владелец разрешил реализацию #131 через TDD, независимые code-review
-и pre-merge-review, PR и успешный CI. Проверки проекта — только офлайн;
-GitHub разрешён для чтения задачи, публикации PR и проверки CI.
-**Граница текущей работы: #131, merge только по отдельному решению; к #132 не переходить.**
+09.12.2026 владелец разрешил merge #131, проверку push-CI и закрытие задачи.
+[#131](https://github.com/prmAim/setupAIv2/issues/131) поставлена через
+[PR #141](https://github.com/prmAim/setupAIv2/pull/141): merge
+`211eaf14669190e9e1dbe56fe4507461ca224372`, оба push-CI точного SHA — SUCCESS.
+[Checkpoint поставки](../validation/issue131-closeout-20261209.md) сохраняет
+сверку 7/7 и readback CLOSED/COMPLETED.
+**Следующий шаг: ожидать отдельной команды владельца; к #132 не переходить.**
 [Контракт, TDD и независимые ревью #131](../validation/issue131-candidate-20261209.md)
-описывают подготовку кандидата до IT. Следующий шаг после успешного PR CI —
-решение владельца о приёмке и merge #131; сама реализация не закрывает Issue.
-#131–138 остаются открытыми стадиями
+описывают подготовку кандидата до IT. Проверки выполнены только офлайн.
+#132–138 остаются открытыми стадиями
 [спецификации #129](https://github.com/prmAim/setupAIv2/issues/129).
-Поставка #130 не является живым допуском, завершением #50 или разрешением ночи.
+Поставка #131 не является живым допуском, завершением #50 или разрешением ночи.
 
 Ограниченная живая приёмка [#49](https://github.com/prmAim/setupAIv2/issues/49) закрыта как выполненная.
 Контроллер подтвердил слияние [Orbita PR #65](https://github.com/prmAim/orbita/pull/65),
@@ -180,7 +182,7 @@ GitHub хранит фактические статусы и критерии; �
 [
   {"number": 129, "kind": "issue", "role": "active", "successors": []},
   {"number": 130, "kind": "issue", "role": "completed", "successors": []},
-  {"number": 131, "kind": "issue", "role": "active", "successors": []},
+  {"number": 131, "kind": "issue", "role": "completed", "successors": []},
   {"number": 132, "kind": "issue", "role": "active", "successors": []},
   {"number": 133, "kind": "issue", "role": "active", "successors": []},
   {"number": 134, "kind": "issue", "role": "active", "successors": []},
