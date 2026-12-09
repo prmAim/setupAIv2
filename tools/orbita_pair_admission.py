@@ -1,4 +1,4 @@
-"""Trusted pair entry. Admission ends before claim; subsequent stages stay closed."""
+"""Trusted pair entry; candidate capability ends before IT and publication."""
 from hashlib import sha256
 import json
 import math
@@ -88,10 +88,12 @@ def launch_pair(packet, state, *, ports=None):
                                             for t in packet['tasks'])):
             raise ScopeStop('queue_admission_legacy_state')
         window.start()
-        sources = read_sources(packet, ports.github)
-        if (fingerprint(sources) != packet['source_digest']
-                or sources['bodies'] != [task['body_sha256'] for task in packet['tasks']]):
-            raise ScopeStop('queue_sources_changed')
+        progress = recovery.progress('profile:' + packet['tasks'][0]['run']) or {}
+        if not progress.get('claim_started'):
+            sources = read_sources(packet, ports.github)
+            if (fingerprint(sources) != packet['source_digest']
+                    or sources['bodies'] != [task['body_sha256'] for task in packet['tasks']]):
+                raise ScopeStop('queue_sources_changed')
         current = json.loads(canonical(ports.permission()))
         check_permission(packet, current)
         if current != permission:
@@ -100,6 +102,39 @@ def launch_pair(packet, state, *, ports=None):
             packet=digest, permission=fingerprint(permission), sources=packet['source_digest'],
             remaining_seconds=min(window.remaining(), permission['expires_at'] - pilot._now()),
             closed_stages=['claim', 'model', 'it', 'publication', 'handoff']))
+        if getattr(ports, 'candidate', None) is not None:
+            def guard():
+                stopped = recovery.progress(key)
+                if stopped is not None and stopped['status'] == 'stopped':
+                    raise ScopeStop(stopped['reason'])
+                current = json.loads(canonical(ports.permission()))
+                check_permission(packet, current)
+                if current != permission or ports.identity() != identity:
+                    raise ScopeStop('queue_admission_binding_changed')
+                window.remaining()
+                repo = ports.github(['--method', 'GET', 'repos/' + packet['repository']])
+                if repo['id'] != packet['repository_id'] or repo['full_name'] != packet['repository']:
+                    raise ScopeStop('queue_source_identity_changed')
+                for task in packet['tasks']:
+                    row = ports.github(['--method', 'GET', 'repos/' + packet['repository'] + '/issues/' + str(task['issue'])])
+                    if (row['number'] != task['issue'] or row['node_id'] != task['node_id']
+                            or row['state'] != 'open'
+                            or not isinstance(row['body'], str)
+                            or sha256(row['body'].encode()).hexdigest() != task['body_sha256']):
+                        raise ScopeStop('queue_source_identity_changed')
+                main = ports.github(['--method', 'GET', 'repos/' + packet['repository'] + '/commits/main'])
+                if (main['sha'] != packet['initial_revision']
+                        or main['commit']['tree']['sha'] != packet['initial_tree']):
+                    raise ScopeStop('queue_source_base_changed')
+                claim = (recovery.progress('profile:' + packet['tasks'][0]['run']) or {}).get('claim')
+                if claim is not None:
+                    from tools.claim_issue import verify_owned_claim
+                    verify_owned_claim(claim, ports.github)
+                check_permission(packet, ports.permission())
+                window.remaining()
+                return True
+            from tools.orbita_pair_candidate import run_candidate
+            result = run_candidate(packet, recovery, ports, guard)
     except (ScopeStop, pilot.PilotStop) as error:
         result = dict(status='stopped', reason=str(error), packet=digest, authorized=False)
     except (Diagnostic, OSError, ValueError, KeyError, TypeError, AttributeError):

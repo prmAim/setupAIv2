@@ -184,7 +184,7 @@ def main(argv=None, *, pair_ports=None):
                     raise ScopeStop('queue_admission_state_required')
                 result = launch_pair(packet, args.state, ports=pair_ports)
                 print(canonical(result))
-                return 0 if result['status'] == 'ready' else 1
+                return 0 if result['status'] in ('ready', 'candidate_prepared') else 1
             if args.action not in ('rehearse', 'rehearse-candidate', 'rehearse-completion', 'rehearse-pair') and packet['operator_commit'] != local_revision():
                 raise ScopeStop('queue_operator_revision_changed')
         if args.action in ('rehearse', 'rehearse-candidate', 'rehearse-completion', 'rehearse-pair'):
