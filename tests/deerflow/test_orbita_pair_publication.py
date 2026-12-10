@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from test_orbita_pair_closeout import closeout_fixture
-from tools.orbita_pair_admission import launch_pair
+from tools.orbita_pair_admission import launch_task as launch_pair
 from tools.cycle_recovery import completion_ready
 from tools.draft_github import draft_commit_id
 
@@ -11,14 +11,22 @@ from tools.draft_github import draft_commit_id
 def publication_fixture(tmp_path, monkeypatch, *, previous=None):
     packet, ports, remote, runners, state, calls, runs = closeout_fixture(
         tmp_path, monkeypatch, changed=True, previous=previous)
+    return publication_ports(packet, ports, remote, state, calls, runs, previous=previous)
+
+
+def publication_ports(packet, ports, remote, state, calls, runs, *, previous=None, number=20, baseline=None, base=None):
     from tools.cycle_recovery import Recovery
-    candidate = Recovery(state).progress('queue-it-wait:' + packet['tasks'][0]['run'])['candidate']
-    run, head, tree = packet['tasks'][0]['run'], candidate['head'], candidate['tree']
-    base = packet['initial_revision']
-    branch = 'setupai/20-' + run
+    candidate = Recovery(state).progress('queue-it-wait:' + packet['tasks'][number - 20]['run'])['candidate']
+    run, head, tree = packet['tasks'][number - 20]['run'], candidate['head'], candidate['tree']
+    base = base or packet['initial_revision']
+    baseline = baseline or ports.candidate['baseline']
+    from tools.project_gate import tree_id
+    base_tree = tree_id(baseline, ports.candidate['modes'])
+    merge_sha = ('e' if number == 20 else 'd') * 40
+    branch = 'setupai/' + str(number) + '-' + run
     repo = packet['repository']
     prefix = 'repos/' + repo + '/'
-    observed = dict(main=base, main_tree=packet['initial_tree'], ref=None, prs=[], effects=[],
+    observed = dict(main=base, main_tree=base_tree, ref=None, prs=[], effects=[],
                     draft=True, merged=False, review=True, ci=True, actor=packet['owner'])
     if previous is not None:
         import json
@@ -48,7 +56,7 @@ def publication_fixture(tmp_path, monkeypatch, *, previous=None):
             commits=dict(nodes=[dict(commit=dict(oid=head, tree=dict(oid=tree)))]),
             reviewThreads=dict(nodes=[], pageInfo=dict(hasNextPage=False)),
             mergedBy=dict(databaseId=observed['actor']),
-            mergeCommit=dict(oid='e' * 40, tree=dict(oid=tree),
+            mergeCommit=dict(oid=merge_sha, tree=dict(oid=tree),
                              parents=dict(nodes=[dict(oid=base), dict(oid=head)])) if observed['merged'] else None))))
     def request(method, path, payload=None):
         calls.append((method, path, payload))
@@ -65,12 +73,12 @@ def publication_fixture(tmp_path, monkeypatch, *, previous=None):
             return [dict(ref='refs/heads/' + name, object=dict(type='commit', sha=sha))] if sha else []
         if route.startswith('git/commits/'):
             sha = route.rsplit('/', 1)[1]
-            return dict(sha=sha, tree=dict(sha=packet['initial_tree'] if sha == base else tree),
+            return dict(sha=sha, tree=dict(sha=base_tree if sha == base else tree),
                 parents=[] if sha == base else [dict(sha=base)], committer=dict(date=ports.candidate['parent_date']))
         if route == 'git/trees':
-            assert payload['base_tree'] == packet['initial_tree']
+            assert payload['base_tree'] == base_tree
             from tools.project_gate import tree_id
-            files = ports.candidate['baseline'] | {r['path']: r['content'].encode() for r in payload['tree']}
+            files = baseline | {r['path']: r['content'].encode() for r in payload['tree']}
             assert tree_id(files, ports.candidate['modes']) == tree
             return dict(sha=tree)
         if route == 'git/commits':
@@ -102,11 +110,11 @@ def publication_fixture(tmp_path, monkeypatch, *, previous=None):
             return dict(total_count=4, check_runs=rows)
         if route == 'pulls/201/merge':
             assert method == 'PUT' and payload == dict(sha=head, merge_method='merge')
-            observed.update(merged=True, main='e' * 40, main_tree=tree)
+            observed.update(merged=True, main=merge_sha, main_tree=tree)
             for r in runs:
-                r['head_sha'] = 'e' * 40
+                r['head_sha'] = merge_sha
             observed['effects'].append('merge')
-            return dict(merged=True, sha='e' * 40)
+            return dict(merged=True, sha=merge_sha)
         raise AssertionError((method, path, payload))
     ports.publication = SimpleNamespace(request=request)
     ports.published_review = lambda context: dict(approved=observed['review'], head=context['head'],
@@ -240,6 +248,8 @@ def test_default_cli_includes_scoped_publication_transport(tmp_path, monkeypatch
         assert token == 'fixture-token'
         if path == 'user':
             return dict(type='User', id=packet['owner'])
+        if '/issues?state=' in path:
+            return []  # This stage fixture intentionally has no next task.
         if path == 'graphql' and ('repository(owner:' in payload['query'] or 'markPullRequestReady' in payload['query']):
             return ports.publication.request(method, path, payload)
         if any(s in path for s in ('/pulls', '/git/matching-refs', '/git/commits', '/git/trees', '/git/refs', '/rules/', '/check-runs')):
@@ -252,7 +262,8 @@ def test_default_cli_includes_scoped_publication_transport(tmp_path, monkeypatch
     with contextlib.redirect_stdout(output):
         code = orbita_operator.main(['queue-packet', 'launch', '--packet', str(packet_file), '--state', str(state)])
     result = json.loads(output.getvalue())
-    assert code == 0 and result['status'] == 'completed', result
+    assert code == 1 and result['status'] == 'stopped', result
+    assert result['reason'] == 'queue_empty'
     assert observed['effects'] == ['ref', 'pr', 'ready', 'merge']
     assert remote.effects == ['claim', 'comment', 'close']
 

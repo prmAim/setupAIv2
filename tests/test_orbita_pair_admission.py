@@ -83,7 +83,7 @@ class PairAdmissionTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertEqual(result, nested[0])
             saved = Recovery(root / 'state.sqlite').progress('queue-admission:' + services.packet['tasks'][0]['run'])
-            self.assertEqual(saved, nested[0])
+            self.assertEqual(saved, nested[0]['pair']['results'][0])
 
     def test_permission_observation_cannot_change_by_reference(self):
         services = Services()

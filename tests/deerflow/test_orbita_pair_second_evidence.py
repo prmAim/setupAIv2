@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from test_orbita_pair_it import it_fixture, approve
 from test_orbita_pair_evidence import approved_review
 from tools.cycle_recovery import Recovery, fingerprint
-from tools.orbita_pair_admission import launch_pair
+from tools.orbita_pair_admission import launch_task as launch_pair
 from tools.orbita_queue_window import QueueWindow
 from tools.orbita_queue_evidence import matrix
 from tools.project_gate import tree_id
@@ -156,67 +156,19 @@ def test_complete_second_report_has_own_review_and_no_closeout(tmp_path, monkeyp
     assert len(ports.review_contexts) == 1 and len(runners) == 2 and remote.effects == ['claim']
 
 
-def test_default_cli_accepts_only_confirmed_second_inputs(tmp_path, monkeypatch):
-    import base64
+def test_default_cli_rejects_second_inputs_without_full_pair_journal(tmp_path, monkeypatch):
     import contextlib
     import io
-    from tools import orbita_pair_runtime as runtime, orbita_operator
+    from tools import orbita_operator
     packet, ports, remote, runners, records, state = second_fixture(tmp_path, monkeypatch)
-    root = tmp_path / 'operator'
-    root.mkdir(mode=0o700)
-    def write(name, value):
-        path = root / name
-        path.write_text(json.dumps(value))
-        path.chmod(0o600)
-    for name, value in {
-        'approval.json': ports.permission(), 'runtime.json': ports.identity(),
-        'candidate.json': dict(packet=fingerprint(packet), goal=ports.candidate['goal'],
-                               parent_date=ports.candidate['parent_date'], corrections=[]),
-        'base.json': dict(files={p: base64.b64encode(b).decode() for p, b in ports.candidate['baseline'].items()},
-                          modes=ports.candidate['modes']),
-    }.items():
-        write(name, value)
-    for name, value in [('issue.md', ''), ('github-token', 'fixture-token')]:
-        (root / name).write_text(value)
-        (root / name).chmod(0o600)
-    monkeypatch.setattr(runtime, 'ROOT', root)
-    monkeypatch.setattr(runtime, 'TOKEN_PATH', root / 'github-token')
-    monkeypatch.setenv('SETUPAIV2_QUEUE_OPERATOR_COMMIT', packet['operator_commit'])
-    monkeypatch.setenv('SETUPAIV2_QUEUE_RUNTIME_IMAGE', packet['runtime_image'])
-    def request(secret, method, path, payload=None):
-        assert secret == 'fixture-token'
-        if path == 'user':
-            return dict(id=packet['owner'], type='User')
-        if path == 'graphql':
-            return ports.github(['graphql', 'number=' + str(payload['variables']['number'])])[0]
-        if method == 'POST':
-            assert path == 'repos/prmAim/orbita/issues/21/comments'
-            return ports.post(packet['repository'], 21, payload['body'])
-        if '&page=' in path:
-            return ports.github(['--method', 'GET', '--paginate', '--slurp', path.split('&page=')[0]])[0]
-        return ports.github(['--method', 'GET', path])
-    monkeypatch.setattr('tools.cycle_closeout_https._request', request)
-    monkeypatch.setattr('tools.verify_orbita_postgres.run_reviewed', ports.it.runner)
     packet_file = tmp_path / 'packet.json'
     packet_file.write_text(json.dumps(dict(packet=packet, digest=fingerprint(packet))))
-    def invoke():
-        output = io.StringIO()
-        with contextlib.redirect_stdout(output):
-            code = orbita_operator.main(['queue-packet', 'launch', '--packet', str(packet_file), '--state', str(state)])
-        return code, json.loads(output.getvalue())
-    code, waiting = invoke()
-    assert code == 0 and waiting['status'] == 'waiting_it', waiting
-    approve(packet, waiting['it'], records)
-    write('it-grant.json', records['grant'])
-    write('it-review.json', records['review'])
-    _, checked = invoke()
-    assert checked['status'] == 'partial', checked
-    write('evidence.json', measurement_document(checked))
-    code, result = invoke()
-    assert code == 0 and result['status'] == 'evidence_ready', result
-    assert result['evidence']['binding']['issue'] == 21
-    assert invoke() == (code, result)
-    assert remote.effects == ['claim'] and len(runners) == 2 and len(ports.review_contexts) == 1
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        code = orbita_operator.main(['queue-packet', 'launch', '--packet', str(packet_file), '--state', str(state)])
+    result = json.loads(output.getvalue())
+    assert code == 1 and result['reason'] == 'queue_predecessor_unconfirmed', result
+    assert remote.effects == [] and runners == [] and ports.http_calls == []
 
 
 def test_every_observation_and_field_is_required(tmp_path, monkeypatch):

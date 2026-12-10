@@ -8,7 +8,7 @@ import httpx
 from test_orbita_queue_candidate import candidate_fixture
 from tools.cycle_recovery import fingerprint
 from tools import orbita_operator_packet as packets
-from tools.orbita_pair_admission import launch_pair, read_sources
+from tools.orbita_pair_admission import launch_task as launch_pair, read_sources
 
 
 def pair_fixture(tmp_path, monkeypatch):
@@ -83,15 +83,20 @@ def pair_fixture(tmp_path, monkeypatch):
             ports.review_contexts.append(context)
             answer = ports.result_review(context)
         elif '"phase":"plan"' in str(payload):
-            answer = dict(plan={c: ['targeted'] for c in ports.candidate['goal']['criteria']})
+            text = next(r['content'] for r in payload['input']
+                        if r.get('role') == 'user' and '/tdd {' in r['content'])
+            context, _ = json.JSONDecoder().raw_decode(text.split('/tdd ', 1)[1])
+            answer = dict(plan={c: ['targeted'] for c in context['criteria']})
         elif not outputs:
             answer = None
             output = [dict(type='function_call', name='read_candidate', call_id='read',
                            arguments=json.dumps(dict(paths=[dependency])))]
         elif outputs[-1]['call_id'] == 'read':
             observed.append(json.loads(outputs[-1]['output']))
-            target = getattr(ports, 'candidate_path', path)
-            edits = {target: ports.replacement or edited[target].decode()}
+            target = getattr(ports, 'candidate_path', observed[-1]['writable_files'][0])
+            replacement = getattr(ports, 'replacements', {}).get(
+                observed[-1]['requirements']['issue_number'], ports.replacement)
+            edits = {target: replacement or edited[target].decode()}
             if ports.mixed_write:
                 edits[dependency] = 'Forbidden'
             answer = None

@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from test_orbita_pair_candidate import pair_fixture
-from tools.orbita_pair_admission import launch_pair
+from tools.orbita_pair_admission import launch_task as launch_pair
 from tools.cycle_recovery import fingerprint
 from tools.project_gate import tree_id
 

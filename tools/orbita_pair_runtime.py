@@ -15,7 +15,7 @@ from tools.cycle_recovery import fingerprint
 from tools.deerflow_skills import bundle_digest
 from tools.orbita_operator_github import OperatorGitHub
 from tools.orbita_operator_queue import ScopeStop
-from tools.orbita_pair_admission import check_permission
+from tools.orbita_pair_admission import check_permission, operator_identity
 from tools.project_gate import tree_id
 from tools.select_issue import unique_object
 
@@ -34,7 +34,7 @@ def private_bytes(path):
         return stream.read()
 
 
-def default_pair_ports(packet, *, task=None, base=None):
+def default_pair_ports(packet, *, task=None, base=None, candidate=None):
     task = task or packet['tasks'][0]
     revision, tree = base or (packet['initial_revision'], packet['initial_tree'])
     if not ROOT.exists():
@@ -57,36 +57,39 @@ def default_pair_ports(packet, *, task=None, base=None):
             raise ScopeStop('queue_operator_identity_changed')
         return deployed
 
-    expected = {k: packet[k] for k in ('operator_commit', 'runtime_image', 'skills_bundle',
-                                      'runner_image', 'engine_image', 'engine_images')}
+    expected = operator_identity(packet)
     def guard():
         check_permission(packet, permission())
         if identity() != expected:
             raise ScopeStop('queue_operator_identity_changed')
 
     guard()  # No credential or transport is touched without this admission.
-    inputs = read('candidate.json')
-    if (inputs['packet'] != fingerprint(packet) or inputs['goal']['issue_number'] != task['issue']
-            or inputs['goal']['revision'] != revision):
+    if candidate is None:
+        inputs = read('candidate.json')
+        if (inputs['packet'] != fingerprint(packet) or inputs['goal']['issue_number'] != task['issue']
+                or inputs['goal']['revision'] != revision):
+            raise ScopeStop('queue_adapter_inputs_changed')
+        encoded = read('base.json')
+        if (not isinstance(encoded, dict) or set(encoded) != {'files', 'modes'}
+                or not isinstance(encoded['files'], dict) or not isinstance(encoded['modes'], dict)
+                or any(not isinstance(p, str) or not isinstance(data, str) for p, data in encoded['files'].items())):
+            raise ScopeStop('queue_adapter_inputs_changed')
+        baseline = {p: base64.b64decode(data, validate=True) for p, data in encoded['files'].items()}
+        if tree_id(baseline, encoded['modes']) != tree:
+            raise ScopeStop('queue_adapter_inputs_changed')
+        candidate = dict(baseline=baseline, modes=encoded['modes'], goal=inputs['goal'],
+            issue_body=private_bytes(ROOT / 'issue.md').decode(), bundle=BUNDLE,
+            parent_date=inputs['parent_date'], corrections=inputs.get('corrections', []))
+    if (candidate['goal']['issue_number'] != task['issue'] or candidate['goal']['revision'] != revision
+            or tree_id(candidate['baseline'], candidate['modes']) != tree):
         raise ScopeStop('queue_adapter_inputs_changed')
-    encoded = read('base.json')
-    if (not isinstance(encoded, dict) or set(encoded) != {'files', 'modes'}
-            or not isinstance(encoded['files'], dict) or not isinstance(encoded['modes'], dict)
-            or any(not isinstance(p, str) or not isinstance(data, str) for p, data in encoded['files'].items())):
-        raise ScopeStop('queue_adapter_inputs_changed')
-    baseline = {p: base64.b64decode(data, validate=True) for p, data in encoded['files'].items()}
-    if tree_id(baseline, encoded['modes']) != tree:
-        raise ScopeStop('queue_adapter_inputs_changed')
-    candidate = dict(baseline=baseline, modes=encoded['modes'], goal=inputs['goal'],
-        issue_body=private_bytes(ROOT / 'issue.md').decode(), bundle=BUNDLE,
-        parent_date=inputs['parent_date'], corrections=inputs.get('corrections', []))
     token = private_bytes(TOKEN_PATH).decode().strip()
     prefix = 'repos/' + packet['repository']
     claim_path = prefix + '/issues/' + str(task['issue']) + '/comments'
     marker = f'<!-- setupai:claim v1 {packet["repository"]}#{task["issue"]} {task["run"]} {packet["owner"]} -->'
     owner_verified = False
     from tools.orbita_pair_routes import PublicationRoutes
-    publication_routes = PublicationRoutes(packet)
+    publication_routes = PublicationRoutes(packet, task=task, base=(revision, tree))
 
     def request(method, path, payload=None, *, completion=False, publication=False):
         nonlocal owner_verified
@@ -108,12 +111,12 @@ def default_pair_ports(packet, *, task=None, base=None):
             allowed = method == 'POST' and path == claim_path and payload == dict(body=marker)
             if completion:
                 allowed = (
-                    method == 'POST' and path == prefix + '/issues/20/comments'
+                    method == 'POST' and path == claim_path
                     and isinstance(payload, dict) and set(payload) == {'body'}
                     and isinstance(payload['body'], str) and (payload['body'].startswith(
-                        'Result without changes; verified main ' + packet['initial_revision'] + '\n<!-- setupai:report ')
+                        'Result without changes; verified main ' + revision + '\n<!-- setupai:report ')
                         or changed_report(payload['body']))
-                    or method == 'PATCH' and path == prefix + '/issues/20'
+                    or method == 'PATCH' and path == prefix + '/issues/' + str(task['issue'])
                     and payload == dict(state='closed', state_reason='completed'))
         if not allowed or '..' in path or '\\' in path:
             raise ScopeStop('queue_github_route_denied')
@@ -136,9 +139,13 @@ def default_pair_ports(packet, *, task=None, base=None):
 
     def optional(name):
         try:
-            return read(name)
+            return read(('21-' if task['issue'] == 21 else '') + name)
         except FileNotFoundError:
             return None
+
+    if task['issue'] == 21:
+        corrections = optional('corrections.json')
+        candidate = candidate | dict(corrections=[] if corrections is None else corrections)
 
     from tools.verify_orbita_postgres import run_reviewed
     it = SimpleNamespace(grant=lambda: optional('it-grant.json'),
@@ -147,6 +154,6 @@ def default_pair_ports(packet, *, task=None, base=None):
                            post=post, candidate=candidate, it=it,
                            evidence=SimpleNamespace(read=lambda: optional('evidence.json')),
                            publication=SimpleNamespace(request=lambda method, path, payload=None:
-                               request(method, path, payload, publication=True)) if task['issue'] == 20 else None,
+                               request(method, path, payload, publication=True)),
                            completion=SimpleNamespace(request=lambda method, path, payload=None:
-                               request(method, path, payload, completion=True)) if task['issue'] == 20 else None)
+                               request(method, path, payload, completion=True)))

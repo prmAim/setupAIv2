@@ -1,4 +1,4 @@
-"""Shared exact-main CI and closeout for both reviewed first-task outcomes."""
+"""Shared exact-main CI and closeout for both reviewed outcomes of either task."""
 from pathlib import Path
 
 from tools.claim_issue import locked
@@ -10,6 +10,8 @@ from tools.orbita_operator_queue import ScopeStop
 from tools.orbita_pair_evidence import valid_review
 from tools.orbita_queue_evidence import matrix
 from tools.orbita_queue_window import QueueWindow
+from tools.orbita_operator_packet import task_for
+from tools.orbita_operator_adapters import task_base
 from tools import orbita_pilot_worker as clock
 
 
@@ -20,28 +22,31 @@ def complete_unchanged(packet, recovery, ports, guard, result):
 
 
 def _complete_unchanged(packet, recovery, ports, guard, result):
-    run = packet['tasks'][0]['run']
+    task = task_for(packet, ports.candidate['goal']['issue_number'])
+    run = task['run']
+    revision, tree = task_base(packet, task, recovery)
     key = 'queue-completion-result:' + run
     guard()
     goal = ports.candidate['goal']
     candidate, receipt = result['candidate'], result['evidence']
-    if (candidate['head'] != packet['initial_revision'] or candidate['tree'] != packet['initial_tree']
+    if (candidate['head'] != revision or candidate['tree'] != tree
             or candidate['changed_paths'] or receipt['binding'].get('main_sha') != candidate['head']
-            or goal['criteria'] != [r['criterion'] for r in matrix(20)]
+            or goal['criteria'] != [r['criterion'] for r in matrix(task['issue'])]
             or not all(r['met'] is True for r in receipt['evidence'].values())
             or not valid_review(receipt, recovery.progress('queue-candidate-review:' + run + ':' + candidate['tree']))):
         raise ScopeStop('queue_unchanged_result_unconfirmed')
     saved = recovery.initial_progress(key, result)
     if saved != result:
         raise ScopeStop('queue_completion_result_changed')
-    expected = dict(repository=packet['repository'], issue_number=20, head=candidate['head'],
+    expected = dict(repository=packet['repository'], issue_number=task['issue'], head=candidate['head'],
                     tree=candidate['tree'], base='main', goal=fingerprint(goal))
     return finish_result(packet, recovery, ports, guard, result, expected, no_changes=True)
 
 
 def finish_result(packet, recovery, ports, guard, result, expected, *, no_changes=False, remote=None, recheck=None):
     """Shared CI and Issue closeout after either verified unchanged main or our merge."""
-    run = packet['tasks'][0]['run']
+    task = task_for(packet, ports.candidate['goal']['issue_number'])
+    run = task['run']
     goal, candidate, receipt = ports.candidate['goal'], result['candidate'], result['evidence']
     window = QueueWindow(recovery, packet, run, repository=packet['repository'])
 
@@ -51,7 +56,7 @@ def finish_result(packet, recovery, ports, guard, result, expected, *, no_change
 
     ci = TimedCI(MainCI(packet['repository'], {int(k): v for k, v in packet['main_ci'].items()},
                        lambda path: request('GET', path)), window)
-    issue_remote = GitHubIssueCloseout(goal, issue_node_id=packet['tasks'][0]['node_id'],
+    issue_remote = GitHubIssueCloseout(goal, issue_node_id=task['node_id'],
         body=ports.candidate['issue_body'], checked=[], owner=packet['owner'],
         claim_id=candidate['claim']['claim_id'], request=request, recovery=recovery,
         reconcile_merged_close=not no_changes)
