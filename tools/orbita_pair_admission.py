@@ -61,7 +61,8 @@ def check_permission(packet, permission):
 
 def launch_pair(packet, state, *, ports=None):
     recovery = Recovery(state)
-    key = 'queue-admission:' + packet['tasks'][0]['run']
+    active = packet['tasks'][int((recovery.progress(packet['tasks'][0]['run']) or {}).get('next_action') == 'dispatched')]
+    key = 'queue-admission:' + active['run']
     digest = fingerprint(packet)
     saved = recovery.progress(key)
     if saved is not None and saved['packet'] != digest:
@@ -74,7 +75,7 @@ def launch_pair(packet, state, *, ports=None):
             raise ScopeStop('queue_live_disabled')
         if saved is not None and saved['status'] == 'completed':
             from tools.cycle_recovery import completion_ready
-            completed = recovery.progress(packet['tasks'][0]['run'])
+            completed = recovery.progress(active['run'])
             stopped = recovery.progress('queue-window:' + packet['tasks'][0]['run'] + ':stop')
             if stopped is not None:
                 raise ScopeStop(stopped['reason'])
@@ -82,9 +83,11 @@ def launch_pair(packet, state, *, ports=None):
                 raise ScopeStop('queue_completion_unconfirmed')
             # Historical readback grants no new effects or next-task admission.
             return saved
+        from tools.orbita_operator_adapters import task_base
+        revision, tree = task_base(packet, active, recovery)
         if ports is None:
             from tools.orbita_pair_runtime import default_pair_ports
-            ports = default_pair_ports(packet)
+            ports = default_pair_ports(packet, task=active, base=(revision, tree))
         permission = None if ports is None else json.loads(canonical(ports.permission()))
         check_permission(packet, permission)
         identity = {k: packet[k] for k in ('operator_commit', 'runtime_image', 'skills_bundle',
@@ -94,15 +97,15 @@ def launch_pair(packet, state, *, ports=None):
         binding = dict(packet=digest, permission=fingerprint(permission))
         if recovery.initial_progress(key + ':binding', binding) != binding:
             raise ScopeStop('queue_admission_binding_changed')
-        window = QueueWindow(recovery, packet, packet['tasks'][0]['run'], repository=packet['repository'])
+        window = QueueWindow(recovery, packet, active['run'], repository=packet['repository'])
         previous = recovery.progress(window.key)
         if (previous is not None and previous.get('binding') != window.binding
                 or previous is None and any(recovery.progress('orbita-window:' + t['run']) is not None
                                             for t in packet['tasks'])):
             raise ScopeStop('queue_admission_legacy_state')
         window.start()
-        progress = recovery.progress('profile:' + packet['tasks'][0]['run']) or {}
-        if not progress.get('claim_started'):
+        progress = recovery.progress('profile:' + active['run']) or {}
+        if active['issue'] == 20 and not progress.get('claim_started'):
             sources = read_sources(packet, ports.github)
             if (fingerprint(sources) != packet['source_digest']
                     or sources['bodies'] != [task['body_sha256'] for task in packet['tasks']]):
@@ -120,6 +123,8 @@ def launch_pair(packet, state, *, ports=None):
                 stopped = recovery.progress(key)
                 if stopped is not None and stopped['status'] == 'stopped':
                     raise ScopeStop(stopped['reason'])
+                if task_base(packet, active, recovery) != (revision, tree):
+                    raise ScopeStop('queue_predecessor_unconfirmed')
                 current = json.loads(canonical(ports.permission()))
                 check_permission(packet, current)
                 if current != permission or ports.identity() != identity:
@@ -134,17 +139,17 @@ def launch_pair(packet, state, *, ports=None):
                             or row['state'] != 'open' and not (
                                 task['issue'] == 20 and row['state'] == 'closed'
                                 and row.get('state_reason') == 'completed'
-                                and close_intended(recovery, task['run']))
+                                and (active['issue'] == 21 or close_intended(recovery, task['run'])))
                             or not isinstance(row['body'], str)
                             or sha256(row['body'].encode()).hexdigest() != task['body_sha256']):
                         raise ScopeStop('queue_source_identity_changed')
                 main = ports.github(['--method', 'GET', 'repos/' + packet['repository'] + '/commits/main'])
-                if (main['sha'] != packet['initial_revision']
-                        or main['commit']['tree']['sha'] != packet['initial_tree']):
+                if (main['sha'] != revision
+                        or main['commit']['tree']['sha'] != tree):
                     from tools.orbita_pair_pr import own_merged_main
-                    if not own_merged_main(packet, recovery, ports, main):
+                    if active['issue'] != 20 or not own_merged_main(packet, recovery, ports, main):
                         raise ScopeStop('queue_source_base_changed')
-                claim = (recovery.progress('profile:' + packet['tasks'][0]['run']) or {}).get('claim')
+                claim = (recovery.progress('profile:' + active['run']) or {}).get('claim')
                 if claim is not None:
                     from tools.claim_issue import verify_owned_claim
                     verify_owned_claim(claim, ports.github)
@@ -152,8 +157,8 @@ def launch_pair(packet, state, *, ports=None):
                 window.remaining()
                 return True
             from tools.orbita_pair_candidate import run_candidate
-            pending = recovery.progress('queue-completion-result:' + packet['tasks'][0]['run'])
-            if pending is not None:
+            pending = recovery.progress('queue-completion-result:' + active['run'])
+            if pending is not None and active['issue'] == 20:
                 if pending['candidate']['changed_paths']:
                     from tools.orbita_pair_publication import complete_changed
                     result = complete_changed(packet, recovery, ports, guard, pending)
@@ -161,19 +166,19 @@ def launch_pair(packet, state, *, ports=None):
                     from tools.orbita_pair_closeout import complete_unchanged
                     result = complete_unchanged(packet, recovery, ports, guard, pending)
             else:
-                result = run_candidate(packet, recovery, ports, guard)
+                result = run_candidate(packet, recovery, ports, guard, task=active)
     except (ScopeStop, pilot.PilotStop) as error:
         result = dict(status='stopped', reason=str(error), packet=digest, authorized=False)
     except (Diagnostic, OSError, ValueError, KeyError, TypeError, AttributeError):
         result = dict(status='stopped', reason='queue_admission_unconfirmed', packet=digest, authorized=False)
     if result['status'] == 'stopped':
-        completed = recovery.progress(packet['tasks'][0]['run'])
+        completed = recovery.progress(active['run'])
         if completed is not None:
             result['completion'] = completed
         from tools.orbita_pair_it import read_it_evidence
         from tools.orbita_pair_evidence import read_result_evidence
-        result.update(read_it_evidence(recovery, packet['tasks'][0]['run']))
-        proof = read_result_evidence(recovery, packet['tasks'][0]['run'])
+        result.update(read_it_evidence(recovery, active['run']))
+        proof = read_result_evidence(recovery, active['run'])
         if proof and proof['evidence']['binding']['tree'] == result.get('candidate', {}).get('tree'):
             result.update(proof)
     return recovery.progress(key, result, terminal_status='stopped')

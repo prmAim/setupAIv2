@@ -34,7 +34,9 @@ def private_bytes(path):
         return stream.read()
 
 
-def default_pair_ports(packet):
+def default_pair_ports(packet, *, task=None, base=None):
+    task = task or packet['tasks'][0]
+    revision, tree = base or (packet['initial_revision'], packet['initial_tree'])
     if not ROOT.exists():
         return None
     if (os.name != 'posix' or ROOT.resolve() != ROOT or not ROOT.is_dir()
@@ -64,7 +66,8 @@ def default_pair_ports(packet):
 
     guard()  # No credential or transport is touched without this admission.
     inputs = read('candidate.json')
-    if inputs['packet'] != fingerprint(packet):
+    if (inputs['packet'] != fingerprint(packet) or inputs['goal']['issue_number'] != task['issue']
+            or inputs['goal']['revision'] != revision):
         raise ScopeStop('queue_adapter_inputs_changed')
     encoded = read('base.json')
     if (not isinstance(encoded, dict) or set(encoded) != {'files', 'modes'}
@@ -72,15 +75,15 @@ def default_pair_ports(packet):
             or any(not isinstance(p, str) or not isinstance(data, str) for p, data in encoded['files'].items())):
         raise ScopeStop('queue_adapter_inputs_changed')
     baseline = {p: base64.b64decode(data, validate=True) for p, data in encoded['files'].items()}
-    if tree_id(baseline, encoded['modes']) != packet['initial_tree']:
+    if tree_id(baseline, encoded['modes']) != tree:
         raise ScopeStop('queue_adapter_inputs_changed')
     candidate = dict(baseline=baseline, modes=encoded['modes'], goal=inputs['goal'],
         issue_body=private_bytes(ROOT / 'issue.md').decode(), bundle=BUNDLE,
         parent_date=inputs['parent_date'], corrections=inputs.get('corrections', []))
     token = private_bytes(TOKEN_PATH).decode().strip()
     prefix = 'repos/' + packet['repository']
-    task = packet['tasks'][0]
-    marker = f'<!-- setupai:claim v1 {packet["repository"]}#20 {task["run"]} {packet["owner"]} -->'
+    claim_path = prefix + '/issues/' + str(task['issue']) + '/comments'
+    marker = f'<!-- setupai:claim v1 {packet["repository"]}#{task["issue"]} {task["run"]} {packet["owner"]} -->'
     owner_verified = False
     from tools.orbita_pair_routes import PublicationRoutes
     publication_routes = PublicationRoutes(packet)
@@ -102,7 +105,7 @@ def default_pair_ports(packet):
             allowed = (variables.get('owner') == 'prmAim' and variables.get('repo') == 'orbita'
                        and variables.get('number') in (20, 21))
         else:
-            allowed = method == 'POST' and path == prefix + '/issues/20/comments' and payload == dict(body=marker)
+            allowed = method == 'POST' and path == claim_path and payload == dict(body=marker)
             if completion:
                 allowed = (
                     method == 'POST' and path == prefix + '/issues/20/comments'
@@ -127,9 +130,9 @@ def default_pair_ports(packet):
 
     source = OperatorGitHub(request, packet['owner'])
     def post(repo, number, body):
-        if repo != packet['repository'] or number != 20 or body != marker:
+        if repo != packet['repository'] or number != task['issue'] or body != marker:
             raise ScopeStop('queue_github_route_denied')
-        return request('POST', prefix + '/issues/20/comments', dict(body=body))
+        return request('POST', claim_path, dict(body=body))
 
     def optional(name):
         try:
@@ -144,6 +147,6 @@ def default_pair_ports(packet):
                            post=post, candidate=candidate, it=it,
                            evidence=SimpleNamespace(read=lambda: optional('evidence.json')),
                            publication=SimpleNamespace(request=lambda method, path, payload=None:
-                               request(method, path, payload, publication=True)),
+                               request(method, path, payload, publication=True)) if task['issue'] == 20 else None,
                            completion=SimpleNamespace(request=lambda method, path, payload=None:
-                               request(method, path, payload, completion=True)))
+                               request(method, path, payload, completion=True)) if task['issue'] == 20 else None)

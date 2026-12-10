@@ -1,8 +1,10 @@
-# Отчёты доказательств кандидата Orbita #20
+# Отчёты доказательств кандидатов Orbita #20 и #21
 
 Контракт [#133](https://github.com/prmAim/setupAIv2/issues/133), часть
 [#129](https://github.com/prmAim/setupAIv2/issues/129). Это обработка доказательств
 до публикации и завершения Issue. Сам документ не разрешает модель, IT или пару.
+Расширение [#136](https://github.com/prmAim/setupAIv2/issues/136) применяет тот же
+обработчик, историю и независимое ревью к матрице трёх критериев #21.
 
 ## Вход и происхождение
 
@@ -21,7 +23,8 @@
 | `history` | Объект исторических доказательств по имени observation; может быть пустым |
 
 Каждый элемент `reports` содержит ровно `observation`, `source`, `data`, `urls`.
-`source=postgresql` для сохранённых счёта/UUID; для остальных — `simulator`.
+Для #20 `source=postgresql` для сохранённых счёта/UUID; для остальных — `simulator`.
+Источники #21 указаны в отдельной таблице ниже.
 `urls` — непустой список HTTPS-ссылок на исходные доказательства. Дубликат имени,
 неизвестное имя, чужой context, producer или digest стадии останавливают обработку.
 Текущий допустимый IT-grant проверяется существующим маршрутом перед этой стадией.
@@ -65,6 +68,48 @@ boolean не считается числом. Неизвестное поле н
 `max_age`, не задают новую торговую политику: источник обязан связать их с проверенным
 кодом и командой, reviewer получает это дерево целиком. Общий GREEN и XML
 не заполняют ни одну строку таблицы.
+
+## Журнал и восстановление #21
+
+Штатный вход выбирает #21 только из сохранённого `dispatched` предшественника.
+Существующие `confirmed_predecessor`, `task_base` и `QueueWindow` проверяют
+closeout/readback, назначение run и подтверждённые SHA/tree. #136 потребляет
+эту передачу; её создание и автоматическая композиция пары остаются в #137.
+Операторские candidate/base/issue, IT-grant и evidence должны относиться к #21.
+Новая factory, claim, IT context, матрица и evidence digest используют собственный
+run #21. Итог этого среза — `evidence_ready`, `partial` либо `stopped`;
+publication/closeout/handoff #21 закрыты, даже при наличии соответствующих портов.
+
+Ниже — сценарные измерения. `*_seq` — неотрицательные порядковые номера событий
+одной трассы; `*_deadline` — целые отметки времени одного сценария. Они не
+задают новую торговую политику. Счётчики накопительные, включая рестарты.
+PostgreSQL-отчёты включают связанные независимые наблюдения имитатора.
+Все поля строки обязательны; общий PASS или verdict модели не заменяет их.
+
+| Observation | Source | Поля `data` и правило |
+| --- | --- | --- |
+| `intent_reserve_before_send` | postgresql | `intent_seq`, `reserve_seq`, `sending_seq` строго меньше `commit_seq`, который строго меньше `post_seq` |
+| `unknown_send_commit_reconcile` | postgresql | `send_response_lost=commit_response_lost=true`; `reconcile_seq<next_action_seq`; `durable_posts=observed_posts=restart_posts=1`; `state=partial` |
+| `stream_snapshot_both_orders` | postgresql | `stream_first` и `snapshot_first` содержат `posts=1`, `trades=2`, `position=filled_units>0`, `reserve=remaining_reserve>0`; сценарий начинается с нулевой позиции |
+| `independent_send_trade_position_reserve` | postgresql | `simulator_posts=db_posts=1`, `simulator_trades=db_trades=2`; `position=initial_position+filled_units`, `filled_units>0`; `0<consumed_reserve<initial_reserve`, `reserve=initial_reserve-consumed_reserve` |
+| `original_active_deadline` | simulator | `restart_at<original_deadline=restored_deadline=cancel_at` |
+| `fill_during_cancel` | postgresql | `cancel_seq<fill_seq<cancelled_seq`; `final_units=before_units+fill_units`, `fill_units>0`; `0<consumed_reserve<reserve_before`; `released_reserve=reserve_before-consumed_reserve` |
+| `resource_opposing_contention` | simulator | `granted_reserves` — минимум два положительных резерва, сумма не больше `available`; `competing_requests>accepted_requests=len(granted_reserves)`; `opposing_while_active_posts=0` |
+| `a222_instrument_wait` | simulator | `wait_instrument=blocked_instrument`, другой `other_instrument`; `blocked_posts=0`, `other_posts>0` |
+| `proven_order_continue` | simulator | `proof_seq<resume_seq`; `expected_units=observed_units>0`; `posts=1` |
+| `75_72_pause` | simulator | `expected_units=75`, `observed_units=72`, `paused=true`, `posts=0` |
+| `missed_0200_single_recalculation` | postgresql | `schedule=02:00 Europe/Moscow`; `due_deadlines` — минимум два возрастающих положительных срока без повторов; `completed_deadline` равен последнему; `recalculations=restart_recalculations=1` |
+| `atomic_mode_completed_deadline` | postgresql | Непустые `mode_tx=deadline_tx=recalculation_tx`; `mode=active`, `completed_deadline=latest_due>0` |
+| `before_after_commit` | postgresql | `before={mode:waiting, completed_deadline:<latest_due, recalculations:0}`; `after={mode:active, completed_deadline:latest_due, recalculations:1}` |
+| `lost_commit_response` | postgresql | `response_lost=true`, `reconcile_seq<action_seq`; `durable_recalculations=restart_recalculations=1`; `durable_deadline=restored_deadline>0` |
+| `manual_stop_restart` | postgresql | `before_mode=first_restart_mode=second_restart_mode=stopped`; `first_recalculations=second_recalculations=1`; `posts=cancels=0` |
+| `db_failure_no_send_cancel` | simulator | `db_available=false`; `attempted_posts>0`, `attempted_cancels>0`; фактические `posts=cancels=0` |
+
+Историческое принятие частичного исполнения остаётся в `accepted` критерия 21.1.
+История #20 отвергается; история прежнего дерева #21 требует полной проверки
+code/dependencies/tests по общему контракту ниже. Текущий FAIL имеет приоритет.
+Это формат импорта операторских измерений, а не утверждение о наличии экспортера
+таких отчётов в Orbita. Офлайн-фикстуры не доказывают живую приёмку.
 
 ## История и границы заключения
 

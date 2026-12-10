@@ -47,19 +47,22 @@ def prepare_candidate(recovery, run, role, goal, tools, snapshot, bound, correct
     return result
 
 
-def run_candidate(packet, recovery, ports, guard):
+def run_candidate(packet, recovery, ports, guard, *, task=None):
     from tools.orbita_operator_adapters import assemble_queue_candidate
     from tools.orbita_pair_provider import PairEngineeringRole
 
+    from tools.orbita_operator_adapters import task_base
+    task = task or packet['tasks'][0]
+    revision, _ = task_base(packet, task, recovery)
     inputs = ports.candidate
     from tools.orbita_pair_evidence import require_known_review
-    require_known_review(recovery, packet['tasks'][0]['run'])
+    require_known_review(recovery, task['run'])
     from tools.orbita_pair_it import read_it_evidence
-    prior = read_it_evidence(recovery, packet['tasks'][0]['run'])
+    prior = read_it_evidence(recovery, task['run'])
     if any(stage.get('status') == 'unknown' for stage in prior.get('it', {}).get('stages', [])):
         raise ScopeStop('queue_it_outcome_unknown')
-    if (inputs['goal'].get('revision') != packet['initial_revision']
-            or inputs['goal'].get('issue_number') != 20):
+    if (inputs['goal'].get('revision') != revision
+            or inputs['goal'].get('issue_number') != task['issue']):
         raise ScopeStop('queue_adapter_inputs_changed')
     role = PairEngineeringRole(inputs['bundle'], guard)
     def forbidden_runner(*args, **kwargs):
@@ -70,7 +73,7 @@ def run_candidate(packet, recovery, ports, guard):
         github=ports.github, post=ports.post, runner=forbidden_runner, before_it=True,
         corrections=inputs.get('corrections', ()),
         permission=lambda phase, *_: guard() if phase in ('claim', 'engineering') else False)
-    result = cycle.run(packet['tasks'][0]['run'])
+    result = cycle.run(task['run'], task=cycle.project.queue_window.expected_task() if task['issue'] == 21 else None)
     if result.get('stop_reason') == 'claim_unconfirmed':
         return dict(status='claim_unconfirmed', reason='claim_unconfirmed', authorized=False,
                     packet=fingerprint(packet), closed_stages=['model', 'it', 'publication', 'closeout', 'handoff'])
@@ -87,11 +90,11 @@ def run_candidate(packet, recovery, ports, guard):
     if result['status'] == 'it_passed' and getattr(ports, 'evidence', None) is not None:
         from tools.orbita_pair_evidence import assess_result
         result = assess_result(cycle, ports.evidence, guard, result)
-    if (result['status'] == 'evidence_ready' and not candidate['changed_paths']
+    if (task['issue'] == 20 and result['status'] == 'evidence_ready' and not candidate['changed_paths']
             and getattr(ports, 'completion', None) is not None):
         from tools.orbita_pair_closeout import complete_unchanged
         result = complete_unchanged(packet, recovery, ports, guard, result)
-    elif (result['status'] == 'evidence_ready' and candidate['changed_paths']
+    elif (task['issue'] == 20 and result['status'] == 'evidence_ready' and candidate['changed_paths']
             and getattr(ports, 'publication', None) is not None):
         from tools.orbita_pair_publication import complete_changed
         result = complete_changed(packet, recovery, ports, guard, result)
