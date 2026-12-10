@@ -248,6 +248,8 @@ def test_default_cli_includes_scoped_publication_transport(tmp_path, monkeypatch
         assert token == 'fixture-token'
         if path == 'user':
             return dict(type='User', id=packet['owner'])
+        if '/issues?state=' in path:
+            return []  # This stage fixture intentionally has no next task.
         if path == 'graphql' and ('repository(owner:' in payload['query'] or 'markPullRequestReady' in payload['query']):
             return ports.publication.request(method, path, payload)
         if any(s in path for s in ('/pulls', '/git/matching-refs', '/git/commits', '/git/trees', '/git/refs', '/rules/', '/check-runs')):
@@ -260,7 +262,8 @@ def test_default_cli_includes_scoped_publication_transport(tmp_path, monkeypatch
     with contextlib.redirect_stdout(output):
         code = orbita_operator.main(['queue-packet', 'launch', '--packet', str(packet_file), '--state', str(state)])
     result = json.loads(output.getvalue())
-    assert code == 0 and result['status'] == 'completed', result
+    assert code == 1 and result['status'] == 'stopped', result
+    assert result['reason'] == 'queue_empty'
     assert observed['effects'] == ['ref', 'pr', 'ready', 'merge']
     assert remote.effects == ['claim', 'comment', 'close']
 

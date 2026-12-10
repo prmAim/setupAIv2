@@ -1,17 +1,17 @@
 """Durable delivery of the controller-selected second task of a sealed pair."""
 from tools.cycle_next import NextWork
-from tools.cycle_recovery import fingerprint
+from tools.cycle_recovery import canonical, fingerprint
 from tools.orbita_operator_queue import ScopeStop
 from tools.orbita_queue_window import QueueWindow
 from tools.select_issue import select
 from tools.cycle_recovery import Recovery, completion_ready
-from tools.orbita_pair_admission import check_permission
+from tools.orbita_pair_admission import check_permission, operator_identity
 from tools import orbita_pilot_worker as clock
 
 
 class PairReceiver:
     def __init__(self, recovery, packet):
-        self.recovery, self.packet = recovery, packet
+        self.recovery = recovery
         self.operation = packet['tasks'][0]['run'] + ':dispatch'
         self.task = dict(repository=packet['repository'], issue_number=21,
                          run_id=packet['tasks'][1]['run'], ready=True)
@@ -46,6 +46,7 @@ def handoff(packet, recovery, ports, guard, result):
 def second_inputs(packet, recovery, ports):
     """Build only from the confirmed predecessor package and fresh second Issue."""
     import base64
+    import json
     from tools.orbita_operator_adapters import task_base
     from tools.orbita_queue_evidence import matrix
     from tools.project_gate import tree_id
@@ -55,11 +56,11 @@ def second_inputs(packet, recovery, ports):
     files = {p: base64.b64decode(b, validate=True) for p, b in package['files'].items()}
     if tree_id(files, package['modes']) != tree:
         raise ScopeStop('queue_confirmed_tree_changed')
-    check_permission(packet, ports.permission())
-    binding = dict(packet=fingerprint(packet), permission=fingerprint(ports.permission()))
+    permission = json.loads(canonical(ports.permission()))
+    check_permission(packet, permission)
+    binding = dict(packet=fingerprint(packet), permission=fingerprint(permission))
     if (recovery.progress('queue-admission:' + packet['tasks'][0]['run'] + ':binding') != binding
-            or ports.identity() != {k: packet[k] for k in ('operator_commit', 'runtime_image', 'skills_bundle',
-                                                         'runner_image', 'engine_image', 'engine_images')}):
+            or ports.identity() != operator_identity(packet)):
         raise ScopeStop('queue_admission_binding_changed')
     prefix = 'repos/' + packet['repository']
     issue = ports.github(['--method', 'GET', prefix + '/issues/21'])
@@ -134,6 +135,10 @@ def continue_pair(packet, state, *, ports=None):
         result = dict(status='stopped', reason=str(error), authorized=False)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         result = dict(status='stopped', reason='queue_second_factory_unconfirmed', authorized=False)
+    for task in packet['tasks'][len(results):]:
+        prior = recovery.progress('queue-admission:' + task['run'])
+        results.append({k: v for k, v in prior.items() if k != 'pair'} if prior else
+                       dict(status='not_started', issue=task['issue'], run=task['run']))
     receiver = PairReceiver(recovery, packet)
     completions = [recovery.progress(t['run']) or {} for t in packet['tasks']]
     dispatches = int(receiver.observe(receiver.operation) == fingerprint(receiver.task))

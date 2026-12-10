@@ -9,6 +9,28 @@ from test_orbita_pair_second_evidence import measurement_document
 import pytest
 
 
+def enable_second_publication(packet, ports, second, state, *, first_changed=False):
+    from test_orbita_pair_publication import publication_ports
+    base = 'e' * 40 if first_changed else packet['initial_revision']
+    runs = [dict(id=i, workflow_id=int(k), path=v, repository=dict(full_name=packet['repository']),
+        head_sha=base, head_branch='main', event='push', run_attempt=1,
+        status='completed', conclusion='success', html_url=f'https://github.com/prmAim/orbita/actions/runs/{i}')
+        for i, (k, v) in enumerate(packet['main_ci'].items(), 100)]
+    original = ports.completion.request
+    def request(method, path, payload=None):
+        if '/actions/runs' in path:
+            return dict(total_count=len(runs), workflow_runs=runs) if '?' in path else next(
+                r for r in runs if path.endswith('/' + str(r['id'])))
+        return original(method, path, payload)
+    ports.completion.request = request
+    baseline = ports.candidate['baseline']
+    if first_changed:
+        baseline = baseline | {packet['tasks'][0]['profile']['writable_files'][0]: b'class Changed {}\n'}
+    _, _, _, _, published, _ = publication_ports(packet, ports, second, state, [], runs, number=21,
+                                               base=base, baseline=baseline)
+    return published
+
+
 def test_completed_first_task_dispatches_before_second_admission(tmp_path, monkeypatch):
     packet, ports, remote, runners, state, calls, runs = closeout_fixture(tmp_path, monkeypatch)
     # The second task is selected by the controller from fresh GitHub reads.
@@ -166,7 +188,6 @@ def test_second_requires_own_grant_current_main_and_profile(tmp_path, monkeypatc
 
 @pytest.mark.parametrize('first_changed', [False, True])
 def test_second_changed_result_publishes_on_confirmed_base(tmp_path, monkeypatch, first_changed):
-    from test_orbita_pair_publication import publication_ports
     packet, ports, first, second, runners, state, records = unchanged_pair(tmp_path, monkeypatch, first_changed=first_changed)
     ports.replacement = 'class SecondChanged {}\n'
     waiting = launch_pair(packet, state, ports=ports)
@@ -176,23 +197,7 @@ def test_second_changed_result_publishes_on_confirmed_base(tmp_path, monkeypatch
     assert checked['status'] == 'partial', checked
     document = measurement_document(checked)
     ports.evidence.read = lambda: document
-    runs = [dict(id=i, workflow_id=int(k), path=v, repository=dict(full_name=packet['repository']),
-        head_sha=packet['initial_revision'], head_branch='main', event='push', run_attempt=1,
-        status='completed', conclusion='success', html_url=f'https://github.com/prmAim/orbita/actions/runs/{i}')
-        for i, (k, v) in enumerate(packet['main_ci'].items(), 100)]
-    completion = ports.completion.request
-    def request(method, path, payload=None):
-        if '/actions/runs' in path:
-            return dict(total_count=len(runs), workflow_runs=runs) if '?' in path else next(
-                r for r in runs if path.endswith('/' + str(r['id'])))
-        return completion(method, path, payload)
-    ports.completion.request = request
-    base = 'e' * 40 if first_changed else packet['initial_revision']
-    baseline = ports.candidate['baseline']
-    if first_changed:
-        baseline = baseline | {packet['tasks'][0]['profile']['writable_files'][0]: b'class Changed {}\n'}
-    _, _, _, _, published, _ = publication_ports(packet, ports, second, state, [], runs, number=21,
-                                               base=base, baseline=baseline)
+    published = enable_second_publication(packet, ports, second, state, first_changed=first_changed)
     result = launch_pair(packet, state, ports=ports)
     assert result['status'] == 'completed', result
     assert result['completion']['merge_commit'] == 'd' * 40
@@ -202,7 +207,6 @@ def test_second_changed_result_publishes_on_confirmed_base(tmp_path, monkeypatch
 
 def test_default_cli_publishes_second_changed_result_in_its_own_scope(tmp_path, monkeypatch):
     from pair_cli_fixture import cli_fixture
-    from test_orbita_pair_publication import publication_ports
     packet, ports, first, second, runners, state, records = unchanged_pair(tmp_path, monkeypatch)
     ports.replacement = 'class SecondChanged {}\n'
     invoke, write, calls = cli_fixture(tmp_path, monkeypatch, packet, ports, state)
@@ -213,18 +217,7 @@ def test_default_cli_publishes_second_changed_result_in_its_own_scope(tmp_path, 
     write('21-it-review.json', records['review'])
     _, checked = invoke()
     write('21-evidence.json', measurement_document(checked))
-    runs = [dict(id=i, workflow_id=int(k), path=v, repository=dict(full_name=packet['repository']),
-        head_sha=packet['initial_revision'], head_branch='main', event='push', run_attempt=1,
-        status='completed', conclusion='success', html_url=f'https://github.com/prmAim/orbita/actions/runs/{i}')
-        for i, (k, v) in enumerate(packet['main_ci'].items(), 100)]
-    original = ports.completion.request
-    def request(method, path, payload=None):
-        if '/actions/runs' in path:
-            return dict(total_count=len(runs), workflow_runs=runs) if '?' in path else next(
-                r for r in runs if path.endswith('/' + str(r['id'])))
-        return original(method, path, payload)
-    ports.completion.request = request
-    _, _, _, _, published, _ = publication_ports(packet, ports, second, state, [], runs, number=21)
+    published = enable_second_publication(packet, ports, second, state)
     code, result = invoke()
     assert code == 0 and result['status'] == 'completed', result.get('reason')
     assert published['effects'] == ['ref', 'pr', 'ready', 'merge']
@@ -277,6 +270,21 @@ def test_default_cli_builds_second_without_second_candidate_files(tmp_path, monk
     assert code == 0 and result['status'] == 'completed', result
     assert first.effects == second.effects == ['claim', 'comment', 'close']
     assert invoke() == (code, result)
+
+
+def test_second_correction_uses_own_operator_input_and_requires_new_it(tmp_path, monkeypatch):
+    from pair_cli_fixture import cli_fixture
+    packet, ports, first, second, runners, state, records = unchanged_pair(tmp_path, monkeypatch)
+    invoke, write, calls = cli_fixture(tmp_path, monkeypatch, packet, ports, state)
+    _, waiting = invoke()
+    assert waiting['status'] == 'waiting_it', waiting.get('reason')
+    ports.replacement = 'class CorrectedSecond {}\n'
+    write('21-corrections.json', [dict(tree=waiting['candidate']['tree'], feedback='Correct second candidate')])
+    code, corrected = invoke()
+    assert code == 0 and corrected['status'] == 'waiting_it', corrected.get('reason')
+    assert corrected['candidate']['tree'] != waiting['candidate']['tree']
+    assert corrected['it']['binding'] != waiting['it']['binding']
+    assert len(runners) == 2 and second.effects == ['claim']
 
 
 def test_cli_pair_resumes_in_new_process_without_repeating_dispatch_or_claim(tmp_path):
@@ -336,6 +344,66 @@ def test_pair_report_exposes_counts_and_original_windows(tmp_path, monkeypatch):
     assert len(result['pair']['windows']) == 2
 
 
+@pytest.mark.parametrize('first_changed,second_changed', [(False, False), (False, True), (True, False), (True, True)])
+def test_all_outcomes_start_from_clean_journal_through_default_cli(tmp_path, monkeypatch, first_changed, second_changed):
+    from pair_cli_fixture import cli_fixture
+    from test_orbita_pair_evidence import reports_for
+    from tools.orbita_pair_admission import read_sources
+    from tools.cycle_recovery import fingerprint
+    packet, ports, first, second, runners, _, records = unchanged_pair(
+        tmp_path, monkeypatch, first_changed=first_changed)
+    # Discard the staging fixture's journal and all external history. The CLI
+    # must perform both selections, claims, native model stages and IT itself.
+    (tmp_path / 'clean').mkdir()
+    state = tmp_path / 'clean' / 'controller.sqlite'
+    assert not state.exists()
+    for remote in (first, second):
+        remote.comments.clear()
+        remote.effects.clear()
+        remote.issue.update(state='open', state_reason=None)
+    runners.clear()
+    ports.http_calls.clear()
+    ports.review_contexts.clear()
+    ports.replacements = {20: 'class Changed {}\n' if first_changed else 'class Fixture {}\n',
+                          21: 'class SecondChanged {}\n' if second_changed else 'class Fixture {}\n'}
+    packet['source_digest'] = fingerprint(read_sources(packet, ports.github))
+    ports.permission()['packet'] = fingerprint(packet)
+    invoke, write, calls = cli_fixture(tmp_path, monkeypatch, packet, ports, state)
+    write('it-grant.json', None)
+    write('it-review.json', None)
+    write('evidence.json', None)
+    code, waiting = invoke()
+    assert code == 0 and waiting['status'] == 'waiting_it', waiting.get('reason')
+    assert waiting['candidate']['claim']['number'] == 20 and runners == []
+    approve(packet, waiting['it'], records)
+    write('it-grant.json', records['grant'])
+    write('it-review.json', records['review'])
+    _, checked = invoke()
+    assert checked['status'] == 'partial', checked.get('reason')
+    write('evidence.json', reports_for(checked))
+    code, waiting = invoke()
+    assert code == 0 and waiting['status'] == 'waiting_it', waiting.get('reason')
+    assert waiting['candidate']['claim']['number'] == 21
+    assert waiting['it']['context']['base_revision'] == ('e' * 40 if first_changed else packet['initial_revision'])
+    approve(packet, waiting['it'], records)
+    write('21-it-grant.json', records['grant'])
+    write('21-it-review.json', records['review'])
+    _, checked = invoke()
+    assert checked['status'] == 'partial', checked.get('reason')
+    write('21-evidence.json', measurement_document(checked))
+    if second_changed:
+        enable_second_publication(packet, ports, second, state, first_changed=first_changed)
+    code, result = invoke()
+    assert code == 0 and result['status'] == 'completed', result.get('reason')
+    assert first.effects == second.effects == ['claim', 'comment', 'close']
+    assert len(runners) == 4
+    assert result['pair']['counters'] == dict(claims=2, dispatches=1,
+        publications=int(first_changed) + int(second_changed), merges=int(first_changed) + int(second_changed), closed=2)
+    assert [r['completion']['outcome'] for r in result['pair']['results']] == [
+        'merged' if first_changed else 'no_changes', 'merged' if second_changed else 'no_changes']
+    assert invoke() == (code, result)
+
+
 @pytest.mark.parametrize('damage', ['receiver', 'first-result', 'permission'])
 def test_changed_handoff_binding_blocks_second_effects(tmp_path, monkeypatch, damage):
     from tools.cycle_recovery import Recovery
@@ -356,3 +424,5 @@ def test_changed_handoff_binding_blocks_second_effects(tmp_path, monkeypatch, da
     assert result['status'] == 'stopped', result
     assert len(runners) == 2 and second.effects == ['claim']
     assert launch_pair(packet, state, ports=ports) == result
+    assert len(result['pair']['results']) == 2
+    assert result['pair']['results'][1]['candidate'] == waiting['candidate']

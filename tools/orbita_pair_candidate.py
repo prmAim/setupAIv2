@@ -1,4 +1,4 @@
-"""Trusted first-task composition; each stage retains its own admission boundary."""
+"""Trusted pair-task composition; each stage retains its own admission boundary."""
 import json
 from pathlib import Path
 

@@ -1,4 +1,4 @@
-"""Fixed write families for the pair's first task, never a general GitHub proxy."""
+"""Fixed write families for the current pair task, never a general GitHub proxy."""
 import re
 
 from tools.orbita_pair_pr import PAIR_QUERY
@@ -15,7 +15,6 @@ class PublicationRoutes:
         self.pr = None
 
     def allows(self, method, path, payload):
-        p = self.packet
         if method == 'GET':
             return path.startswith(self.prefix) and payload is None
         if not isinstance(payload, dict):

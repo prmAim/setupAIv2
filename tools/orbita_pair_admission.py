@@ -11,6 +11,11 @@ from tools.orbita_queue_window import QueueWindow
 from tools.select_issue import Diagnostic, ineligibility
 
 
+def operator_identity(packet):
+    return {k: packet[k] for k in ('operator_commit', 'runtime_image', 'skills_bundle',
+                                  'runner_image', 'engine_image', 'engine_images')}
+
+
 def read_sources(packet, github):
     """Fresh reads, including the selector's complete provenance and comments."""
     reads = []
@@ -91,8 +96,7 @@ def launch_task(packet, state, *, ports=None, advance=False):
             ports = default_pair_ports(packet, task=active, base=(revision, tree))
         permission = None if ports is None else json.loads(canonical(ports.permission()))
         check_permission(packet, permission)
-        identity = {k: packet[k] for k in ('operator_commit', 'runtime_image', 'skills_bundle',
-                                         'runner_image', 'engine_image', 'engine_images')}
+        identity = operator_identity(packet)
         if ports.identity() != identity:
             raise ScopeStop('queue_operator_identity_changed')
         binding = dict(packet=digest, permission=fingerprint(permission))

@@ -15,7 +15,7 @@ from tools.cycle_recovery import fingerprint
 from tools.deerflow_skills import bundle_digest
 from tools.orbita_operator_github import OperatorGitHub
 from tools.orbita_operator_queue import ScopeStop
-from tools.orbita_pair_admission import check_permission
+from tools.orbita_pair_admission import check_permission, operator_identity
 from tools.project_gate import tree_id
 from tools.select_issue import unique_object
 
@@ -57,8 +57,7 @@ def default_pair_ports(packet, *, task=None, base=None, candidate=None):
             raise ScopeStop('queue_operator_identity_changed')
         return deployed
 
-    expected = {k: packet[k] for k in ('operator_commit', 'runtime_image', 'skills_bundle',
-                                      'runner_image', 'engine_image', 'engine_images')}
+    expected = operator_identity(packet)
     def guard():
         check_permission(packet, permission())
         if identity() != expected:
@@ -143,6 +142,10 @@ def default_pair_ports(packet, *, task=None, base=None, candidate=None):
             return read(('21-' if task['issue'] == 21 else '') + name)
         except FileNotFoundError:
             return None
+
+    if task['issue'] == 21:
+        corrections = optional('corrections.json')
+        candidate = candidate | dict(corrections=[] if corrections is None else corrections)
 
     from tools.verify_orbita_postgres import run_reviewed
     it = SimpleNamespace(grant=lambda: optional('it-grant.json'),

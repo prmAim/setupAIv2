@@ -1,4 +1,4 @@
-"""Shared exact-main CI and closeout for both reviewed first-task outcomes."""
+"""Shared exact-main CI and closeout for both reviewed outcomes of either task."""
 from pathlib import Path
 
 from tools.claim_issue import locked

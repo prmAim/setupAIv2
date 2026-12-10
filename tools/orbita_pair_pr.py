@@ -1,4 +1,4 @@
-"""Exact first-task PR identity; the legacy #64 reader keeps its fixed scope."""
+"""Exact pair-task PR identity; the legacy #64 reader keeps its fixed scope."""
 import re
 
 from tools.orbita_operator_queue import ScopeStop

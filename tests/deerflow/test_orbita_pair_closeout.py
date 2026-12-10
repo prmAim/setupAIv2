@@ -140,6 +140,8 @@ def test_default_cli_supplies_completion_transports(tmp_path, monkeypatch):
         assert token == 'fixture-token'
         if path == 'user':
             return dict(type='User', id=packet['owner'])
+        if '/issues?state=' in path:
+            return []  # This stage fixture intentionally has no next task.
         return ports.completion.request(method, path, payload)
     monkeypatch.setattr('tools.cycle_closeout_https._request', transport)
     packet_file = tmp_path / 'packet.json'
@@ -150,8 +152,9 @@ def test_default_cli_supplies_completion_transports(tmp_path, monkeypatch):
             code = orbita_operator.main(['queue-packet', 'launch', '--packet', str(packet_file), '--state', str(state)])
         return code, json.loads(output.getvalue())
     code, result = invoke()
-    assert code == 0 and result['status'] == 'completed', result
-    assert completion_ready(result['completion'])
+    assert code == 1 and result['status'] == 'stopped', result
+    assert result['reason'] == 'queue_empty'
+    assert completion_ready(Recovery(state).progress('queue-handoff-result:' + packet['tasks'][0]['run'])['completion'])
     assert invoke() == (code, result)
     assert remote.effects == ['claim', 'comment', 'close']
 
