@@ -90,7 +90,8 @@ def pair_fixture(tmp_path, monkeypatch):
                            arguments=json.dumps(dict(paths=[dependency])))]
         elif outputs[-1]['call_id'] == 'read':
             observed.append(json.loads(outputs[-1]['output']))
-            edits = {path: ports.replacement or edited[path].decode()}
+            target = getattr(ports, 'candidate_path', path)
+            edits = {target: ports.replacement or edited[target].decode()}
             if ports.mixed_write:
                 edits[dependency] = 'Forbidden'
             answer = None

@@ -7,6 +7,19 @@ from decimal import Decimal, DecimalException, ROUND_CEILING, ROUND_FLOOR, local
 import re
 
 
+POSTGRES_OBSERVATIONS = frozenset({
+    'saved_account_uuid_request', 'intent_reserve_before_send', 'unknown_send_commit_reconcile',
+    'stream_snapshot_both_orders', 'independent_send_trade_position_reserve',
+    'fill_during_cancel',
+    'missed_0200_single_recalculation', 'atomic_mode_completed_deadline',
+    'before_after_commit', 'lost_commit_response', 'manual_stop_restart',
+})
+
+
+def measurement_source(name):
+    return 'postgresql' if name in POSTGRES_OBSERVATIONS else 'simulator'
+
+
 def number(value):
     if type(value) is not int and not (isinstance(value, str)
             and re.fullmatch(r'-?\d{1,18}(?:\.\d{1,9})?', value)):
@@ -94,4 +107,76 @@ def _measured(name, d):
                 and count(d['stream_units']) == count(d['compared_units']) == d['stage_lots'] * d['lot_size'])
     if name == 'partial_cancel_reject_unknown':
         return all(d[k] == v for k, v in dict(partial='partial', cancel='cancelled', reject='rejected', missing='unknown').items())
+    if name == 'intent_reserve_before_send':
+        return (count(d['intent_seq']) < count(d['commit_seq']) < count(d['post_seq'])
+                and count(d['reserve_seq']) < d['commit_seq'] and count(d['sending_seq']) < d['commit_seq'])
+    if name == 'unknown_send_commit_reconcile':
+        return (d['send_response_lost'] is True and d['commit_response_lost'] is True
+                and count(d['reconcile_seq']) < count(d['next_action_seq'])
+                and count(d['durable_posts']) == count(d['observed_posts']) == count(d['restart_posts']) == 1
+                and d['state'] == 'partial')
+    if name == 'stream_snapshot_both_orders':
+        return (count(d['filled_units']) > 0 and number(d['remaining_reserve']) > 0
+                and all(count(d[order]['posts']) == 1 and count(d[order]['trades']) == 2
+                    and count(d[order]['position']) == d['filled_units']
+                    and number(d[order]['reserve']) == number(d['remaining_reserve'])
+                    for order in ('stream_first', 'snapshot_first')))
+    if name == 'independent_send_trade_position_reserve':
+        return (count(d['simulator_posts']) == count(d['db_posts']) == 1
+                and count(d['simulator_trades']) == count(d['db_trades']) == 2
+                and count(d['filled_units']) > 0
+                and count(d['position']) == count(d['initial_position']) + d['filled_units']
+                and 0 < number(d['consumed_reserve']) < number(d['initial_reserve'])
+                and number(d['reserve']) == number(d['initial_reserve']) - number(d['consumed_reserve']))
+    if name == 'original_active_deadline':
+        return (count(d['restart_at']) < count(d['original_deadline']) == count(d['restored_deadline'])
+                and count(d['cancel_at']) == d['original_deadline'])
+    if name == 'fill_during_cancel':
+        return (count(d['cancel_seq']) < count(d['fill_seq']) < count(d['cancelled_seq'])
+                and count(d['fill_units']) > 0
+                and count(d['final_units']) == count(d['before_units']) + d['fill_units']
+                and 0 < number(d['consumed_reserve']) < number(d['reserve_before'])
+                and number(d['released_reserve']) == number(d['reserve_before']) - number(d['consumed_reserve']))
+    if name == 'resource_opposing_contention':
+        reserves = d['granted_reserves']
+        return (isinstance(reserves, list) and len(reserves) >= 2
+                and all(number(r) > 0 for r in reserves)
+                and 0 < sum(number(r) for r in reserves) <= number(d['available'])
+                and count(d['competing_requests']) > count(d['accepted_requests']) == len(reserves)
+                and count(d['opposing_while_active_posts']) == 0)
+    if name == 'a222_instrument_wait':
+        return (label(d['wait_instrument']) and d['wait_instrument'] == d['blocked_instrument']
+                and label(d['other_instrument']) and d['other_instrument'] != d['wait_instrument']
+                and count(d['blocked_posts']) == 0 and count(d['other_posts']) > 0)
+    if name == 'proven_order_continue':
+        return (count(d['proof_seq']) < count(d['resume_seq'])
+                and count(d['expected_units']) == count(d['observed_units']) > 0 and count(d['posts']) == 1)
+    if name == '75_72_pause':
+        return (count(d['expected_units']) == 75 and count(d['observed_units']) == 72
+                and d['paused'] is True and count(d['posts']) == 0)
+    if name == 'missed_0200_single_recalculation':
+        due = d['due_deadlines']
+        return (d['schedule'] == '02:00 Europe/Moscow' and isinstance(due, list) and len(due) >= 2
+                and all(count(v) > 0 for v in due) and due == sorted(set(due))
+                and count(d['completed_deadline']) == due[-1]
+                and count(d['recalculations']) == count(d['restart_recalculations']) == 1)
+    if name == 'atomic_mode_completed_deadline':
+        return (label(d['mode_tx']) and d['mode_tx'] == d['deadline_tx'] == d['recalculation_tx']
+                and d['mode'] == 'active' and count(d['completed_deadline']) == count(d['latest_due']) > 0)
+    if name == 'before_after_commit':
+        before, after = d['before'], d['after']
+        return (before['mode'] == 'waiting' and after['mode'] == 'active'
+                and count(before['completed_deadline']) < count(after['completed_deadline']) == count(d['latest_due'])
+                and count(before['recalculations']) == 0 and count(after['recalculations']) == 1)
+    if name == 'lost_commit_response':
+        return (d['response_lost'] is True and count(d['reconcile_seq']) < count(d['action_seq'])
+                and count(d['durable_recalculations']) == count(d['restart_recalculations']) == 1
+                and count(d['durable_deadline']) == count(d['restored_deadline']) > 0)
+    if name == 'manual_stop_restart':
+        return (all(d[k] == 'stopped' for k in ('before_mode', 'first_restart_mode', 'second_restart_mode'))
+                and count(d['first_recalculations']) == count(d['second_recalculations']) == 1
+                and count(d['posts']) == count(d['cancels']) == 0)
+    if name == 'db_failure_no_send_cancel':
+        return (d['db_available'] is False and count(d['attempted_posts']) > 0 and count(d['attempted_cancels']) > 0
+                and count(d['posts']) == count(d['cancels']) == 0)
     return False

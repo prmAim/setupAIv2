@@ -2,7 +2,7 @@
 import json
 
 from tools.cycle_recovery import canonical, fingerprint
-from tools.orbita_pair_observations import measured
+from tools.orbita_pair_observations import measured, measurement_source
 from tools.orbita_operator_queue import ScopeStop
 from tools.orbita_queue_evidence import evaluate, matrix
 from tools.select_issue import unique_object
@@ -38,12 +38,13 @@ def valid_review(receipt, saved):
 
 def assess_result(cycle, ports, guard, result):
     project, recovery = cycle.project, cycle.recovery
-    rows = matrix(20)
-    binding = dict(repository=project.packet['repository'], issue=20,
+    number = project.queue_window.number
+    rows = matrix(number)
+    binding = dict(repository=project.packet['repository'], issue=number,
         run=project.queue_window.run, head=result['candidate']['head'],
         tree=result['candidate']['tree'], criteria=fingerprint(rows))
-    if (binding['head'] == project.packet['initial_revision']
-            and binding['tree'] == project.packet['initial_tree']):
+    if (binding['head'] == cycle.revision
+            and binding['tree'] == project.draft.profile.project_tree):
         binding['main_sha'] = binding['head']
     document = json.loads(canonical(ports.read()))
     observations, history = read_measurements(document, result, binding, rows)
@@ -81,7 +82,7 @@ def read_measurements(document, result, binding, rows):
                 or report['observation'] in observations):
             raise ScopeStop('queue_measurement_report_invalid')
         name = report['observation']
-        source = 'postgresql' if name == 'saved_account_uuid_request' else 'simulator'
+        source = measurement_source(name)
         passed = report['source'] == source and measured(name, report['data'])
         observations[name] = dict(binding=binding, status='passed' if passed else 'failed', scope='synthetic',
                                   urls=report['urls'])
