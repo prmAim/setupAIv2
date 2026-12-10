@@ -11,7 +11,8 @@ from tools.select_issue import REPOSITORY
 class GitHubIssueCloseout:
     journaled_writes = True
 
-    def __init__(self, goal, *, issue_node_id, body, checked, owner, claim_id, request, recovery):
+    def __init__(self, goal, *, issue_node_id, body, checked, owner, claim_id, request, recovery,
+                 reconcile_merged_close=False):
         repo, number = goal['repository'], goal['issue_number']
         if (not REPOSITORY.fullmatch(repo) or type(number) is not int or number <= 0
                 or not isinstance(issue_node_id, str) or not issue_node_id
@@ -25,6 +26,7 @@ class GitHubIssueCloseout:
         self.node, self.body, self.checked = issue_node_id, body, list(checked)
         self.owner, self.claim_id = owner, claim_id
         self.request, self.recovery = request, recovery
+        self.reconcile_merged_close = reconcile_merged_close
 
     def _issue(self, row):
         if (not isinstance(row, dict) or 'pull_request' in row
@@ -90,7 +92,8 @@ class GitHubIssueCloseout:
         saved = self.recovery.progress(self._receipt_key(operation))
         run, separator, kind = operation.rpartition(':closeout:')
         progress = self.recovery.progress(run) if separator and kind == 'close' else None
-        if saved is not None or not progress or progress.get('outcome') != 'no_changes':
+        if saved is not None or not progress or not (progress.get('outcome') == 'no_changes'
+                or self.reconcile_merged_close and progress.get('outcome') == 'merged'):
             return saved
         payload = dict(state='closed', state_reason='completed')
         binding = operation_binding(progress['closeout']['binding'], kind, payload, completion_sha(progress))

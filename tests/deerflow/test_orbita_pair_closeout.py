@@ -10,9 +10,9 @@ from tools.orbita_queue_evidence import matrix
 from tools.cycle_recovery import completion_ready
 
 
-def closeout_fixture(tmp_path, monkeypatch, *, previous=None):
+def closeout_fixture(tmp_path, monkeypatch, *, previous=None, changed=False):
     packet, ports, remote, runners, records = it_fixture(tmp_path, monkeypatch)
-    ports.replacement = 'class Fixture {}\n'
+    ports.replacement = None if changed else 'class Fixture {}\n'
     ports.candidate['goal']['criteria'] = [r['criterion'] for r in matrix(20)]
     original = ports.github
     def github(args):

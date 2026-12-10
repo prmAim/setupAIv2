@@ -114,18 +114,11 @@ def test_default_cli_builds_real_github_and_model_adapters(tmp_path, monkeypatch
     assert sum(c[:2] == ('rm', '-fv') for c in commands) == 2
     assert sum(c[:2] == ('network', 'rm') for c in commands) == 2
     assert not any(v in ('-v', '--volume', '--mount') for c in commands for v in c)
-    from test_orbita_pair_evidence import reports_for, approved_review
-    (root / 'evidence.json').write_text(json.dumps(reports_for(checked)))
-    (root / 'evidence.json').chmod(0o600)
-    services.result_review = approved_review
-    output = io.StringIO()
-    with contextlib.redirect_stdout(output):
-        code = orbita_operator.main(['queue-packet', 'launch', '--packet', str(packet_file),
-                                    '--state', str(state / 'controller.sqlite')])
-    sufficient = json.loads(output.getvalue())
-    assert code == 0 and sufficient['status'] == 'evidence_ready', sufficient
-    assert sufficient['closed_stages'] == ['publication', 'closeout', 'handoff']
-    assert len(services.review_contexts) == 1
+    # This admission/broker fixture deliberately has incomplete observations.
+    # Complete evidence now continues into publication; that default CLI path
+    # is exercised by test_default_cli_includes_scoped_publication_transport.
+    assert checked['closed_stages'] == ['publication', 'closeout', 'handoff']
+    assert services.review_contexts == []
     from tools.orbita_operator_queue import ScopeStop
     adapter = runtime.default_pair_ports(packet)
     before = list(calls)
@@ -145,7 +138,7 @@ def test_default_cli_builds_real_github_and_model_adapters(tmp_path, monkeypatch
     assert stopped['status'] == 'stopped'
     (root / 'approval.json').write_bytes(approval)
     assert invoke() == stopped
-    assert calls == before and len(services.http_calls) == 5
+    assert calls == before and len(services.http_calls) == 4
     script = '''import json, sys
 from pathlib import Path
 from tools import orbita_operator, orbita_operator_packet as packets, orbita_pair_runtime as runtime
