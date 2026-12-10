@@ -48,6 +48,7 @@ RED → GREEN зафиксированы последовательно:
 новый процесс сохраняет stop до коррекции, без повторной модели или IT.
 
 - Host prerequisites и environment: PASS. Host suite: 292 tests, OK, skipped=22 (Linux-only).
+- Целевой `tests/deerflow/test_orbita_pair_second_evidence.py`: 24 passed, 124.07 s после исправления тестового helper.
 - Первый sandbox-запуск host suite был непригоден: preflight отказал в доступе к дочернему Python/TEMP; повтор с успешным preflight прошёл.
 - Repository docs, compileall, структура плана и `git diff --check`: PASS.
 - Сверка плана с GitHub: PASS неатомарного readback; это не приёмка критериев.
@@ -81,6 +82,8 @@ RED → GREEN зафиксированы последовательно:
 неблокирующее замечание к тройной сборке тестового отчёта. Сборка вынесена в
 `measurement_document` с глубоким копированием измерений для каждого вызывающего.
 Production-код после ревью не менялся. Тесты reviewer — NOT_RUN.
+Повторный read-only просмотр `e97a742` подтвердил устранение замечания,
+новых замечаний нет.
 
 ## Граница результата
 
