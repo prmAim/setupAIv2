@@ -2,7 +2,7 @@
 from types import SimpleNamespace
 
 from test_orbita_pair_it import it_fixture, approve
-from tools.orbita_pair_admission import launch_pair
+from tools.orbita_pair_admission import launch_task as launch_pair
 from tools.cycle_recovery import fingerprint
 import json
 import pytest

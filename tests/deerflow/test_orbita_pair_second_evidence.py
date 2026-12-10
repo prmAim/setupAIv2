@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from test_orbita_pair_it import it_fixture, approve
 from test_orbita_pair_evidence import approved_review
 from tools.cycle_recovery import Recovery, fingerprint
-from tools.orbita_pair_admission import launch_pair
+from tools.orbita_pair_admission import launch_task as launch_pair
 from tools.orbita_queue_window import QueueWindow
 from tools.orbita_queue_evidence import matrix
 from tools.project_gate import tree_id

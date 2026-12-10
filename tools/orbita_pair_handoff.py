@@ -1,0 +1,150 @@
+"""Durable delivery of the controller-selected second task of a sealed pair."""
+from tools.cycle_next import NextWork
+from tools.cycle_recovery import fingerprint
+from tools.orbita_operator_queue import ScopeStop
+from tools.orbita_queue_window import QueueWindow
+from tools.select_issue import select
+from tools.cycle_recovery import Recovery, completion_ready
+from tools.orbita_pair_admission import check_permission
+from tools import orbita_pilot_worker as clock
+
+
+class PairReceiver:
+    def __init__(self, recovery, packet):
+        self.recovery, self.packet = recovery, packet
+        self.operation = packet['tasks'][0]['run'] + ':dispatch'
+        self.task = dict(repository=packet['repository'], issue_number=21,
+                         run_id=packet['tasks'][1]['run'], ready=True)
+
+    def observe(self, operation):
+        if operation != self.operation:
+            raise ScopeStop('queue_task_limit')
+        return self.recovery.progress('queue-receiver:' + operation)
+
+    def deliver(self, operation, task):
+        if operation != self.operation or task != self.task:
+            raise ScopeStop('queue_task_limit')
+        binding = fingerprint(task)
+        if self.recovery.initial_progress('queue-receiver:' + operation, binding) != binding:
+            raise ScopeStop('queue_dispatch_binding_changed')
+
+
+def handoff(packet, recovery, ports, guard, result):
+    run = packet['tasks'][0]['run']
+    recovery.initial_progress('queue-handoff-result:' + run, result)
+    window = QueueWindow(recovery, packet, run, repository=packet['repository'])
+    profile = dict(version=2, repo=packet['repository'], base='main', order='number_ascending',
+                   trusted_user_ids=[packet['owner']], required_skills=[], required_mcp=[])
+    def choose():
+        return window.selection(select(['orbita'], {'orbita': profile}, ports.github))
+    progress = NextWork(choose, PairReceiver(recovery, packet), guard).finish(
+        recovery, run, result['completion'])
+    completed = result | dict(completion=progress)
+    return completed | dict(pair=dict(results=[completed], dispatches=int(progress['next_action'] == 'dispatched')))
+
+
+def second_inputs(packet, recovery, ports):
+    """Build only from the confirmed predecessor package and fresh second Issue."""
+    import base64
+    from tools.orbita_operator_adapters import task_base
+    from tools.orbita_queue_evidence import matrix
+    from tools.project_gate import tree_id
+    task = packet['tasks'][1]
+    revision, tree = task_base(packet, task, recovery)
+    package = recovery.read(packet['tasks'][0]['run'] + ':candidate:' + tree)
+    files = {p: base64.b64decode(b, validate=True) for p, b in package['files'].items()}
+    if tree_id(files, package['modes']) != tree:
+        raise ScopeStop('queue_confirmed_tree_changed')
+    check_permission(packet, ports.permission())
+    binding = dict(packet=fingerprint(packet), permission=fingerprint(ports.permission()))
+    if (recovery.progress('queue-admission:' + packet['tasks'][0]['run'] + ':binding') != binding
+            or ports.identity() != {k: packet[k] for k in ('operator_commit', 'runtime_image', 'skills_bundle',
+                                                         'runner_image', 'engine_image', 'engine_images')}):
+        raise ScopeStop('queue_admission_binding_changed')
+    prefix = 'repos/' + packet['repository']
+    issue = ports.github(['--method', 'GET', prefix + '/issues/21'])
+    commit = ports.github(['--method', 'GET', prefix + '/git/commits/' + revision])
+    if commit['sha'] != revision or commit['tree']['sha'] != tree:
+        raise ScopeStop('queue_source_base_changed')
+    goal = dict(repository=packet['repository'], issue_number=21, revision=revision,
+                goal=(issue.get('title') or 'Orbita #21') + '\n' + issue['body'], criteria=[r['criterion'] for r in matrix(21)],
+                constraints=['Sealed Orbita pair; no third task or night execution.'], decisions=[])
+    inputs = dict(baseline=files, modes=package['modes'], goal=goal, issue_body=issue['body'],
+                  bundle=ports.candidate['bundle'], parent_date=commit['committer']['date'], corrections=[])
+    return inputs
+
+
+def continue_pair(packet, state, *, ports=None):
+    from copy import copy
+    from tools.orbita_pair_admission import launch_task
+    recovery = Recovery(state)
+    key = 'queue-pair-entry:' + packet['tasks'][0]['run']
+    saved = recovery.progress(key)
+    if saved and saved['packet'] != fingerprint(packet):
+        return dict(status='stopped', reason='queue_admission_binding_changed', authorized=False)
+    if saved and saved['status'] == 'stopped':
+        return saved
+    if saved and saved['status'] == 'completed':
+        receiver = PairReceiver(recovery, packet)
+        if (len(saved['pair']['results']) == 2
+                and receiver.observe(receiver.operation) == fingerprint(receiver.task)
+                and all(completion_ready(r.get('completion')) and r['completion'] == recovery.progress(t['run'])
+                        for t, r in zip(packet['tasks'], saved['pair']['results'], strict=True))):
+            return saved
+        return recovery.progress(key, saved | dict(status='stopped', reason='queue_completion_unconfirmed'))
+    results = []
+    try:
+        first = recovery.progress('queue-admission:' + packet['tasks'][0]['run'])
+        previous = recovery.progress(packet['tasks'][0]['run']) or {}
+        if previous.get('next_action') != 'dispatched':
+            first = launch_task(packet, state, ports=ports, advance=True)
+        elif first is None or first.get('status') != 'completed':
+            # A crash can occur after delivery but before the admission result is saved.
+            confirmed = recovery.progress('queue-handoff-result:' + packet['tasks'][0]['run'])
+            if confirmed is None or not completion_ready(confirmed.get('completion')):
+                raise ScopeStop('queue_predecessor_unconfirmed')
+            first = confirmed | dict(completion=previous)
+        if first is None:
+            raise ScopeStop('queue_predecessor_unconfirmed')
+        results.append({k: v for k, v in first.items() if k != 'pair'})
+        previous = recovery.progress(packet['tasks'][0]['run']) or {}
+        if previous.get('next_action') == 'dispatched':
+            receiver = PairReceiver(recovery, packet)
+            if (not completion_ready(previous) or first.get('completion') != previous
+                    or first.get('packet') != fingerprint(packet)
+                    or receiver.observe(receiver.operation) != fingerprint(receiver.task)):
+                raise ScopeStop('queue_predecessor_unconfirmed')
+            if ports is None:
+                from tools.orbita_pair_runtime import default_pair_ports
+                ports = default_pair_ports(packet)
+                inputs = second_inputs(packet, recovery, ports)
+                ports = default_pair_ports(packet, task=packet['tasks'][1],
+                    base=(inputs['goal']['revision'], previous['binding']['expected']['tree']), candidate=inputs)
+            else:
+                inputs = second_inputs(packet, recovery, ports)
+                ports = copy(ports)
+                ports.candidate = inputs
+            result = launch_task(packet, state, ports=ports)
+            results.append(result)
+        else:
+            result = first
+            if result['status'] == 'completed':
+                result = result | dict(status='stopped', reason=previous.get('stop_reason') or 'queue_handoff_unconfirmed')
+    except (ScopeStop, clock.PilotStop) as error:
+        result = dict(status='stopped', reason=str(error), authorized=False)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        result = dict(status='stopped', reason='queue_second_factory_unconfirmed', authorized=False)
+    receiver = PairReceiver(recovery, packet)
+    completions = [recovery.progress(t['run']) or {} for t in packet['tasks']]
+    dispatches = int(receiver.observe(receiver.operation) == fingerprint(receiver.task))
+    counters = dict(dispatches=dispatches,
+        claims=sum(bool((recovery.progress('profile:' + t['run']) or {}).get('claim')) for t in packet['tasks']),
+        publications=sum(recovery.progress('queue-publication:' + t['run']) is not None for t in packet['tasks']),
+        merges=sum(c.get('merge') == 'merged' for c in completions),
+        closed=sum(completion_ready(c) and c['closeout']['complete'] for c in completions))
+    result = result | dict(packet=fingerprint(packet), pair=dict(results=results,
+        dispatches=dispatches, counters=counters, limits=packet['limits'],
+        windows=[dict(issue=t['issue'], run=t['run'], interval=recovery.progress('orbita-window:' + t['run']))
+                 for t in packet['tasks']], pair_window=recovery.progress('queue-window:' + packet['tasks'][0]['run']),
+        skills_bundle=packet['skills_bundle'], night_enabled=False))
+    return recovery.progress(key, result, terminal_status='stopped')

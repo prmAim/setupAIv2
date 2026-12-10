@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from test_orbita_pair_it import it_fixture, approve
 from test_orbita_pair_evidence import reports_for, approved_review
-from tools.orbita_pair_admission import launch_pair
+from tools.orbita_pair_admission import launch_task as launch_pair
 from tools.orbita_queue_evidence import matrix
 from tools.cycle_recovery import completion_ready
 

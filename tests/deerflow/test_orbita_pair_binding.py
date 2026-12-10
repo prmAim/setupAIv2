@@ -1,6 +1,6 @@
 """Trusted candidate inputs remain tied to the admitted base and task."""
 from test_orbita_pair_candidate import pair_fixture
-from tools.orbita_pair_admission import launch_pair
+from tools.orbita_pair_admission import launch_task as launch_pair
 import pytest
 
 

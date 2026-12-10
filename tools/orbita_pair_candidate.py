@@ -90,11 +90,11 @@ def run_candidate(packet, recovery, ports, guard, *, task=None):
     if result['status'] == 'it_passed' and getattr(ports, 'evidence', None) is not None:
         from tools.orbita_pair_evidence import assess_result
         result = assess_result(cycle, ports.evidence, guard, result)
-    if (task['issue'] == 20 and result['status'] == 'evidence_ready' and not candidate['changed_paths']
+    if (result['status'] == 'evidence_ready' and not candidate['changed_paths']
             and getattr(ports, 'completion', None) is not None):
         from tools.orbita_pair_closeout import complete_unchanged
         result = complete_unchanged(packet, recovery, ports, guard, result)
-    elif (task['issue'] == 20 and result['status'] == 'evidence_ready' and candidate['changed_paths']
+    elif (result['status'] == 'evidence_ready' and candidate['changed_paths']
             and getattr(ports, 'publication', None) is not None):
         from tools.orbita_pair_publication import complete_changed
         result = complete_changed(packet, recovery, ports, guard, result)

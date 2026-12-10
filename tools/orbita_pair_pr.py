@@ -10,16 +10,18 @@ PAIR_QUERY = QUERY.replace('mergedBy { login }', 'author { databaseId } mergedBy
 
 
 class PairPublishedPR(PublishedOrbitaPR):
-    def __init__(self, packet, request):
+    def __init__(self, packet, request, *, task=None, revision=None):
         super().__init__(None, transport=request)
         self.packet = packet
+        self.task = task or packet['tasks'][0]
+        self.revision = revision or packet['initial_revision']
 
     def read(self, expected, run, revision):
         packet = self.packet
         number = expected['pr']
-        if (expected['repository'] != packet['repository'] or expected['issue_number'] != 20
-                or expected['base'] != 'main' or run != packet['tasks'][0]['run']
-                or revision != packet['initial_revision'] or type(number) is not int or number <= 0
+        if (expected['repository'] != packet['repository'] or expected['issue_number'] != self.task['issue']
+                or expected['base'] != 'main' or run != self.task['run']
+                or revision != self.revision or type(number) is not int or number <= 0
                 or not re.fullmatch('[a-f0-9]{40}', expected['head'])):
             raise ScopeStop('queue_published_pr_changed')
         repo = self.graph(PAIR_QUERY, dict(number=number))['repository']
@@ -27,7 +29,7 @@ class PairPublishedPR(PublishedOrbitaPR):
         if (repo['nameWithOwner'] != packet['repository'] or pr['number'] != number
                 or (pr['headRepository'] or {}).get('nameWithOwner') != packet['repository']
                 or (pr['author'] or {}).get('databaseId') != packet['owner']
-                or pr['headRefName'] != 'setupai/20-' + run or pr['headRefOid'] != expected['head']
+                or pr['headRefName'] != 'setupai/' + str(self.task['issue']) + '-' + run or pr['headRefOid'] != expected['head']
                 or pr['baseRefName'] != 'main'
                 or pr['commits']['nodes'] != [dict(commit=dict(oid=expected['head'], tree=dict(oid=expected['tree'])))]
                 or pr['state'] != 'MERGED' and pr['baseRefOid'] != revision):
@@ -42,16 +44,19 @@ class PairPublishedPR(PublishedOrbitaPR):
         return pr, repo['viewerPermission']
 
 
-def own_merged_main(packet, recovery, ports, main):
+def own_merged_main(packet, recovery, ports, main, *, task=None):
     """Accept advanced main only after our intent and authenticated exact PR readback."""
     from tools.cycle_recovery import fingerprint
-    run = packet['tasks'][0]['run']
+    from tools.orbita_operator_adapters import task_base
+    task = task or packet['tasks'][0]
+    revision, _ = task_base(packet, task, recovery)
+    run = task['run']
     saved = recovery.progress('queue-publication:' + run)
     if saved is None:
         return False
     expected = saved['expected']
     if not recovery.effect_reserved(run + ':merge', fingerprint(expected)):
         return False
-    pr, _ = PairPublishedPR(packet, ports.publication.request).read(expected, run, packet['initial_revision'])
+    pr, _ = PairPublishedPR(packet, ports.publication.request, task=task, revision=revision).read(expected, run, revision)
     return (pr['state'] == 'MERGED' and main['sha'] == pr['mergeCommit']['oid']
             and main['commit']['tree']['sha'] == expected['tree'])

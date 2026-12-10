@@ -18,21 +18,24 @@ def complete_changed(packet, recovery, ports, guard, result):
 
 
 def _complete_changed(packet, recovery, ports, guard, result):
-    run = packet['tasks'][0]['run']
+    from tools.orbita_operator_packet import task_for
+    from tools.orbita_operator_adapters import task_base
+    task = task_for(packet, ports.candidate['goal']['issue_number'])
+    run = task['run']
+    revision, base_tree = task_base(packet, task, recovery)
     candidate = result['candidate']
     guard()
     from tools.orbita_pair_evidence import valid_review
     from tools.orbita_queue_evidence import matrix
-    if (not candidate['changed_paths'] or candidate['head'] == packet['initial_revision']
-            or ports.candidate['goal']['criteria'] != [r['criterion'] for r in matrix(20)]
+    if (not candidate['changed_paths'] or candidate['head'] == revision
+            or ports.candidate['goal']['criteria'] != [r['criterion'] for r in matrix(task['issue'])]
             or not all(r['met'] is True for r in result['evidence']['evidence'].values())
             or not valid_review(result['evidence'], recovery.progress(
                 'queue-candidate-review:' + run + ':' + candidate['tree']))):
         raise ScopeStop('queue_publication_binding_changed')
     if recovery.initial_progress('queue-completion-result:' + run, result) != result:
         raise ScopeStop('queue_completion_result_changed')
-    profile = QueuePublicationProfile(packet['initial_revision'], packet['initial_tree'],
-                                      canonical(packet), packet['runner_image'])
+    profile = QueuePublicationProfile(revision, base_tree, canonical(packet), packet['runner_image'], task['issue'])
     package = recovery.read(run + ':candidate:' + candidate['tree'])
     files = {p: base64.b64decode(b, validate=True) for p, b in package['files'].items()}
     if package['goal'] != ports.candidate['goal']:
@@ -51,7 +54,7 @@ def _complete_changed(packet, recovery, ports, guard, result):
         return answer
     publisher = GitHubDrafts(profile, None, None, request=request)
     draft = Draft(profile, None, None, None, publisher, Path(recovery.path).parent / 'pair-draft.sqlite')
-    engineering = dict(tree=candidate['tree'], pr_body='Pair task #20; candidate ' + candidate['head'],
+    engineering = dict(tree=candidate['tree'], pr_body='Pair task #' + str(task['issue']) + '; candidate ' + candidate['head'],
         checks=[dict(evidence=dict(full=result['it']['checks'] | dict(context=result['it']['context'])))])
     draft = draft.with_candidate(ports.candidate['baseline'], files, package['modes'], engineering)
     def authorize(*args):
@@ -67,7 +70,7 @@ def _complete_changed(packet, recovery, ports, guard, result):
             raise ScopeStop('queue_publication_' + report['status'])
         if report['head'] != candidate['head'] or report['tree'] != candidate['tree']:
             raise ScopeStop('queue_publication_binding_changed')
-        expected = dict(repository=packet['repository'], issue_number=20,
+        expected = dict(repository=packet['repository'], issue_number=task['issue'],
             pr=int(report['pr'].rsplit('/', 1)[1]), head=candidate['head'], tree=candidate['tree'],
             base='main', goal=fingerprint(ports.candidate['goal']))
         saved = recovery.initial_progress(key, dict(report=report, expected=expected))
@@ -77,7 +80,7 @@ def _complete_changed(packet, recovery, ports, guard, result):
     from tools.orbita_pr_gate import OrbitaMergeGate
     project = SimpleNamespace(draft=draft, baseline=ports.candidate['baseline'], files=lambda: files,
         file_modes=package['modes'], role=PairEngineeringRole(ports.candidate['bundle'], guard),
-        published_pr=PairPublishedPR(packet, request))
+        published_pr=PairPublishedPR(packet, request, task=task, revision=revision))
     gate = OrbitaMergeGate(project, recovery, run, expected, ports.candidate['goal'], lambda _: guard())
     def reviewed():
         row = window.observe('pr', expected['head'], gate.review, lambda r: r['ci_passed'])
