@@ -45,6 +45,14 @@ SAMPLES = {
 }
 
 
+def measurement_document(result):
+    return dict(schema=1, context=result['it']['context'],
+        stage_report=fingerprint(result['it']['checks']['reports'][-1]),
+        producer='orbita-simulator-postgres-v1', history={}, reports=[dict(observation=name,
+            source=source, data=json.loads(json.dumps(data)), urls=['https://example.test/issue21/report'])
+            for name, (source, data) in SAMPLES.items()])
+
+
 def checked_second(tmp_path, monkeypatch):
     packet, ports, remote, runners, records, state = second_fixture(tmp_path, monkeypatch)
     waiting = launch_pair(packet, state, ports=ports)
@@ -52,11 +60,7 @@ def checked_second(tmp_path, monkeypatch):
     approve(packet, waiting['it'], records)
     checked = launch_pair(packet, state, ports=ports)
     assert checked['status'] == 'partial', checked
-    document = dict(schema=1, context=checked['it']['context'],
-        stage_report=fingerprint(checked['it']['checks']['reports'][-1]),
-        producer='orbita-simulator-postgres-v1', history={}, reports=[dict(observation=name,
-            source=source, data=json.loads(json.dumps(data)), urls=['https://example.test/issue21/report'])
-            for name, (source, data) in SAMPLES.items()])
+    document = measurement_document(checked)
     ports.evidence.read = lambda: document
     return packet, ports, remote, runners, state, document
 
@@ -207,11 +211,7 @@ def test_default_cli_accepts_only_confirmed_second_inputs(tmp_path, monkeypatch)
     write('it-review.json', records['review'])
     _, checked = invoke()
     assert checked['status'] == 'partial', checked
-    write('evidence.json', dict(schema=1, context=checked['it']['context'],
-        stage_report=fingerprint(checked['it']['checks']['reports'][-1]),
-        producer='orbita-simulator-postgres-v1', history={}, reports=[dict(observation=name,
-            source=source, data=data, urls=['https://example.test/issue21/report'])
-            for name, (source, data) in SAMPLES.items()]))
+    write('evidence.json', measurement_document(checked))
     code, result = invoke()
     assert code == 0 and result['status'] == 'evidence_ready', result
     assert result['evidence']['binding']['issue'] == 21
@@ -374,11 +374,7 @@ def second_process(root, action):
             waiting = launch_pair(packet, state, ports=ports)
             approve(packet, waiting['it'], records)
             result = launch_pair(packet, state, ports=ports)
-            document = dict(schema=1, context=result['it']['context'],
-                stage_report=fingerprint(result['it']['checks']['reports'][-1]),
-                producer='orbita-simulator-postgres-v1', history={}, reports=[dict(observation=name,
-                    source=source, data=data, urls=['https://example.test/issue21/report'])
-                    for name, (source, data) in SAMPLES.items()])
+            document = measurement_document(result)
             (root / 'reports.json').write_text(json.dumps(document))
             (root / 'remote.json').write_text(json.dumps(dict(comments=remote.comments, effects=remote.effects)))
         else:
