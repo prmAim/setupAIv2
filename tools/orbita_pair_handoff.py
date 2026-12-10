@@ -97,11 +97,11 @@ def continue_pair(packet, state, *, ports=None):
     try:
         first = recovery.progress('queue-admission:' + packet['tasks'][0]['run'])
         previous = recovery.progress(packet['tasks'][0]['run']) or {}
+        confirmed = recovery.progress('queue-handoff-result:' + packet['tasks'][0]['run'])
         if previous.get('next_action') != 'dispatched':
             first = launch_task(packet, state, ports=ports, advance=True)
-        elif first is None or first.get('status') != 'completed':
+        elif first is None or first.get('status') != 'completed' or first == confirmed:
             # A crash can occur after delivery but before the admission result is saved.
-            confirmed = recovery.progress('queue-handoff-result:' + packet['tasks'][0]['run'])
             if confirmed is None or not completion_ready(confirmed.get('completion')):
                 raise ScopeStop('queue_predecessor_unconfirmed')
             first = confirmed | dict(completion=previous)
@@ -115,17 +115,23 @@ def continue_pair(packet, state, *, ports=None):
                     or first.get('packet') != fingerprint(packet)
                     or receiver.observe(receiver.operation) != fingerprint(receiver.task)):
                 raise ScopeStop('queue_predecessor_unconfirmed')
-            if ports is None:
+            second = recovery.progress('queue-admission:' + packet['tasks'][1]['run'])
+            if second is not None and second['status'] == 'completed':
+                # Both task receipts may be durable while the aggregate still
+                # reflects an earlier waiting state. Readback grants no effects.
+                result = launch_task(packet, state, ports=ports)
+            elif ports is None:
                 from tools.orbita_pair_runtime import default_pair_ports
                 ports = default_pair_ports(packet)
                 inputs = second_inputs(packet, recovery, ports)
                 ports = default_pair_ports(packet, task=packet['tasks'][1],
                     base=(inputs['goal']['revision'], previous['binding']['expected']['tree']), candidate=inputs)
+                result = launch_task(packet, state, ports=ports)
             else:
                 inputs = second_inputs(packet, recovery, ports)
                 ports = copy(ports)
                 ports.candidate = inputs
-            result = launch_task(packet, state, ports=ports)
+                result = launch_task(packet, state, ports=ports)
             results.append(result)
         else:
             result = first

@@ -426,3 +426,38 @@ def test_changed_handoff_binding_blocks_second_effects(tmp_path, monkeypatch, da
     assert launch_pair(packet, state, ports=ports) == result
     assert len(result['pair']['results']) == 2
     assert result['pair']['results'][1]['candidate'] == waiting['candidate']
+
+
+def test_completed_second_restores_aggregate_without_live_permission(tmp_path, monkeypatch):
+    from tools.cycle_recovery import Recovery
+    packet, ports, first, second, runners, state, records = unchanged_pair(tmp_path, monkeypatch)
+    waiting = launch_pair(packet, state, ports=ports)
+    approve(packet, waiting['it'], records)
+    ports.evidence.read = lambda: None
+    checked = launch_pair(packet, state, ports=ports)
+    ports.evidence.read = lambda: measurement_document(checked)
+    completed = launch_pair(packet, state, ports=ports)
+    assert completed['status'] == 'completed', completed.get('reason')
+    # Replay the last durable aggregate from before the completed admission was
+    # written. Both real task completions remain intact in the journal.
+    Recovery(state).progress('queue-pair-entry:' + packet['tasks'][0]['run'], waiting)
+    def forbidden(*args):
+        raise AssertionError('Historical readback must not consult live services')
+    ports.permission = ports.github = ports.identity = forbidden
+    restored = launch_pair(packet, state, ports=ports)
+    assert restored == completed
+    assert first.effects == second.effects == ['claim', 'comment', 'close']
+
+
+def test_dispatched_first_restores_prior_completed_admission(tmp_path, monkeypatch):
+    from tools.cycle_recovery import Recovery
+    packet, ports, first, second, runners, state, records = unchanged_pair(tmp_path, monkeypatch)
+    waiting = launch_pair(packet, state, ports=ports)
+    recovery = Recovery(state)
+    # The previous completed snapshot is real, saved immediately before dispatch.
+    before = recovery.progress('queue-handoff-result:' + packet['tasks'][0]['run'])
+    assert before['status'] == 'completed' and before['completion']['next_action'] == 'closeout_confirmed'
+    recovery.progress('queue-admission:' + packet['tasks'][0]['run'], before)
+    restored = launch_pair(packet, state, ports=ports)
+    assert restored == waiting
+    assert len(runners) == 2 and second.effects == ['claim']
