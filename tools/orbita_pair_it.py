@@ -64,6 +64,7 @@ def check_or_wait(cycle, ports, guard, result, *, launch_expires):
     if recovery.initial_progress(execution_key, execution) != execution:
         raise ScopeStop('queue_it_receipt_changed')
     request['review'] = json.loads(admission.review_json)
+    request['grant'] = json.loads(admission.grant_json)
     recovery.progress(key, result | dict(status='running_it', it=request))
 
     def runner(*args, **kwargs):

@@ -85,6 +85,10 @@ def continue_pair(packet, state, *, ports=None):
         return dict(status='stopped', reason='queue_admission_binding_changed', authorized=False)
     if saved and saved['status'] == 'stopped':
         return saved
+    stopped = recovery.progress('queue-window:' + packet['tasks'][0]['run'] + ':stop')
+    if stopped is not None and saved is not None:
+        return recovery.progress(key, saved | dict(status='stopped', reason=stopped['reason']),
+                                 terminal_status='stopped')
     if saved and saved['status'] == 'completed':
         receiver = PairReceiver(recovery, packet)
         if (len(saved['pair']['results']) == 2
@@ -153,7 +157,9 @@ def continue_pair(packet, state, *, ports=None):
         publications=sum(recovery.progress('queue-publication:' + t['run']) is not None for t in packet['tasks']),
         merges=sum(c.get('merge') == 'merged' for c in completions),
         closed=sum(completion_ready(c) and c['closeout']['complete'] for c in completions))
+    from tools.orbita_pair_report import audit_report
     result = result | dict(packet=fingerprint(packet), pair=dict(results=results,
+        audit=audit_report(packet, recovery, results),
         dispatches=dispatches, counters=counters, limits=packet['limits'],
         windows=[dict(issue=t['issue'], run=t['run'], interval=recovery.progress('orbita-window:' + t['run']))
                  for t in packet['tasks']], pair_window=recovery.progress('queue-window:' + packet['tasks'][0]['run']),
