@@ -36,11 +36,14 @@ def check_or_wait(cycle, ports, guard, result, *, launch_expires):
     deadline = RunnerDeadline(deadline.clock_id, min(deadline.expires, launch_expires))
     key = 'queue-it-wait:' + run
     execution_key = 'queue-it-execution:' + digest
-    request = dict(context=context, binding=digest, review=ports.review())
+    request = dict(context=context, binding=digest, review=None)
     guard()
-    waiting = recovery.progress(key, result | dict(status='waiting_it', it=request))
+    # Re-entry must not overwrite an admitted execution with unverified operator input.
+    executed = recovery.progress(execution_key)
+    if executed is None:
+        waiting = recovery.progress(key, result | dict(status='waiting_it', it=request))
     if ports.grant() is None:
-        if recovery.progress(execution_key) is not None:
+        if executed is not None:
             raise ScopeStop('queue_it_permission_missing')
         return waiting
 

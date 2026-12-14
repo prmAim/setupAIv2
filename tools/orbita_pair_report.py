@@ -15,17 +15,25 @@ def role_receipt(artifact):
 
 
 def audit_report(packet, recovery, results):
-    now, domain = clock._now(), clock._clock_id()
     limits = packet['limits']
     binding = dict(packet=fingerprint(packet), repository=packet['repository'],
                    runs=[t['run'] for t in packet['tasks']])
     pair_window = recovery.progress('queue-window:' + packet['tasks'][0]['run'])
     policy_matches = pair_window is not None and pair_window.get('binding') == binding
+    now = domain = None
+    if policy_matches:
+        try:
+            now, domain = clock._now(), clock._clock_id()
+        except (OSError, AttributeError, StopIteration):
+            pass  # A historical readback may lack the original Linux clock.
 
     def remaining(interval, seconds):
-        if not policy_matches or not interval or interval.get('boot') != domain or now < interval['start']:
+        if now is None or not isinstance(interval, dict) or interval.get('boot') != domain:
             return None
-        return max(0, interval['start'] + seconds - now)
+        start = interval.get('start')
+        if type(start) not in (int, float) or not 0 <= start <= now:
+            return None
+        return max(0, start + seconds - now)
 
     tasks = []
     for task, result in zip(packet['tasks'], results, strict=True):

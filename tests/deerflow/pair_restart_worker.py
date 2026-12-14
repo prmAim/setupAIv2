@@ -88,11 +88,10 @@ def worker(root, fault='', phase='after', now=100, domain='pair-test'):
                                  packet['tasks'][0]['run'], packet['engine_images'])
                 QueueWindow(recovery, old, old['tasks'][0]['run'], repository=old['repository']).start()
 
-        def persist(result=None):
+        def persist():
             data = dict(remotes=[dict(issue=r.issue, comments=r.comments, effects=r.effects)
                                  for r in (first, second)], publication=ports.first_published,
-                        requests=counts, documents=documents,
-                        result=result if result is not None else (saved or {}).get('result'))
+                        requests=counts, documents=documents)
             service_file.write_text(json.dumps(data))
 
         def boundary(name, call):
@@ -144,7 +143,7 @@ def worker(root, fault='', phase='after', now=100, domain='pair-test'):
 
         for _ in range(8):
             code, result = invoke()
-            persist(result)
+            persist()
             if result['status'] == 'waiting_it':
                 if fault == 'wait' or fault in ('wait21', 'late21') and result['candidate']['claim']['number'] == 21:
                     break
