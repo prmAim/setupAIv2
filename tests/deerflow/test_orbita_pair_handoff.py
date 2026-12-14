@@ -336,6 +336,54 @@ with tempfile.TemporaryDirectory() as temporary, pytest.MonkeyPatch.context() as
                               effects=[['claim', 'comment', 'close'], ['claim', 'comment', 'close']])
 
 
+def test_revocation_retains_executed_grant_and_excludes_unverified_review(tmp_path, monkeypatch):
+    import json
+    packet, ports, first, second, runners, state, records = unchanged_pair(tmp_path, monkeypatch)
+    records['review'] = {'role': {'private': 'SENSITIVE-MARKER'}}
+    waiting = launch_pair(packet, state, ports=ports)
+    assert 'SENSITIVE-MARKER' not in json.dumps(waiting)
+    approve(packet, waiting['it'], records)
+    ports.evidence.read = lambda: None
+    partial = launch_pair(packet, state, ports=ports)
+    assert partial['status'] == 'partial'
+    records.update(grant=None, review=None)
+    stopped = launch_pair(packet, state, ports=ports)
+    assert stopped['status'] == 'stopped'
+    assert stopped['pair']['audit']['tasks'][1]['it_grant'] == partial['it']['grant']
+    assert len(runners) == 4
+
+
+def test_supervisor_does_not_publish_unverified_legacy_wait_review(tmp_path, monkeypatch):
+    import json
+    from tools.cycle_recovery import Recovery
+    packet, ports, first, second, runners, state, records = unchanged_pair(tmp_path, monkeypatch)
+    waiting = launch_pair(packet, state, ports=ports)
+    assert waiting['status'] == 'waiting_it'
+    recovery = Recovery(state)
+    run = packet['tasks'][1]['run']
+    for key in ('queue-it-wait:' + run, 'queue-admission:' + run):
+        old = recovery.progress(key)
+        old['it']['review'] = {'role': 'PRIVATE-LEGACY-INPUT'}
+        recovery.progress(key, old)
+    recovery.initial_progress('queue-window:' + packet['tasks'][0]['run'] + ':stop',
+                              dict(run=run, reason='pilot_deadline_exceeded'))
+    stopped = launch_pair(packet, state, ports=ports)
+    assert stopped['status'] == 'stopped'
+    assert 'PRIVATE-LEGACY-INPUT' not in json.dumps(stopped)
+    assert launch_pair(packet, state, ports=ports) == stopped
+
+
+def test_bad_interval_does_not_mask_stop(tmp_path, monkeypatch):
+    from tools.cycle_recovery import Recovery
+    packet, ports, first, second, runners, state, records = unchanged_pair(tmp_path, monkeypatch)
+    waiting = launch_pair(packet, state, ports=ports)
+    interval = waiting['pair']['windows'][1]
+    Recovery(state).progress('orbita-window:' + interval['run'], dict(boot='pair-test'))
+    stopped = launch_pair(packet, state, ports=ports)
+    assert stopped['reason'] == 'pilot_clock_unconfirmed'
+    assert stopped['pair']['audit']['tasks'][1]['remaining_seconds'] is None
+
+
 def test_pair_report_exposes_counts_and_original_windows(tmp_path, monkeypatch):
     packet, ports, first, second, runners, state, records = unchanged_pair(tmp_path, monkeypatch)
     result = launch_pair(packet, state, ports=ports)

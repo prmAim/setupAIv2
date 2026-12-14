@@ -14,6 +14,9 @@ def read_it_evidence(recovery, run):
     if saved is None:
         return {}
     request = saved['it']
+    if saved['status'] == 'waiting_it':
+        # Older journals copied unverified operator input before admission.
+        request = request | dict(review=None)
     stages = []
     for index, name in enumerate(('targeted', 'full')):
         key = 'queue-it-stage:' + request['binding'] + ':' + str(index)
@@ -36,11 +39,14 @@ def check_or_wait(cycle, ports, guard, result, *, launch_expires):
     deadline = RunnerDeadline(deadline.clock_id, min(deadline.expires, launch_expires))
     key = 'queue-it-wait:' + run
     execution_key = 'queue-it-execution:' + digest
-    request = dict(context=context, binding=digest, review=ports.review())
+    request = dict(context=context, binding=digest, review=None)
     guard()
-    waiting = recovery.progress(key, result | dict(status='waiting_it', it=request))
+    # Re-entry must not overwrite an admitted execution with unverified operator input.
+    executed = recovery.progress(execution_key)
+    if executed is None:
+        waiting = recovery.progress(key, result | dict(status='waiting_it', it=request))
     if ports.grant() is None:
-        if recovery.progress(execution_key) is not None:
+        if executed is not None:
             raise ScopeStop('queue_it_permission_missing')
         return waiting
 
@@ -64,6 +70,7 @@ def check_or_wait(cycle, ports, guard, result, *, launch_expires):
     if recovery.initial_progress(execution_key, execution) != execution:
         raise ScopeStop('queue_it_receipt_changed')
     request['review'] = json.loads(admission.review_json)
+    request['grant'] = json.loads(admission.grant_json)
     recovery.progress(key, result | dict(status='running_it', it=request))
 
     def runner(*args, **kwargs):
