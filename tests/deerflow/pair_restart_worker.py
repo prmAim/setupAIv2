@@ -24,8 +24,8 @@ def worker(root, fault='', phase='after', now=100, domain='pair-test'):
     from tools.orbita_pair_handoff import PairReceiver
     service_file = root / 'services.json'
     saved = json.loads(service_file.read_text()) if service_file.exists() else None
-    with tempfile.TemporaryDirectory() as temporary, pytest.MonkeyPatch.context() as pins:
-        local = Path(temporary)
+    with pytest.MonkeyPatch.context() as pins:
+        local = Path(tempfile.gettempdir())
         packet, ports, first, second, runners, _, records = unchanged_pair(local, pins, first_changed=True)
         state = root / 'controller.sqlite'
         ports.replacements = {20: 'class Changed {}\n', 21: 'class Fixture {}\n'}
@@ -60,6 +60,13 @@ def worker(root, fault='', phase='after', now=100, domain='pair-test'):
             write(name, value)
         pins.setattr(clock, '_now', lambda: now)
         pins.setattr(clock, '_clock_id', lambda: domain)
+        if fault == 'fresh-grant':
+            previous = documents['it-grant.json']
+            approve(packet, previous, records, start=now, end=now + 300)
+            assert previous != records['grant']
+            for name in ('grant', 'review'):
+                documents[f'it-{name}.json'] = records[name]
+                write(f'it-{name}.json', records[name])
         if fault == 'supervisor':
             from tools.cycle_recovery import Recovery
             from tools.orbita_queue_window import QueueWindow
@@ -95,6 +102,10 @@ def worker(root, fault='', phase='after', now=100, domain='pair-test'):
             if fault == name and phase == 'before':
                 os._exit(19)
             answer = call()
+            if fault == 'rollback' and name == 'it':
+                now = 200
+            if fault == 'rollback' and name == 'pr':
+                os._exit(19)
             if fault == 'wait21' and name == 'close':
                 now = 5000
             persist()
@@ -104,6 +115,9 @@ def worker(root, fault='', phase='after', now=100, domain='pair-test'):
 
         transport = cycle_closeout_https._request
         def request(token, method, path, payload=None):
+            nonlocal now
+            if fault == 'late21' and first.issue['state'] == 'closed' and '/git/commits/' in path:
+                now = 6000
             name = None
             if method == 'POST' and '/comments' in path:
                 name = 'claim' if payload['body'].startswith('<!-- setupai:claim') else 'comment'
@@ -132,7 +146,7 @@ def worker(root, fault='', phase='after', now=100, domain='pair-test'):
             code, result = invoke()
             persist(result)
             if result['status'] == 'waiting_it':
-                if fault == 'wait' or fault == 'wait21' and result['candidate']['claim']['number'] == 21:
+                if fault == 'wait' or fault in ('wait21', 'late21') and result['candidate']['claim']['number'] == 21:
                     break
                 approve(packet, result['it'], records, start=now, end=min(now + 3600, 10900))
                 prefix = '21-' if result['candidate']['claim']['number'] == 21 else ''

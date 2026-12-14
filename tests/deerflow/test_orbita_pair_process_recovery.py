@@ -2,6 +2,8 @@
 import json
 import subprocess
 import sys
+import os
+import tempfile
 
 import pytest
 
@@ -10,8 +12,9 @@ def run_worker(root, fault='', phase='after', now=100, domain='pair-test'):
     script = ('from pathlib import Path; from pair_restart_worker import worker; '
               'import sys; worker(Path(sys.argv[1]), sys.argv[2], sys.argv[3], '
               'float(sys.argv[4]), sys.argv[5])')
-    process = subprocess.run([sys.executable, '-B', '-c', script, str(root), fault, phase, str(now), domain],
-                             capture_output=True, text=True, timeout=120)
+    with tempfile.TemporaryDirectory(dir=root) as temporary:
+        process = subprocess.run([sys.executable, '-B', '-c', script, str(root), fault, phase, str(now), domain],
+                                 env=os.environ | {'TMPDIR': temporary}, capture_output=True, text=True, timeout=120)
     assert process.returncode in (0, 19), process.stderr[-4000:] + process.stdout[-3000:]
     return process.returncode, json.loads(process.stdout.splitlines()[-1]) if process.returncode == 0 else None
 
@@ -45,6 +48,24 @@ def test_supervisor_stop_overrides_completed_pair_after_restart(tmp_path):
     assert stopped['effects'] == completed['effects']
     _, repeated = run_worker(tmp_path)
     assert repeated == stopped
+
+
+def test_supervisor_preserves_unknown_it_even_with_fresh_grant(tmp_path):
+    assert run_worker(tmp_path, 'it')[0] == 19
+    _, stopped = run_worker(tmp_path, 'supervisor')
+    assert stopped['result']['reason'] == 'pilot_deadline_exceeded'
+    first = stopped['result']['pair']['results'][0]
+    assert first['it']['stages'] == [dict(stage='targeted', status='unknown')]
+    assert stopped['result']['pair']['audit']['tasks'][0]['it_grant']['expires_at'] == 3700
+    assert stopped['requests'] == dict(claim=1, it=1)
+    assert run_worker(tmp_path, 'fresh-grant', now=200)[1] == stopped
+
+
+def test_ci_rollback_cannot_increase_audited_remaining_time(tmp_path):
+    assert run_worker(tmp_path, 'rollback')[0] == 19
+    _, stopped = run_worker(tmp_path, now=150)
+    assert stopped['result']['reason'] == 'pilot_clock_unconfirmed'
+    assert stopped['result']['pair']['audit']['tasks'][0]['ci_remaining_seconds'] is None
 
 
 def test_report_retains_grants_role_receipts_and_original_budgets(tmp_path):
@@ -98,6 +119,18 @@ def test_confirmed_first_is_read_after_its_deadline_while_second_keeps_own_windo
     audit = completed['result']['pair']['audit']
     assert [r['remaining_seconds'] for r in audit['tasks']] == [0, 4800]
     assert audit['pair_remaining_seconds'] == 5300
+
+
+def test_second_is_bounded_by_pair_even_with_own_time_left(tmp_path):
+    _, waiting = run_worker(tmp_path, 'late21')
+    assert waiting['result']['status'] == 'waiting_it'
+    _, last = run_worker(tmp_path, 'wait', now=10899)
+    assert last['result']['pair']['audit']['pair_remaining_seconds'] == 1
+    _, stopped = run_worker(tmp_path, now=10900)
+    assert stopped['result']['reason'] == 'queue_launch_permission_expired'
+    audit = stopped['result']['pair']['audit']
+    assert audit['pair_remaining_seconds'] == 0 and audit['tasks'][1]['remaining_seconds'] == 500
+    assert stopped['requests'] == last['requests'] == waiting['requests']
 
 
 def test_corrupt_admission_binding_stops_before_resuming_it(tmp_path):

@@ -81,6 +81,17 @@ def broker_command(args, *, deadline, timeout, cleanup=False, check=True, captur
                 process.kill()
 
 
+def ci_remaining_seconds(ci, start, now):
+    if ci is None:
+        return CI_SECONDS
+    used, since = ci['used'], ci['since']
+    if not 0 <= used < CI_SECONDS or not math.isfinite(used):
+        raise PilotStop('ci_deadline_exceeded')
+    if since is not None and not start <= since <= now:
+        raise PilotStop('pilot_clock_unconfirmed')
+    return CI_SECONDS - used - (now - since if since is not None else 0)
+
+
 class PilotWindow:
     def __init__(self, recovery, run, *, run_seconds=None):
         if not re.fullmatch('[a-f0-9]{32}', run):
@@ -117,13 +128,8 @@ class PilotWindow:
         if remaining <= 0:
             raise PilotStop('pilot_deadline_exceeded')
         if ci is not None:
-            used, since = ci['used'], ci['since']
-            if not 0 <= used < CI_SECONDS or not math.isfinite(used):
-                raise PilotStop('ci_deadline_exceeded')
-            if since is not None:
-                if not start <= since <= now:
-                    raise PilotStop('pilot_clock_unconfirmed')
-                ci_remaining = CI_SECONDS - used - (now - since)
+            ci_remaining = ci_remaining_seconds(ci, start, now)
+            if ci['since'] is not None:
                 if ci_remaining <= 0:
                     raise PilotStop('ci_deadline_exceeded')
                 remaining = min(remaining, ci_remaining)

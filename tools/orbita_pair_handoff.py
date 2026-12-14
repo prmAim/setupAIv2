@@ -86,10 +86,7 @@ def continue_pair(packet, state, *, ports=None):
     if saved and saved['status'] == 'stopped':
         return saved
     stopped = recovery.progress('queue-window:' + packet['tasks'][0]['run'] + ':stop')
-    if stopped is not None and saved is not None:
-        return recovery.progress(key, saved | dict(status='stopped', reason=stopped['reason']),
-                                 terminal_status='stopped')
-    if saved and saved['status'] == 'completed':
+    if stopped is None and saved and saved['status'] == 'completed':
         receiver = PairReceiver(recovery, packet)
         if (len(saved['pair']['results']) == 2
                 and receiver.observe(receiver.operation) == fingerprint(receiver.task)
@@ -99,6 +96,8 @@ def continue_pair(packet, state, *, ports=None):
         return recovery.progress(key, saved | dict(status='stopped', reason='queue_completion_unconfirmed'))
     results = []
     try:
+        if stopped is not None:
+            raise ScopeStop(stopped['reason'])
         first = recovery.progress('queue-admission:' + packet['tasks'][0]['run'])
         previous = recovery.progress(packet['tasks'][0]['run']) or {}
         confirmed = recovery.progress('queue-handoff-result:' + packet['tasks'][0]['run'])
@@ -147,6 +146,10 @@ def continue_pair(packet, state, *, ports=None):
         result = dict(status='stopped', reason='queue_second_factory_unconfirmed', authorized=False)
     for task in packet['tasks'][len(results):]:
         prior = recovery.progress('queue-admission:' + task['run'])
+        if stopped and task['run'] == stopped['run'] and (prior or {}).get('status') != 'completed':
+            from tools.orbita_pair_it import read_it_evidence
+            prior = (prior or {}) | result | read_it_evidence(recovery, task['run'])
+            result = prior
         results.append({k: v for k, v in prior.items() if k != 'pair'} if prior else
                        dict(status='not_started', issue=task['issue'], run=task['run']))
     receiver = PairReceiver(recovery, packet)

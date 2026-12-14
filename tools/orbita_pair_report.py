@@ -47,8 +47,13 @@ def audit_report(packet, recovery, results):
         closeout = completion.get('closeout')
         readback = (closeout or {}).get('readback', {})
         it = result.get('it', {})
-        ci_used = None if interval is None or remaining(interval, limits['seconds_per_task']) is None else (
-            0 if ci is None else ci['used'] + (now - ci['since'] if ci['since'] is not None else 0))
+        task_left = remaining(interval, limits['seconds_per_task'])
+        ci_left = None
+        if task_left is not None:
+            try:
+                ci_left = max(0, clock.ci_remaining_seconds(ci, interval['start'], now))
+            except (clock.PilotStop, KeyError, TypeError):
+                pass  # An untrusted interval cannot establish a remaining budget.
         tasks.append(dict(issue=task['issue'], node_id=task['node_id'], body_sha256=task['body_sha256'],
             run=run, profile_digest=fingerprint(task['profile']), status=result['status'],
             head=candidate.get('head'), tree=candidate.get('tree'), candidate_binding=candidate.get('binding'),
@@ -57,8 +62,7 @@ def audit_report(packet, recovery, results):
             closeout=dict(complete=closeout['complete'], readback={k: readback[k] for k in
                 ('repository', 'issue_number', 'revision', 'main_sha', 'state', 'state_reason', 'url', 'version')
                 if k in readback}, receipt_digest=fingerprint(closeout)) if closeout else None,
-            interval=interval, ci_interval=ci, remaining_seconds=remaining(interval, limits['seconds_per_task']),
-            ci_remaining_seconds=None if ci_used is None else max(0, limits['ci_seconds_per_task'] - ci_used),
+            interval=interval, ci_interval=ci, remaining_seconds=task_left, ci_remaining_seconds=ci_left,
             implementations_used=implementation_count,
             implementations_remaining=limits['implementations_per_task'] + limits['repairs_per_task'] - implementation_count))
     return dict(repository=packet['repository'], packet=fingerprint(packet), operator_commit=packet['operator_commit'],
