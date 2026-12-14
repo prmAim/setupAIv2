@@ -353,6 +353,26 @@ def test_revocation_retains_executed_grant_and_excludes_unverified_review(tmp_pa
     assert len(runners) == 4
 
 
+def test_supervisor_does_not_publish_unverified_legacy_wait_review(tmp_path, monkeypatch):
+    import json
+    from tools.cycle_recovery import Recovery
+    packet, ports, first, second, runners, state, records = unchanged_pair(tmp_path, monkeypatch)
+    waiting = launch_pair(packet, state, ports=ports)
+    assert waiting['status'] == 'waiting_it'
+    recovery = Recovery(state)
+    run = packet['tasks'][1]['run']
+    for key in ('queue-it-wait:' + run, 'queue-admission:' + run):
+        old = recovery.progress(key)
+        old['it']['review'] = {'role': 'PRIVATE-LEGACY-INPUT'}
+        recovery.progress(key, old)
+    recovery.initial_progress('queue-window:' + packet['tasks'][0]['run'] + ':stop',
+                              dict(run=run, reason='pilot_deadline_exceeded'))
+    stopped = launch_pair(packet, state, ports=ports)
+    assert stopped['status'] == 'stopped'
+    assert 'PRIVATE-LEGACY-INPUT' not in json.dumps(stopped)
+    assert launch_pair(packet, state, ports=ports) == stopped
+
+
 def test_bad_interval_does_not_mask_stop(tmp_path, monkeypatch):
     from tools.cycle_recovery import Recovery
     packet, ports, first, second, runners, state, records = unchanged_pair(tmp_path, monkeypatch)

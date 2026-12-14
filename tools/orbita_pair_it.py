@@ -14,6 +14,9 @@ def read_it_evidence(recovery, run):
     if saved is None:
         return {}
     request = saved['it']
+    if saved['status'] == 'waiting_it':
+        # Older journals copied unverified operator input before admission.
+        request = request | dict(review=None)
     stages = []
     for index, name in enumerate(('targeted', 'full')):
         key = 'queue-it-stage:' + request['binding'] + ':' + str(index)
