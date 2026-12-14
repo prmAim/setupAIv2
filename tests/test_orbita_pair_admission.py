@@ -67,6 +67,18 @@ class Services:
 
 
 class PairAdmissionTests(unittest.TestCase):
+    def test_malformed_pair_window_preserves_terminal_refusal(self):
+        services = Services()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.invoke(services, root)
+            run = services.packet['tasks'][0]['run']
+            Recovery(root / 'state.sqlite').progress('queue-window:' + run, [])
+            code, result = self.invoke(services, root)
+            self.assertEqual((code, result['status']), (1, 'stopped'))
+            self.assertIsNone(result['pair']['audit']['pair_remaining_seconds'])
+            self.assertEqual(self.invoke(services, root), (code, result))
+
     def test_concurrent_refusal_cannot_be_overwritten_by_ready(self):
         from tools.orbita_pair_admission import launch_pair
         services = Services()

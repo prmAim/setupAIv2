@@ -19,7 +19,7 @@ def audit_report(packet, recovery, results):
     binding = dict(packet=fingerprint(packet), repository=packet['repository'],
                    runs=[t['run'] for t in packet['tasks']])
     pair_window = recovery.progress('queue-window:' + packet['tasks'][0]['run'])
-    policy_matches = pair_window is not None and pair_window.get('binding') == binding
+    policy_matches = isinstance(pair_window, dict) and pair_window.get('binding') == binding
     now = domain = None
     if policy_matches:
         try:
