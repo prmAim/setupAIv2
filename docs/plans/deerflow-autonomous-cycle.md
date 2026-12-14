@@ -76,15 +76,20 @@ pre-merge-review, PR/CI и merge. [Checkpoint #138 и матрица 12 крит
 `0227f79bed60c35714578d5475a27e980ccea241`. Оба push-CI успешны.
 [Checkpoint поставки](../validation/issue138-closeout-20261214.md) фиксирует
 сверку 7/7 и readback CLOSED/COMPLETED.
-**Следующий шаг — ожидать отдельной команды владельца по #129.
-Живой запуск не выполнять.**
+14.12.2026 завершена [итоговая офлайн-приёмка #129](../validation/issue129-closeout-20261214.md).
+На `6e5bfd1` подтверждены 12/12 критериев. [Итог в GitHub](https://github.com/prmAim/setupAIv2/issues/129#issuecomment-7693835918)
+прочитан обратно вместе со статусом CLOSED/COMPLETED.
+
+**Следующий этап — отдельная приёмка #50. Живой запуск не разрешён.**
+Для решения владельца нужны актуальные привязки пакета, проверенный источник
+подробных измерений и отдельный допуск запуска. Ночная очередь выключена.
+
 Условия первой приёмки, согласованные 08.12.2026, сохранены в
 [плане пары](orbita-queue-50.md) и [спецификации #129](https://github.com/prmAim/setupAIv2/issues/129):
 90/30/180 минут, отдельный IT-допуск каждого кандидата, IT-grant не длиннее 60 минут.
 Новые бюджеты schema 2 проверены офлайн в #130, ожидание и точный IT-допуск —
 в #132. Старый выключенный пакет schema 1 сохраняет 60/30/120 минут.
-Все дочерние #130–138 завершены. [Спецификация #129](https://github.com/prmAim/setupAIv2/issues/129)
-остаётся открытой. Живая приёмка #50 и ночь не выполнялись.
+Все дочерние #130–138 завершены. Живая приёмка #50 и ночь не выполнялись.
 
 Ограниченная живая приёмка [#49](https://github.com/prmAim/setupAIv2/issues/49) закрыта как выполненная.
 Контроллер подтвердил слияние [Orbita PR #65](https://github.com/prmAim/orbita/pull/65),
@@ -243,7 +248,7 @@ GitHub хранит фактические статусы и критерии; �
 
 ```tracker-plan
 [
-  {"number": 129, "kind": "issue", "role": "active", "successors": []},
+  {"number": 129, "kind": "issue", "role": "completed", "successors": []},
   {"number": 130, "kind": "issue", "role": "completed", "successors": []},
   {"number": 131, "kind": "issue", "role": "completed", "successors": []},
   {"number": 132, "kind": "issue", "role": "completed", "successors": []},
